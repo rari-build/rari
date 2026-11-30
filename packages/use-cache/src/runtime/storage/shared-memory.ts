@@ -1,4 +1,4 @@
-import type { CacheStorage, CacheStorageEntry, CacheWriteOptions } from './types'
+import type { CacheReadForWrite, CacheStorage, CacheStorageEntry, CacheWriteOptions } from './types'
 import { registerUseCacheEntryTags } from '@/runtime/invalidation/cache-tag-registry'
 import { getSharedUseCacheOp } from '@/runtime/shared/deno-ops'
 import { LruCache } from './lru'
@@ -63,14 +63,12 @@ export function isPlainData(value: unknown, ancestors = new Set<object>(), depth
 
 export class SharedMemoryCacheStorage implements CacheStorage {
   private readonly local: LruCache<string, LocalEntry>
-  private readonly generationAtMiss: LruCache<string, string>
 
   constructor(
     private readonly valuePrefix = '',
     maxEntries = 1000,
   ) {
     this.local = new LruCache<string, LocalEntry>(maxEntries)
-    this.generationAtMiss = new LruCache<string, string>(maxEntries)
   }
 
   private generation(key: string): string {
@@ -79,26 +77,29 @@ export class SharedMemoryCacheStorage implements CacheStorage {
   }
 
   async read(key: string): Promise<CacheStorageEntry | null> {
+    return (await this.readForWrite(key)).entry
+  }
+
+  async readForWrite(key: string): Promise<CacheReadForWrite> {
     const generation = this.generation(key)
     const json = getSharedUseCacheOp('get')?.(this.valuePrefix + key)
     if (typeof json === 'string') {
       const parsed = parseJson(json)
       if (parsed.ok && isStampedValue(parsed.value) && parsed.value.generation === generation)
-        return Promise.resolve({ value: parsed.value.value })
-      getSharedUseCacheOp('delete')?.(this.valuePrefix + key)
+        return Promise.resolve({ entry: { value: parsed.value.value }, writeToken: generation })
+      getSharedUseCacheOp('set')?.(this.valuePrefix + key, '', 0)
     }
 
     const entry = this.local.get(key)
-    if (entry?.generation === generation) return Promise.resolve({ value: entry.value })
+    if (entry?.generation === generation)
+      return Promise.resolve({ entry: { value: entry.value }, writeToken: generation })
     if (entry) this.local.delete(key)
 
-    this.generationAtMiss.set(key, generation)
-    return Promise.resolve(null)
+    return Promise.resolve({ entry: null, writeToken: generation })
   }
 
   async write(key: string, value: unknown, options: CacheWriteOptions): Promise<void> {
-    const generation = this.generationAtMiss.get(key) ?? this.generation(key)
-    this.generationAtMiss.delete(key)
+    const generation = options.writeToken ?? this.generation(key)
 
     const json = isPlainData(value) ? JSON.stringify(value) : undefined
     if (json === undefined) {

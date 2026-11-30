@@ -172,13 +172,43 @@ describe('shared use cache storage', () => {
     const workerB = new SharedMemoryCacheStorage()
 
     for (const value of ['computed before', new Date(0)]) {
-      expect(await workerA.read('k')).toBeNull()
+      const { entry, writeToken } = await workerA.readForWrite('k')
+      expect(entry).toBeNull()
       await workerB.delete('k')
-      await workerA.write('k', value, { ttlMs: 60_000 })
+      await workerA.write('k', value, { ttlMs: 60_000, writeToken })
 
       expect(await workerA.read('k')).toBeNull()
       expect(await workerB.read('k')).toBeNull()
     }
+  })
+
+  it('caches again after reading a value made stale by another worker', async () => {
+    const workerA = new SharedMemoryCacheStorage()
+    const workerB = new SharedMemoryCacheStorage()
+
+    const { writeToken } = await workerA.readForWrite('k')
+    await workerB.delete('k')
+    await workerA.write('k', 'computed before the invalidation', { ttlMs: 60_000, writeToken })
+
+    expect(await workerA.read('k')).toBeNull()
+    await workerA.write('k', 'second', { ttlMs: 60_000 })
+    expect(await workerA.read('k')).toEqual({ value: 'second' })
+    expect(await workerB.read('k')).toEqual({ value: 'second' })
+  })
+
+  it('gives each concurrent computation for a key its own write token', async () => {
+    const worker = new SharedMemoryCacheStorage()
+
+    const before = await worker.readForWrite('k')
+    await worker.delete('k')
+    const after = await worker.readForWrite('k')
+
+    await worker.write('k', 'computed after', { ttlMs: 60_000, writeToken: after.writeToken })
+    await worker.write('k', 'computed before', { ttlMs: 60_000, writeToken: before.writeToken })
+    expect(await worker.read('k')).toBeNull()
+
+    await worker.write('k', 'computed after', { ttlMs: 60_000, writeToken: after.writeToken })
+    expect(await worker.read('k')).toEqual({ value: 'computed after' })
   })
 
   it('keeps private partitions apart', async () => {

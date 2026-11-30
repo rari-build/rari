@@ -1,5 +1,6 @@
 'use server'
 
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -25,7 +26,7 @@ const DEFAULT_TODOS: Todo[] = [
 const SESSION_DIR = path.join(os.tmpdir(), 'rari-e2e-todo-sessions')
 
 function sessionFile(id: string): string {
-  return path.join(SESSION_DIR, `${id.replaceAll(/[^\w-]/g, '_')}.json`)
+  return path.join(SESSION_DIR, `${createHash('sha256').update(id, 'utf8').digest('hex')}.json`)
 }
 
 function isTodoList(value: unknown): value is Todo[] {
@@ -57,7 +58,7 @@ const sessionStore = {
   set(id: string, todos: readonly Todo[]): void {
     fs.mkdirSync(SESSION_DIR, { recursive: true })
     const file = sessionFile(id)
-    const temporary = `${file}.${crypto.randomUUID()}.tmp`
+    const temporary = path.join(SESSION_DIR, `${crypto.randomUUID()}.tmp`)
     fs.writeFileSync(temporary, JSON.stringify(todos))
     fs.renameSync(temporary, file)
   },
