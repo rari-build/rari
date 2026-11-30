@@ -1,5 +1,5 @@
 use std::{
-    env,
+    env, io,
     path::PathBuf,
     sync::{LazyLock, OnceLock},
 };
@@ -24,24 +24,21 @@ pub fn dist_server_path() -> Option<PathBuf> {
     Some(DIST_SERVER.get_or_init(|| path).clone())
 }
 
-pub async fn built_module_path(source_path: &str) -> Option<PathBuf> {
+pub async fn built_module_path(source_path: &str) -> io::Result<Option<PathBuf>> {
     let production = Config::get().is_some_and(Config::is_production);
     if production && let Some(entry) = BUILT_MODULES.get(source_path) {
-        return entry.value().clone();
+        return Ok(entry.value().clone());
     }
 
-    let path = component_dist_path(&dist_server_path()?, source_path);
-    let found = match fs::try_exists(&path).await {
-        Ok(exists) => exists.then_some(path),
-        Err(error) => {
-            tracing::debug!(path = %path.display(), %error, "could not check built module");
-            return None;
-        }
+    let Some(base_path) = dist_server_path() else {
+        return Ok(None);
     };
+    let path = component_dist_path(&base_path, source_path);
+    let found = fs::try_exists(&path).await?.then_some(path);
     if production {
         BUILT_MODULES.insert(source_path.to_string(), found.clone());
     }
-    found
+    Ok(found)
 }
 
 pub fn metadata_key<'a>(

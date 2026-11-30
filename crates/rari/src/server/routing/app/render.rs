@@ -92,16 +92,30 @@ async fn collect_metadata_from_runtime(
     page_source_path: &str,
     cache_key: Option<String>,
 ) -> Option<Result<serde_json::Value, RariError>> {
+    let mut lookup_failed = false;
     let mut layout_paths = Vec::with_capacity(route_match.layouts.len());
     for layout in &route_match.layouts {
-        if let Some(file_path) = route_exports::built_module_path(&layout.file_path).await {
-            layout_paths.push(path_to_file_url(&file_path));
+        match route_exports::built_module_path(&layout.file_path).await {
+            Ok(Some(file_path)) => layout_paths.push(path_to_file_url(&file_path)),
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(layout = %layout.file_path, %error, "could not check built layout");
+                lookup_failed = true;
+            }
         }
     }
+    let cache_key = cache_key.filter(|_| !lookup_failed);
 
-    let Some(page_file_path) = route_exports::built_module_path(page_source_path).await else {
-        tracing::debug!("No built module for {page_source_path}; skipping metadata collection");
-        return None;
+    let page_file_path = match route_exports::built_module_path(page_source_path).await {
+        Ok(Some(path)) => path,
+        Ok(None) => {
+            tracing::debug!("No built module for {page_source_path}; skipping metadata collection");
+            return None;
+        }
+        Err(error) => {
+            tracing::warn!(page = %page_source_path, %error, "could not check built page");
+            return None;
+        }
     };
 
     let renderer = state.renderer.lock().await;

@@ -458,10 +458,15 @@ impl LayoutRenderer {
         let page_props = utils::create_page_props(route_match, context)?;
         let page_props_json = serde_json::to_string(&page_props)?;
 
-        let Some(page_file_path) =
-            route_exports::built_module_path(&route_match.route.file_path).await
-        else {
-            return Ok(false);
+        let page_file_path = match route_exports::built_module_path(&route_match.route.file_path)
+            .await
+        {
+            Ok(Some(path)) => path,
+            Ok(None) => return Ok(false),
+            Err(error) => {
+                tracing::warn!(page = %route_match.route.file_path, %error, "could not check built page");
+                return Ok(false);
+            }
         };
 
         let page_path = path_to_file_url(&page_file_path);
