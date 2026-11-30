@@ -297,6 +297,9 @@ fn put_rsc_binary(key: &str, bytes: &[u8]) {
     RSC_BINARY_PAYLOADS
         .retain(|_, (stored_at, _)| now.duration_since(*stored_at) < RSC_BINARY_ABANDONED_AFTER);
     RSC_BINARY_PAYLOADS.insert(key.to_string(), (now, bytes.to_vec()));
+    if !RSC_BINARY_LIVE_SLOTS.contains(key) {
+        RSC_BINARY_PAYLOADS.remove(key);
+    }
 }
 
 #[op2(fast)]
