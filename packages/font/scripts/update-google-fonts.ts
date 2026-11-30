@@ -19,9 +19,9 @@ interface NormalizedFamily {
 }
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const familiesPath = path.join(root, 'src/font/google-families.json')
-const distFontDts = path.join(root, 'dist/font.d.mts')
-const googleTypesOut = path.join(root, 'dist/font/google-catalog.d.mts')
+const familiesPath = path.join(root, 'src/google-families.json')
+const distFontDts = path.join(root, 'dist/index.d.mts')
+const googleTypesOut = path.join(root, 'dist/google-catalog.d.mts')
 
 const TS_RESERVED = new Set([
   'break',
@@ -139,7 +139,7 @@ function writeGoogleFontTypes(families: readonly string[]): void {
   }
 
   const lines: string[] = [
-    'import type { Font, FontDisplay, GoogleFontOptions } from "../font.d.mts"',
+    'import type { Font, FontDisplay, GoogleFontOptions } from "./index.d.mts"',
     '',
     'export type GoogleFontFn = (options?: GoogleFontOptions) => Font',
     '',
@@ -164,7 +164,7 @@ async function fetchFamilies(): Promise<string[]> {
   let response: Response
   try {
     response = await fetch(FONT_METADATA_URL, {
-      headers: { 'User-Agent': 'rari-update-google-fonts' },
+      headers: { 'User-Agent': 'rari-font-update-google-fonts' },
       signal: AbortSignal.timeout(METADATA_FETCH_TIMEOUT_MS),
     })
   } catch (error) {
@@ -218,7 +218,7 @@ if (typesOnly) {
     writeGoogleFontTypes(families)
   } else {
     console.log(
-      'Skipped dist type emit (run `pnpm --filter rari build` to generate google-catalog.d.mts)',
+      'Skipped dist type emit (run `pnpm --filter @rari/font build` to generate google-catalog.d.mts)',
     )
   }
 }

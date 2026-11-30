@@ -1,4 +1,4 @@
-import type { LocalFontOptions, LocalFontSrc, ResolvedFontFace } from '@/font/types'
+import type { LocalFontOptions, LocalFontSrc, ResolvedFontFace } from '../types'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fontFormatFromPath, normalizeDisplay, normalizeStyle, normalizeWeight } from './css'
@@ -20,7 +20,7 @@ export function resolveLocalFontFaces(
   const entries = toSrcEntries(options.src)
 
   if (entries.length === 0) {
-    throw new Error('rari/font/local: `src` must include at least one font file')
+    throw new Error('@rari/font/local: `src` must include at least one font file')
   }
 
   const resolvedEntries = entries.map(entry => {
@@ -28,12 +28,12 @@ export function resolveLocalFontFaces(
       ? entry.path
       : path.resolve(importerDir, entry.path)
     if (!fs.existsSync(absolute)) {
-      throw new Error(`rari/font/local: font file not found: ${entry.path} (from ${importerDir})`)
+      throw new Error(`@rari/font/local: font file not found: ${entry.path} (from ${importerDir})`)
     }
 
     const relativeToRoot = path.relative(projectRoot, absolute)
     if (relativeToRoot.startsWith('..') || path.isAbsolute(relativeToRoot)) {
-      throw new Error(`rari/font/local: font file must be inside the project: ${entry.path}`)
+      throw new Error(`@rari/font/local: font file must be inside the project: ${entry.path}`)
     }
 
     return {

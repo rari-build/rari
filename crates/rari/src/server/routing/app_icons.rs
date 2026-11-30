@@ -56,8 +56,12 @@ pub fn inject_app_icons_into_metadata(
         return;
     }
 
-    let mut icons_meta =
-        metadata.icons.clone().unwrap_or(IconsMetadata { icon: None, apple: None, other: None });
+    let mut icons_meta = metadata.icons.clone().unwrap_or(IconsMetadata {
+        icon: None,
+        shortcut: None,
+        apple: None,
+        other: None,
+    });
 
     if icons_meta.icon.is_none() {
         let icon_list: Vec<IconDescriptor> = resolved
@@ -184,6 +188,7 @@ mod tests {
 
         metadata.icons = Some(IconsMetadata {
             icon: Some(IconValue::Single("/custom.ico".to_string())),
+            shortcut: None,
             apple: Some(IconValue::Single("/custom-apple.png".to_string())),
             other: None,
         });

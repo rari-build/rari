@@ -137,6 +137,10 @@ function pushBasicMetadata(
 }
 
 function pushRobotsMeta(react: ReactApi, robots: unknown, push: MetaPush): void {
+  if (hasNonEmptyString(robots)) {
+    push(createMeta(react, { name: 'robots', content: robots }))
+    return
+  }
   if (!isRecord(robots)) return
   const parts: string[] = []
   if (robots.index === false) parts.push('noindex')
@@ -144,6 +148,9 @@ function pushRobotsMeta(react: ReactApi, robots: unknown, push: MetaPush): void 
   if (robots.follow === false) parts.push('nofollow')
   else if (robots.follow === true) parts.push('follow')
   if (robots.nocache === true) parts.push('nocache')
+  if (robots.noarchive === true) parts.push('noarchive')
+  if (robots.nosnippet === true) parts.push('nosnippet')
+  if (robots.noimageindex === true) parts.push('noimageindex')
   if (parts.length > 0) push(createMeta(react, { name: 'robots', content: parts.join(', ') }))
 }
 
@@ -189,6 +196,7 @@ function pushIconLinks(
   push: MetaPush,
 ): void {
   pushIconDescriptorLinks(react, icons?.icon, 'icon', push)
+  pushIconDescriptorLinks(react, icons?.shortcut, 'shortcut icon', push)
   pushIconDescriptorLinks(react, icons?.apple, 'apple-touch-icon', push)
   pushIconDescriptorLinks(react, icons?.other, 'icon', push, true)
 }
@@ -215,6 +223,8 @@ function pushOpenGraphMeta(react: ReactApi, og: unknown, push: MetaPush): void {
   if (hasNonEmptyString(og.siteName))
     push(createMeta(react, { property: 'og:site_name', content: og.siteName }))
   if (hasNonEmptyString(og.type)) push(createMeta(react, { property: 'og:type', content: og.type }))
+  if (hasNonEmptyString(og.locale))
+    push(createMeta(react, { property: 'og:locale', content: og.locale }))
   for (const image of readOpenGraphImages(og.images)) pushOgImageMeta(react, image, push)
 }
 

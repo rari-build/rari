@@ -3,11 +3,12 @@ use std::{
     cmp::Ordering,
     collections::BTreeMap,
     rc::Rc,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, LazyLock, Mutex, OnceLock},
     time::Duration,
 };
 
 use axum::http::HeaderMap;
+use dashmap::DashMap;
 use deno_core::{ModuleSpecifier, OpDecl, OpState, op2};
 use deno_error::JsErrorBox;
 use rari_error::RariError;
@@ -274,6 +275,23 @@ pub async fn op_send_chunk_to_rust(
     Ok(())
 }
 
+static RSC_BINARY_PAYLOADS: LazyLock<DashMap<String, Vec<u8>>> = LazyLock::new(DashMap::new);
+
+#[op2(fast)]
+pub fn op_rari_put_rsc_binary(#[string] key: &str, #[buffer] bytes: &[u8]) {
+    RSC_BINARY_PAYLOADS.insert(key.to_string(), bytes.to_vec());
+}
+
+#[cfg(test)]
+pub fn put_rsc_binary_for_test(key: &str, bytes: &[u8]) {
+    RSC_BINARY_PAYLOADS.insert(key.to_string(), bytes.to_vec());
+}
+
+/// Removes and returns the bytes `op_rari_put_rsc_binary` stored under `key`.
+pub fn take_rsc_binary(key: &str) -> Option<Vec<u8>> {
+    RSC_BINARY_PAYLOADS.remove(key).map(|(_, bytes)| bytes)
+}
+
 #[op2(fast)]
 pub fn op_rari_has_node_modules_dir(state: &OpState) -> bool {
     state.try_borrow::<BootstrapOptions>().is_some_and(|options| options.has_node_modules_dir)
@@ -350,6 +368,7 @@ pub fn rari_main_module() -> ModuleSpecifier {
 pub fn get_streaming_ops() -> Vec<OpDecl> {
     vec![
         op_rari_has_node_modules_dir(),
+        op_rari_put_rsc_binary(),
         op_main_module(),
         op_ppid(),
         op_send_chunk_to_rust(),

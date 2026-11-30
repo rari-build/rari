@@ -1,4 +1,4 @@
-import type { GoogleFontOptions } from '@/font/types'
+import type { GoogleFontOptions } from '../types'
 
 export function warnGoogleFontOptions(
   family: string,
@@ -11,7 +11,7 @@ export function warnGoogleFontOptions(
 
   if (preload && !hasSubsets) {
     console.warn(
-      `[rari/font] ${family}: \`preload\` is true but no \`subsets\` were specified. Specify subsets to avoid downloading unused glyphs, or set \`preload: false\`.`,
+      `[@rari/font] ${family}: \`preload\` is true but no \`subsets\` were specified. Specify subsets to avoid downloading unused glyphs, or set \`preload: false\`.`,
     )
   }
 
@@ -24,6 +24,6 @@ export function warnGoogleFontOptions(
   if (unknown.length === 0) return
 
   console.warn(
-    `[rari/font] ${family}: unknown subset(s) ${unknown.map(subset => JSON.stringify(subset)).join(', ')}. Available: ${availableSubsets.join(', ')}`,
+    `[@rari/font] ${family}: unknown subset(s) ${unknown.map(subset => JSON.stringify(subset)).join(', ')}. Available: ${availableSubsets.join(', ')}`,
   )
 }

@@ -1,3 +1,4 @@
+import type { RouteMetadata } from './types'
 import { isNotFoundError } from '@/navigation/not-found'
 import { isRecord, isStaticParamsArray, warnInvalidStaticParams } from '@/shared/utils/type-guards'
 import { evaluateGenerateStaticParams } from './evaluate-static-params'
@@ -9,110 +10,7 @@ export interface ServerSidePropsResult {
   redirect?: string
 }
 
-export interface MetadataResult {
-  readonly title?:
-    | string
-    | {
-        readonly default?: string
-        readonly template?: string
-        readonly absolute?: string
-      }
-  readonly description?: string
-  readonly keywords?: readonly string[]
-  readonly openGraph?: {
-    readonly title?: string
-    readonly description?: string
-    readonly url?: string
-    readonly siteName?: string
-    readonly images?: ReadonlyArray<
-      | string
-      | {
-          readonly url: string
-          readonly width?: number
-          readonly height?: number
-          readonly alt?: string
-        }
-    >
-    readonly type?: string
-  }
-  readonly twitter?: {
-    readonly card?: 'summary' | 'summary_large_image' | 'app' | 'player'
-    readonly site?: string
-    readonly creator?: string
-    readonly title?: string
-    readonly description?: string
-    readonly images?: readonly string[]
-  }
-  readonly robots?: {
-    readonly index?: boolean
-    readonly follow?: boolean
-    readonly nocache?: boolean
-  }
-  readonly icons?: {
-    readonly icon?:
-      | ReadonlyArray<{
-          readonly url: string
-          readonly type?: string
-          readonly sizes?: string
-          readonly rel?: string
-        }>
-      | {
-          readonly url: string
-          readonly type?: string
-          readonly sizes?: string
-          readonly rel?: string
-        }
-      | string
-      | readonly string[]
-    readonly apple?:
-      | ReadonlyArray<{
-          readonly url: string
-          readonly sizes?: string
-          readonly rel?: string
-        }>
-      | {
-          readonly url: string
-          readonly sizes?: string
-          readonly rel?: string
-        }
-      | string
-      | readonly string[]
-    readonly other?:
-      | ReadonlyArray<{
-          readonly url: string
-          readonly rel?: string
-          readonly type?: string
-          readonly sizes?: string
-          readonly color?: string
-        }>
-      | {
-          readonly url: string
-          readonly rel?: string
-          readonly type?: string
-          readonly sizes?: string
-          readonly color?: string
-        }
-  }
-  readonly manifest?: string
-  readonly themeColor?:
-    | string
-    | ReadonlyArray<{
-        readonly color: string
-        readonly media?: string
-      }>
-  readonly appleWebApp?: {
-    readonly title?: string
-    readonly statusBarStyle?: 'default' | 'black' | 'black-translucent'
-    readonly capable?: boolean
-  }
-  readonly viewport?: string
-  readonly canonical?: string
-  readonly alternates?: {
-    readonly canonical?: string
-    readonly languages?: { readonly [key: string]: string }
-    readonly types?: { readonly [key: string]: string }
-  }
-}
+export type MetadataResult = RouteMetadata
 
 export type StaticParamsResult = Array<Record<string, string | readonly string[]>>
 
@@ -279,6 +177,7 @@ export async function extractMetadata(
 }
 /* v8 ignore stop */
 
+// oxlint-disable typescript/prefer-readonly-parameter-types
 function mergeTitleField(
   parentTitle: MetadataResult['title'],
   childTitle: MetadataResult['title'],
@@ -301,11 +200,9 @@ function mergeTitleField(
   return childTitle
 }
 
-function mergeObjectField<T extends Record<string, any>>(
-  parentField: T | undefined,
-  childField: T | undefined,
-): T | undefined {
+function mergeObjectField<T>(parentField: T | undefined, childField: T | undefined): T | undefined {
   if (childField === undefined) return parentField
+  if (!isRecord(childField) || !isRecord(parentField)) return childField
 
   return { ...parentField, ...childField }
 }
@@ -352,6 +249,7 @@ export function mergeMetadata(
     alternates: mergeAlternatesField(parentMetadata.alternates, childMetadata.alternates),
   }
 }
+// oxlint-enable typescript/prefer-readonly-parameter-types
 
 /* v8 ignore start - requires dynamic imports, better tested in integration/e2e */
 export async function extractStaticParams(componentPath: string): Promise<StaticParamsResult> {

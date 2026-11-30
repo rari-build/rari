@@ -3,11 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vite-plus/test'
-import { contentHash } from '../../../packages/rari/src/shared/utils/content-hash'
-import {
-  hashedFontFileName,
-  isTrackedFontPublicUrl,
-} from '../../../packages/rari/src/vite/font/assets'
+import { hashedFontFileName, isTrackedFontPublicUrl } from '../../../packages/font/src/vite/assets'
 import {
   buildFontFamilyStack,
   fontFormatFromPath,
@@ -15,7 +11,7 @@ import {
   generateFontFaceCss,
   normalizeDisplay,
   preloadLinksForFaces,
-} from '../../../packages/rari/src/vite/font/css'
+} from '../../../packages/font/src/vite/css'
 import {
   assertGoogleFontAssetUrl,
   buildGoogleCssUrl,
@@ -23,18 +19,19 @@ import {
   fontPreloadMarker,
   googleExportNameToFamily,
   parseCssFontFaces,
-} from '../../../packages/rari/src/vite/font/google-loader'
-import { warnGoogleFontOptions } from '../../../packages/rari/src/vite/font/google-metadata'
+} from '../../../packages/font/src/vite/google-loader'
+import { warnGoogleFontOptions } from '../../../packages/font/src/vite/google-metadata'
 import {
   categoryFallback,
   computeFallbackOverrides,
   cssGenericFromCategory,
-} from '../../../packages/rari/src/vite/font/metrics'
-import { extractObjectLiteral } from '../../../packages/rari/src/vite/font/parse-options'
+} from '../../../packages/font/src/vite/metrics'
+import { extractObjectLiteral } from '../../../packages/font/src/vite/parse-options'
 import {
   createFontRolldownPlugin,
   transformFontSource,
-} from '../../../packages/rari/src/vite/font/plugin'
+} from '../../../packages/font/src/vite/plugin'
+import { contentHash } from '../../../packages/font/src/vite/utils'
 
 describe('font parse-options', () => {
   it('parses a static options object', () => {
@@ -263,7 +260,7 @@ describe('transformFontSource (local)', () => {
 
     const importer = path.join(dir, 'app.tsx')
     const code = `
-import localFont from 'rari/font/local'
+import localFont from '@rari/font/local'
 
 const geist = localFont({
   src: './Geist.woff2',
@@ -279,7 +276,7 @@ export default function Page() {
 
     const result = await transformFontSource(code, importer, dir, 'assets')
     expect(result).not.toBeNull()
-    expect(result?.code).not.toContain("from 'rari/font/local'")
+    expect(result?.code).not.toContain("from '@rari/font/local'")
     expect(result?.code).toContain('className:')
     expect(result?.code).toContain('variable:')
     expect(result?.code).toMatch(/import ["']\\u0000rari-font-css:/)
@@ -295,7 +292,7 @@ export default function Page() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rari-font-'))
     fs.writeFileSync(path.join(dir, 'Geist.woff2'), Buffer.from('decls'))
     const importer = path.join(dir, 'app.tsx')
-    const code = `import localFont from 'rari/font/local'
+    const code = `import localFont from '@rari/font/local'
 const geist = localFont({
   src: './Geist.woff2',
   adjustFontFallback: false,
@@ -312,7 +309,7 @@ const geist = localFont({
     const importer = path.join(dir, 'button.tsx')
     const code = `'use client'
 
-import localFont from 'rari/font/local'
+import localFont from '@rari/font/local'
 
 const geist = localFont({ src: './Geist.woff2', adjustFontFallback: false })
 `
@@ -325,8 +322,8 @@ const geist = localFont({ src: './Geist.woff2', adjustFontFallback: false })
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rari-font-'))
     const importer = path.join(dir, 'app.tsx')
     const code = `
-import { Inter } from 'rari/font/google'
-import * as localFonts from 'rari/font/local'
+import { Inter } from '@rari/font/google'
+import * as localFonts from '@rari/font/local'
 `
     await expect(transformFontSource(code, importer, dir, 'assets')).rejects.toThrow(
       /Namespace and side-effect imports/,
@@ -337,7 +334,7 @@ import * as localFonts from 'rari/font/local'
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rari-font-'))
     fs.writeFileSync(path.join(dir, 'Geist.woff2'), Buffer.from('comment-font'))
     const importer = path.join(dir, 'app.tsx')
-    const code = `import localFont from 'rari/font/local'
+    const code = `import localFont from '@rari/font/local'
 // localFont({ src: './missing.woff2' })
 const note = "localFont({ src: './missing.woff2' })"
 const geist = localFont({ src: './Geist.woff2', adjustFontFallback: false })
@@ -353,8 +350,8 @@ const geist = localFont({ src: './Geist.woff2', adjustFontFallback: false })
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rari-font-'))
     const importer = path.join(dir, 'app.tsx')
     const code = `
-const docs = "import localFont from 'rari/font/local'"
-// import { Inter } from 'rari/font/google'
+const docs = "import localFont from '@rari/font/local'"
+// import { Inter } from '@rari/font/google'
 export const value = 1
 `
     await expect(transformFontSource(code, importer, dir, 'assets')).resolves.toBeNull()
@@ -363,7 +360,7 @@ export const value = 1
   it('throws before removing imports when a font call is not statically transformable', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rari-font-'))
     const importer = path.join(dir, 'app.tsx')
-    const code = `import localFont from 'rari/font/local'
+    const code = `import localFont from '@rari/font/local'
 const options = { src: './Geist.woff2' }
 const geist = localFont(options)
 `
@@ -376,15 +373,15 @@ const geist = localFont(options)
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rari-font-'))
     fs.writeFileSync(path.join(dir, 'Geist.woff2'), Buffer.from('dup-import'))
     const importer = path.join(dir, 'app.tsx')
-    const code = `const docs = "import localFont from 'rari/font/local'"
-import localFont from 'rari/font/local'
+    const code = `const docs = "import localFont from '@rari/font/local'"
+import localFont from '@rari/font/local'
 const geist = localFont({ src: './Geist.woff2', adjustFontFallback: false })
 `
     const result = await transformFontSource(code, importer, dir, 'assets')
-    expect(result?.code).toContain(`const docs = "import localFont from 'rari/font/local'"`)
-    expect(result?.code.match(/import localFont from 'rari\/font\/local'/g)).toHaveLength(1)
+    expect(result?.code).toContain(`const docs = "import localFont from '@rari/font/local'"`)
+    expect(result?.code.match(/import localFont from '@rari\/font\/local'/g)).toHaveLength(1)
     expect(result?.code).toContain('className:')
-    expect(result?.code).not.toContain("from 'rari/font/local'\n")
+    expect(result?.code).not.toContain("from '@rari/font/local'\n")
   })
 
   it('transforms every matching local font import statement', async () => {
@@ -393,13 +390,13 @@ const geist = localFont({ src: './Geist.woff2', adjustFontFallback: false })
     fs.writeFileSync(path.join(dir, 'a.woff2'), Buffer.from('a'))
     fs.writeFileSync(path.join(dir, 'b.woff2'), Buffer.from('b'))
     const code = `
-import localFont from 'rari/font/local'
-import anotherFont from 'rari/font/local'
+import localFont from '@rari/font/local'
+import anotherFont from '@rari/font/local'
 const a = localFont({ src: './a.woff2', adjustFontFallback: false })
 const b = anotherFont({ src: './b.woff2', adjustFontFallback: false })
 `
     const result = await transformFontSource(code, importer, dir, 'assets')
-    expect(result?.code).not.toContain("from 'rari/font/local'")
+    expect(result?.code).not.toContain("from '@rari/font/local'")
     expect(result?.assets).toHaveLength(2)
   })
 
@@ -427,7 +424,7 @@ const b = anotherFont({ src: './b.woff2', adjustFontFallback: false })
     const fontPath = path.join(dir, 'Geist.woff2')
     fs.writeFileSync(fontPath, Buffer.from('rolldown-font'))
     const importer = path.join(dir, 'layout.tsx')
-    const code = `import localFont from 'rari/font/local'
+    const code = `import localFont from '@rari/font/local'
 const geist = localFont({ src: './Geist.woff2', adjustFontFallback: false })
 `
     fs.writeFileSync(importer, code)

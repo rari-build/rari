@@ -1,4 +1,11 @@
-async function renderToRsc(element: unknown): Promise<string> {
+interface RscPayload {
+  readonly text: string
+  readonly binary?: Uint8Array
+}
+
+const exactUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
+async function renderToRscPayload(element: unknown): Promise<RscPayload> {
   const ReactServerRenderer = g['~reactServerRenderer']
 
   if (
@@ -22,7 +29,16 @@ async function renderToRsc(element: unknown): Promise<string> {
   const rari = (g['~rari'] ??= {})
   rari.lastRscBinary = fullBuffer
 
-  return new TextDecoder().decode(fullBuffer)
+  try {
+    return { text: exactUtf8.decode(fullBuffer) }
+  } catch {
+    return { text: new TextDecoder().decode(fullBuffer), binary: fullBuffer }
+  }
+}
+
+async function renderToRsc(element: unknown): Promise<string> {
+  return (await renderToRscPayload(element)).text
 }
 
 g.renderToRsc = renderToRsc
+g.renderToRscPayload = renderToRscPayload

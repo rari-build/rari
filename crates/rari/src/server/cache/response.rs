@@ -15,7 +15,7 @@ use parking_lot::Mutex;
 use crate::server::{
     cache::handler::{CacheHandler, MemoryCacheHandler, MemoryConfig},
     compression::CompressionEncoding,
-    config::CacheLayerConfig,
+    config::{CACHE_LAYER_RESPONSE, CacheLayerConfig, Config},
 };
 
 #[derive(Clone)]
@@ -37,10 +37,9 @@ pub struct PrebuiltResponse {
 
 impl PrebuiltResponse {
     fn is_fresh(&self) -> bool {
-        match RouteCachePolicy::max_age_from_cache_control(&self.cache_control) {
-            Some(secs) => self.cached_at.elapsed() < Duration::from_secs(secs),
-            None => true,
-        }
+        let ttl = RouteCachePolicy::server_ttl_from_cache_control(&self.cache_control)
+            .unwrap_or_else(RouteCachePolicy::default_server_ttl);
+        self.cached_at.elapsed() < Duration::from_secs(ttl)
     }
 
     pub fn body_for(&self, encoding: CompressionEncoding) -> (Bytes, Option<&'static str>) {
@@ -319,6 +318,22 @@ impl RouteCachePolicy {
         directive_value("s-maxage=").or_else(|| directive_value("max-age="))
     }
 
+    pub fn server_ttl_from_cache_control(cache_control: &str) -> Option<u64> {
+        let directive_value = |prefix: &str| {
+            cache_control.split(',').find_map(|directive| {
+                directive.trim().strip_prefix(prefix).and_then(|v| v.trim().parse().ok())
+            })
+        };
+        directive_value("s-maxage=")
+            .or_else(|| directive_value("max-age=").filter(|&secs| secs > 0))
+    }
+
+    pub fn default_server_ttl() -> u64 {
+        Config::get().map_or(Self::default().ttl, |config| {
+            config.cache.layer(CACHE_LAYER_RESPONSE).default_ttl_secs
+        })
+    }
+
     pub fn from_cache_control(cache_control: &str, route_path: &str) -> Self {
         let mut policy = Self::default();
         policy.tags.push(route_path.to_string());
@@ -332,11 +347,8 @@ impl RouteCachePolicy {
             }
         }
 
-        // Same precedence as the fast tier's freshness check: the host is a
-        // shared cache, so `s-maxage` governs its TTL when present.
-        if let Some(ttl) = Self::max_age_from_cache_control(cache_control) {
-            policy.ttl = ttl;
-        }
+        policy.ttl = Self::server_ttl_from_cache_control(cache_control)
+            .unwrap_or_else(Self::default_server_ttl);
 
         policy
     }
@@ -920,6 +932,29 @@ mod tests {
         cache.set("key8".to_string(), create_test_response("body8", 60)).await;
 
         assert!(cache.should_clear_on_memory_pressure());
+    }
+
+    #[test]
+    fn default_html_header_keeps_the_server_cache_on() {
+        use crate::server::config::DEFAULT_HTML_CACHE_CONTROL;
+
+        assert_eq!(
+            RouteCachePolicy::server_ttl_from_cache_control(DEFAULT_HTML_CACHE_CONTROL),
+            None
+        );
+        let policy = RouteCachePolicy::from_cache_control(DEFAULT_HTML_CACHE_CONTROL, "/page");
+        assert!(policy.enabled);
+        assert_eq!(policy.ttl, RouteCachePolicy::default_server_ttl());
+
+        assert_eq!(
+            RouteCachePolicy::server_ttl_from_cache_control("public, max-age=600"),
+            Some(600)
+        );
+        assert_eq!(
+            RouteCachePolicy::server_ttl_from_cache_control("public, max-age=0, s-maxage=300"),
+            Some(300)
+        );
+        assert!(!RouteCachePolicy::from_cache_control("no-store", "/page").enabled);
     }
 
     #[test]

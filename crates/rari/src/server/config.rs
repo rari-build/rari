@@ -122,6 +122,7 @@ impl CacheLayerConfig {
 }
 
 pub const CACHE_LAYER_RESPONSE: &str = "response";
+pub const DEFAULT_HTML_CACHE_CONTROL: &str = "public, max-age=0, must-revalidate";
 pub const CACHE_LAYER_IMAGE: &str = "image";
 pub const CACHE_LAYER_OG: &str = "og";
 pub const CACHE_LAYER_LAYOUT: &str = "layout";
@@ -437,7 +438,7 @@ impl Default for CacheControlConfig {
         Self {
             routes: FxHashMap::default(),
             static_files: "public, max-age=31536000, immutable".to_string(),
-            server_components: "public, max-age=31536000, stale-while-revalidate=86400".to_string(),
+            server_components: DEFAULT_HTML_CACHE_CONTROL.to_string(),
         }
     }
 }
@@ -508,7 +509,7 @@ pub struct Config {
 impl Config {
     pub fn server_components_cache_control_for_mode(mode: Mode) -> String {
         if mode == Mode::Production {
-            "public, max-age=31536000, stale-while-revalidate=86400".to_string()
+            DEFAULT_HTML_CACHE_CONTROL.to_string()
         } else {
             "no-cache, no-store, must-revalidate".to_string()
         }
@@ -1210,7 +1211,7 @@ mod tests {
         let config = Config::default();
 
         let cache_control = config.get_cache_control_for_route("/some/random/path");
-        assert_eq!(cache_control, "public, max-age=31536000, stale-while-revalidate=86400");
+        assert_eq!(cache_control, DEFAULT_HTML_CACHE_CONTROL);
     }
 
     #[test]
@@ -1427,10 +1428,7 @@ mod tests {
             Config::load_from_env_with_base_for_mode(Mode::Production, Some(&temp_dir)).unwrap();
 
         assert_eq!(config.mode, Mode::Production);
-        assert_eq!(
-            config.get_cache_control_for_route("/"),
-            "public, max-age=31536000, stale-while-revalidate=86400"
-        );
+        assert_eq!(config.get_cache_control_for_route("/"), DEFAULT_HTML_CACHE_CONTROL);
 
         let _ = fs::remove_dir_all(&temp_dir);
     }
@@ -1447,7 +1445,7 @@ mod tests {
 
         assert_eq!(
             config.get_cache_control_for_route("/"),
-            "public, max-age=31536000, stale-while-revalidate=86400",
+            DEFAULT_HTML_CACHE_CONTROL,
             "e2e fixture app must use production cache-control after CLI mode is applied"
         );
     }
@@ -1464,7 +1462,7 @@ mod tests {
 
         assert_eq!(
             config.get_cache_control_for_route("/"),
-            "public, max-age=31536000, stale-while-revalidate=86400",
+            DEFAULT_HTML_CACHE_CONTROL,
             "CLI production mode must override dev cache-control defaults from from_env"
         );
 
@@ -1481,9 +1479,8 @@ mod tests {
 
         let prod_config = Config::new(Mode::Production);
         assert_eq!(
-            prod_config.caching.server_components,
-            "public, max-age=31536000, stale-while-revalidate=86400",
-            "Production mode should use long cache for server components"
+            prod_config.caching.server_components, DEFAULT_HTML_CACHE_CONTROL,
+            "Production mode should use the default HTML cache control"
         );
     }
 
@@ -1497,10 +1494,7 @@ mod tests {
         config.caching.routes.insert("/products".to_string(), "public, max-age=600".to_string());
 
         assert_eq!(config.get_cache_control_for_route("/products"), "public, max-age=600");
-        assert_eq!(
-            config.get_cache_control_for_route("/unconfigured"),
-            "public, max-age=31536000, stale-while-revalidate=86400"
-        );
+        assert_eq!(config.get_cache_control_for_route("/unconfigured"), DEFAULT_HTML_CACHE_CONTROL);
     }
 
     #[test]

@@ -73,6 +73,13 @@ test.describe('Dynamic Routes', () => {
       expect(title).toContain('laptop-123')
     })
 
+    test('should run generateMetadata on every request', async ({ request }) => {
+      for (const id of ['laptop-123', 'phone-456', 'laptop-123']) {
+        const response = await request.get(`/products/electronics/${id}`)
+        expect(await response.text()).toContain(`>electronics - Product ${id}</title>`)
+      }
+    })
+
     test('should navigate between different param combinations', async ({ page }) => {
       await page.goto('/products')
       await page.click('a[href="/products/electronics/laptop-123"]')

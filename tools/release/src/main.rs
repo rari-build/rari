@@ -265,8 +265,10 @@ async fn run_non_interactive(
             println!("  {} Updated version", "✓".green());
         }
 
-        let generates_changelog =
-            matches!(unit_name, "rari" | "create-rari-app" | "@rari/use-cache" | "@rari/lint");
+        let generates_changelog = matches!(
+            unit_name,
+            "rari" | "create-rari-app" | "@rari/use-cache" | "@rari/lint" | "@rari/font"
+        );
         let tag = release_tag(unit_name, &new_version);
         let notes_override = notes_file.as_deref();
         let manual_notes = changelog::load_manual_notes(&tag, &new_version, notes_override).await?;
@@ -328,8 +330,10 @@ async fn run_non_interactive(
                 git::add_and_commit(&message, paths[0]).await?;
             }
 
-            let generates_changelog =
-                matches!(unit_name, "rari" | "create-rari-app" | "@rari/use-cache" | "@rari/lint");
+            let generates_changelog = matches!(
+                unit_name,
+                "rari" | "create-rari-app" | "@rari/use-cache" | "@rari/lint" | "@rari/font"
+            );
             let mut files_to_add = Vec::new();
             if generates_changelog && let Some(first_path) = unit.paths().first() {
                 let changelog_path = first_path.join("CHANGELOG.md");

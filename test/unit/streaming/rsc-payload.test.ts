@@ -1,0 +1,61 @@
+import fs from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
+import { describe, expect, it } from 'vite-plus/test'
+
+interface RscPayload {
+  text: string
+  binary?: Uint8Array
+}
+
+const jsDir = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../../crates/rari/src/rendering/base/js',
+)
+const source = ['stream_utils.ts', 'rsc_renderer.ts']
+  .map(file => stripTypeScriptTypes(fs.readFileSync(path.join(jsDir, file), 'utf8')))
+  .join('\n')
+
+function renderer(payload: Uint8Array): (element: unknown) => Promise<RscPayload> {
+  const sandbox: Record<string, unknown> = { TextDecoder, console }
+  sandbox.g = sandbox
+  sandbox['~reactServerRenderer'] = {
+    renderToReadableStream: () =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(payload.subarray(0, 3))
+          controller.enqueue(payload.subarray(3))
+          controller.close()
+        },
+      }),
+  }
+  vm.runInNewContext(source, sandbox)
+
+  const render: unknown = sandbox.renderToRscPayload
+  if (!isRenderer(render)) throw new TypeError('rsc_renderer.ts did not define renderToRscPayload')
+
+  return render
+}
+
+function isRenderer(value: unknown): value is (element: unknown) => Promise<RscPayload> {
+  return typeof value === 'function'
+}
+
+describe('renderToRscPayload', () => {
+  it('returns the exact text and no binary copy for a UTF-8 payload', async () => {
+    const text = '0:["$","p",null,{"children":"héllo ✓"}]\n'
+    const payload = await renderer(new TextEncoder().encode(text))(null)
+
+    expect(payload.text).toBe(text)
+    expect(payload.binary).toBeUndefined()
+  })
+
+  it('keeps the raw bytes when the payload is not valid UTF-8', async () => {
+    const bytes = new Uint8Array([...new TextEncoder().encode('1:o2,'), 0xff, 0xfe, 0x0a])
+    const payload = await renderer(bytes)(null)
+
+    expect(Array.from(payload.binary ?? [])).toEqual(Array.from(bytes))
+  })
+})
