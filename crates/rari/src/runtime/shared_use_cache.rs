@@ -49,8 +49,12 @@ impl SharedUseCache {
     }
 
     fn set(&mut self, key: String, json: String, ttl_ms: f64) {
-        let expires_at = (ttl_ms.is_finite() && ttl_ms > 0.0)
-            .then(|| Instant::now() + Duration::from_secs_f64(ttl_ms / 1000.0));
+        if ttl_ms.is_finite() && ttl_ms <= 0.0 {
+            self.entries.pop(&key);
+            return;
+        }
+        let expires_at =
+            ttl_ms.is_finite().then(|| Instant::now() + Duration::from_secs_f64(ttl_ms / 1000.0));
         self.entries.put(key, Entry { json, expires_at });
     }
 
@@ -165,8 +169,11 @@ mod tests {
     #[test]
     fn values_round_trip_and_expire() {
         let mut store = SharedUseCache::new();
-        store.set("a".to_string(), "\"x\"".to_string(), 0.0);
+        store.set("a".to_string(), "\"x\"".to_string(), f64::INFINITY);
         assert_eq!(store.get("a").as_deref(), Some("\"x\""));
+
+        store.set("a".to_string(), "\"y\"".to_string(), 0.0);
+        assert_eq!(store.get("a"), None, "a zero ttl expires at once and drops the old value");
 
         store.set("b".to_string(), "1".to_string(), 1.0);
         thread::sleep(Duration::from_millis(5));
@@ -177,7 +184,7 @@ mod tests {
     fn deleting_bumps_the_generation_and_drops_tags() {
         let mut store = SharedUseCache::new();
         assert_eq!(store.generation("k"), "0:0");
-        store.set("k".to_string(), "1".to_string(), 0.0);
+        store.set("k".to_string(), "1".to_string(), f64::INFINITY);
         store.register_tags("k", vec!["posts".to_string(), "posts".to_string()]);
         assert_eq!(store.keys_for_tag("posts"), vec!["k".to_string()]);
 

@@ -46,9 +46,6 @@ function isTodoList(value: unknown): value is Todo[] {
 }
 
 const sessionStore = {
-  has(id: string): boolean {
-    return fs.existsSync(sessionFile(id))
-  },
   get(id: string): Todo[] | undefined {
     try {
       const todos: unknown = JSON.parse(fs.readFileSync(sessionFile(id), 'utf8'))
@@ -76,14 +73,12 @@ async function getSessionId(): Promise<string> {
 
 async function getSessionTodos(sessionId?: string): Promise<{ id: string; todos: Todo[] }> {
   const id = sessionId ?? (await getSessionId())
-  if (!sessionStore.has(id)) {
-    sessionStore.set(
-      id,
-      DEFAULT_TODOS.map(t => ({ ...t })),
-    )
-  }
+  const stored = sessionStore.get(id)
+  if (stored) return { id, todos: stored }
 
-  return { id, todos: sessionStore.get(id)! }
+  const todos = DEFAULT_TODOS.map(t => ({ ...t }))
+  sessionStore.set(id, todos)
+  return { id, todos }
 }
 
 function updateSessionTodos(

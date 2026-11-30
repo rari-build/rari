@@ -10,6 +10,16 @@ interface LocalEntry {
 
 const MAX_DEPTH = 64
 
+function isStampedValue(value: unknown): value is { generation: string; value: unknown } {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'generation' in value &&
+    typeof value.generation === 'string' &&
+    'value' in value
+  )
+}
+
 function parseJson(json: string): { ok: true; value: unknown } | { ok: false } {
   try {
     return { ok: true, value: JSON.parse(json) as unknown }
@@ -35,8 +45,10 @@ export function isPlainData(value: unknown, ancestors = new Set<object>(), depth
   ancestors.add(value)
   try {
     if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i++) if (!Object.hasOwn(value, i)) return false
       return (
         Object.keys(value).length === value.length &&
+        Object.getOwnPropertySymbols(value).length === 0 &&
         value.every(item => isPlainData(item, ancestors, depth + 1))
       )
     }
@@ -68,7 +80,12 @@ export class SharedMemoryCacheStorage implements CacheStorage {
     const json = getSharedUseCacheOp('get')?.(this.valuePrefix + key)
     if (typeof json === 'string') {
       const parsed = parseJson(json)
-      if (parsed.ok) return Promise.resolve({ value: parsed.value })
+      if (
+        parsed.ok &&
+        isStampedValue(parsed.value) &&
+        parsed.value.generation === this.generation(key)
+      )
+        return Promise.resolve({ value: parsed.value.value })
       getSharedUseCacheOp('delete')?.(this.valuePrefix + key)
     }
 
@@ -85,9 +102,12 @@ export class SharedMemoryCacheStorage implements CacheStorage {
   async write(key: string, value: unknown, options: CacheWriteOptions): Promise<void> {
     const json = isPlainData(value) ? JSON.stringify(value) : undefined
     if (json === undefined) {
+      getSharedUseCacheOp('set')?.(this.valuePrefix + key, '', 0)
       this.local.set(key, { value, generation: this.generation(key) }, options.ttlMs)
     } else {
-      getSharedUseCacheOp('set')?.(this.valuePrefix + key, json, options.ttlMs)
+      this.local.delete(key)
+      const stamped = `{"generation":${JSON.stringify(this.generation(key))},"value":${json}}`
+      getSharedUseCacheOp('set')?.(this.valuePrefix + key, stamped, options.ttlMs)
     }
     registerUseCacheEntryTags(key, options.tags ?? [])
 

@@ -24,8 +24,9 @@ function installSharedOps(): void {
 
   const ops = {
     op_use_cache_shared_get: (key: string) => values.get(key) ?? null,
-    op_use_cache_shared_set: (key: string, json: string) => {
-      values.set(key, json)
+    op_use_cache_shared_set: (key: string, json: string, ttlMs: number) => {
+      if (Number.isFinite(ttlMs) && ttlMs <= 0) values.delete(key)
+      else values.set(key, json)
     },
     op_use_cache_shared_delete: (key: string) => {
       values.delete(key)
@@ -62,6 +63,11 @@ describe('isPlainData', () => {
     cyclic.self = cyclic
     const sparse: unknown[] = []
     sparse[2] = 3
+    const holeWithExtraKey: unknown[] = [1]
+    holeWithExtraKey[2] = 3
+    Reflect.set(holeWithExtraKey, 'extra', 1)
+    const symbolKeyed: unknown[] = [1]
+    Reflect.set(symbolKeyed, Symbol('s'), 1)
     for (const value of [
       undefined,
       Number.NaN,
@@ -73,6 +79,8 @@ describe('isPlainData', () => {
       { a: undefined },
       { [Symbol('s')]: 1 },
       sparse,
+      holeWithExtraKey,
+      symbolKeyed,
       cyclic,
       { $$typeof: Symbol.for('react.transitional.element'), type: 'div' },
     ])
@@ -135,6 +143,28 @@ describe('shared use cache storage', () => {
     expect(await workerA.read('a')).toBeNull()
     expect(await workerA.read('b')).toBeNull()
     expect(getActiveUseCacheTags()).toEqual([])
+  })
+
+  it('invalidates a private partition this worker never opened', async () => {
+    const aliceOnWorkerA = new SharedMemoryCacheStorage('private:alice:')
+    const memoryOnWorkerB = new SharedMemoryCacheStorage()
+
+    await aliceOnWorkerA.write('k', 'stale', { ttlMs: 60_000, tags: ['posts'] })
+    await invalidateUseCacheTag('posts', async key => memoryOnWorkerB.delete(key))
+
+    expect(await aliceOnWorkerA.read('k')).toBeNull()
+  })
+
+  it('serves the latest write when a key moves between shared and local', async () => {
+    const worker = new SharedMemoryCacheStorage()
+    const date = new Date(0)
+
+    await worker.write('k', 'plain', { ttlMs: 60_000 })
+    await worker.write('k', date, { ttlMs: 60_000 })
+    expect((await worker.read('k'))?.value).toBe(date)
+
+    await worker.write('k', 'plain again', { ttlMs: 60_000 })
+    expect(await worker.read('k')).toEqual({ value: 'plain again' })
   })
 
   it('keeps private partitions apart', async () => {

@@ -87,7 +87,7 @@ rari({
 
 A route's `s-maxage`, or a `max-age` above 0, also sets how long rari's page cache keeps it. `no-store` or `no-cache` turns rari's page cache off for that route as well.
 
-A page that reads request data, for example with `headers()` or `cookies()`, is never stored in rari's page cache: every request renders it again.
+A page that calls `headers()` or `cookies()` is never stored in rari's page cache: every request renders it again. Search parameters don't prevent caching; each query string gets its own cache entry, after tracking parameters such as `utm_*`, `fbclid` and `gclid` are removed.
 
 ## OpenTelemetry
 
