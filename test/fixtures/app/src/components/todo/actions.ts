@@ -56,7 +56,10 @@ const sessionStore = {
   },
   set(id: string, todos: readonly Todo[]): void {
     fs.mkdirSync(SESSION_DIR, { recursive: true })
-    fs.writeFileSync(sessionFile(id), JSON.stringify(todos))
+    const file = sessionFile(id)
+    const temporary = `${file}.${crypto.randomUUID()}.tmp`
+    fs.writeFileSync(temporary, JSON.stringify(todos))
+    fs.renameSync(temporary, file)
   },
 }
 

@@ -167,6 +167,20 @@ describe('shared use cache storage', () => {
     expect(await worker.read('k')).toEqual({ value: 'plain again' })
   })
 
+  it('does not serve a value computed before an invalidation that ran meanwhile', async () => {
+    const workerA = new SharedMemoryCacheStorage()
+    const workerB = new SharedMemoryCacheStorage()
+
+    for (const value of ['computed before', new Date(0)]) {
+      expect(await workerA.read('k')).toBeNull()
+      await workerB.delete('k')
+      await workerA.write('k', value, { ttlMs: 60_000 })
+
+      expect(await workerA.read('k')).toBeNull()
+      expect(await workerB.read('k')).toBeNull()
+    }
+  })
+
   it('keeps private partitions apart', async () => {
     const alice = new SharedMemoryCacheStorage('private:alice:')
     const bob = new SharedMemoryCacheStorage('private:bob:')

@@ -63,12 +63,14 @@ export function isPlainData(value: unknown, ancestors = new Set<object>(), depth
 
 export class SharedMemoryCacheStorage implements CacheStorage {
   private readonly local: LruCache<string, LocalEntry>
+  private readonly generationAtMiss: LruCache<string, string>
 
   constructor(
     private readonly valuePrefix = '',
     maxEntries = 1000,
   ) {
     this.local = new LruCache<string, LocalEntry>(maxEntries)
+    this.generationAtMiss = new LruCache<string, string>(maxEntries)
   }
 
   private generation(key: string): string {
@@ -77,36 +79,34 @@ export class SharedMemoryCacheStorage implements CacheStorage {
   }
 
   async read(key: string): Promise<CacheStorageEntry | null> {
+    const generation = this.generation(key)
     const json = getSharedUseCacheOp('get')?.(this.valuePrefix + key)
     if (typeof json === 'string') {
       const parsed = parseJson(json)
-      if (
-        parsed.ok &&
-        isStampedValue(parsed.value) &&
-        parsed.value.generation === this.generation(key)
-      )
+      if (parsed.ok && isStampedValue(parsed.value) && parsed.value.generation === generation)
         return Promise.resolve({ value: parsed.value.value })
       getSharedUseCacheOp('delete')?.(this.valuePrefix + key)
     }
 
     const entry = this.local.get(key)
-    if (!entry) return Promise.resolve(null)
-    if (entry.generation !== this.generation(key)) {
-      this.local.delete(key)
-      return Promise.resolve(null)
-    }
+    if (entry?.generation === generation) return Promise.resolve({ value: entry.value })
+    if (entry) this.local.delete(key)
 
-    return Promise.resolve({ value: entry.value })
+    this.generationAtMiss.set(key, generation)
+    return Promise.resolve(null)
   }
 
   async write(key: string, value: unknown, options: CacheWriteOptions): Promise<void> {
+    const generation = this.generationAtMiss.get(key) ?? this.generation(key)
+    this.generationAtMiss.delete(key)
+
     const json = isPlainData(value) ? JSON.stringify(value) : undefined
     if (json === undefined) {
       getSharedUseCacheOp('set')?.(this.valuePrefix + key, '', 0)
-      this.local.set(key, { value, generation: this.generation(key) }, options.ttlMs)
+      this.local.set(key, { value, generation }, options.ttlMs)
     } else {
       this.local.delete(key)
-      const stamped = `{"generation":${JSON.stringify(this.generation(key))},"value":${json}}`
+      const stamped = `{"generation":${JSON.stringify(generation)},"value":${json}}`
       getSharedUseCacheOp('set')?.(this.valuePrefix + key, stamped, options.ttlMs)
     }
     registerUseCacheEntryTags(key, options.tags ?? [])
