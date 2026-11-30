@@ -117,7 +117,7 @@ function legacyFinishStaticDocument(fizzHtml: string, headContent: string, injec
 /** Runs the emitted scripts the way a browser would and returns the queue. */
 function runEmbedScripts(html: string): unknown[] {
   const self: { __rari_f?: unknown[] } = {}
-  for (const match of html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g))
+  for (const match of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script[^>]*>/gi))
     vm.runInNewContext(match[1], { self })
 
   return self.__rari_f ?? []

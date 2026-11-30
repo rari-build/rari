@@ -23,7 +23,9 @@ test.describe('RSC payload with script-breaking strings', () => {
 
   test('escapes < in the embedded payload', async ({ request }) => {
     const html = await (await request.get('/hostile-payload')).text()
-    const flightScripts = [...html.matchAll(/<script[^>]*>(\(self\.__rari_f[\s\S]*?)<\/script>/g)]
+    const flightScripts = [
+      ...html.matchAll(/<script\b[^>]*>(\(self\.__rari_f[\s\S]*?)<\/script[^>]*>/gi),
+    ]
     expect(flightScripts.length).toBeGreaterThan(0)
     for (const [, body] of flightScripts) {
       expect(body).not.toContain('<')
