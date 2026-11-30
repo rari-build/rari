@@ -170,13 +170,14 @@ async fn warm_route(
     let cache_policy = response::RouteCachePolicy::from_cache_control(cache_control, path);
     let for_response_cache = cache_policy.enabled
         && state.response_cache.config.enabled
-        && state.config.server.origin.is_some();
+        && state.config.server.origin.is_some()
+        && request_context.rendered_static();
 
     let html = wrap_html_with_metadata(html, state);
     let etag = response::ResponseCache::generate_etag(html.as_bytes());
 
     if for_response_cache {
-        let merged_tags = super::merge_page_cache_tags(state, cache_policy.tags.clone()).await;
+        let merged_tags = super::merge_page_cache_tags(cache_policy.tags.clone(), &request_context);
         let body_bytes = bytes::Bytes::from(html);
 
         let (compressed_gzip, compressed_zstd, compressed_br) =
@@ -217,15 +218,17 @@ async fn warm_route(
         state.response_cache.set(html_cache_key, cached_response).await;
     }
 
-    let rsc_result =
-        layout_renderer.render_route(&route_match, &context, Some(request_context)).await;
+    let rsc_result = layout_renderer
+        .render_route(&route_match, &context, Some(Arc::clone(&request_context)))
+        .await;
 
     if let Ok(rsc_flight_protocol) = rsc_result {
         let rsc_cache_key =
             response::ResponseCache::generate_cache_key_with_mode(path, None, Some("rsc"), None);
 
-        if for_response_cache {
-            let merged_tags = super::merge_page_cache_tags(state, cache_policy.tags.clone()).await;
+        if for_response_cache && request_context.rendered_static() {
+            let merged_tags =
+                super::merge_page_cache_tags(cache_policy.tags.clone(), &request_context);
             let mut cache_headers = HeaderMap::new();
 
             if let Some(ref metadata) = context.metadata

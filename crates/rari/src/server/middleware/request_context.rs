@@ -191,7 +191,15 @@ impl Drop for FetchCleanupGuard {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RenderCacheInfo {
+    pub is_dynamic: bool,
+    pub cache_tags: Vec<String>,
+}
+
 pub struct RequestContext {
+    render_cache_info: Mutex<Option<RenderCacheInfo>>,
     fetch_cache: Arc<GlobalFetchCache>,
     in_flight_fetches: InFlightFetches,
     request_id: String,
@@ -209,6 +217,7 @@ pub struct RequestContext {
 impl RequestContext {
     pub fn new(route_path: String) -> Self {
         Self {
+            render_cache_info: Mutex::new(None),
             fetch_cache: global_fetch_cache(),
             in_flight_fetches: global_in_flight_fetches(),
             request_id: Uuid::new_v4().to_string(),
@@ -254,6 +263,18 @@ impl RequestContext {
     pub fn with_csp_nonce(mut self, nonce: Option<String>) -> Self {
         self.csp_nonce = nonce;
         self
+    }
+
+    pub fn record_render(&self, is_dynamic: bool, cache_tags: Vec<String>) {
+        *self.render_cache_info.lock() = Some(RenderCacheInfo { is_dynamic, cache_tags });
+    }
+
+    pub fn render_cache_info(&self) -> Option<RenderCacheInfo> {
+        self.render_cache_info.lock().clone()
+    }
+
+    pub fn rendered_static(&self) -> bool {
+        self.render_cache_info.lock().as_ref().is_some_and(|info| !info.is_dynamic)
     }
 
     pub fn request_id(&self) -> &str {
@@ -474,6 +495,22 @@ mod tests {
     use std::iter;
 
     use super::*;
+
+    #[test]
+    fn only_a_recorded_static_render_may_be_shared() {
+        let ctx = RequestContext::new("/page".to_string());
+        assert!(!ctx.rendered_static(), "no recorded render must not be cached");
+
+        ctx.record_render(true, vec![]);
+        assert!(!ctx.rendered_static(), "a dynamic render must not be cached");
+
+        ctx.record_render(false, vec!["posts".to_string()]);
+        assert!(ctx.rendered_static());
+        assert_eq!(
+            ctx.render_cache_info().map(|info| info.cache_tags),
+            Some(vec!["posts".to_string()])
+        );
+    }
 
     #[test]
     fn trace_headers_are_not_part_of_the_cache_key() {

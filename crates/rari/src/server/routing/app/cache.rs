@@ -11,6 +11,7 @@ use crate::server::{
     cache::response,
     compression::CompressionEncoding,
     host::utils::http::merge_vary_with_accept,
+    middleware::request_context::RequestContext,
 };
 
 pub fn request_cookie_header(headers: &HeaderMap) -> Option<&str> {
@@ -111,15 +112,16 @@ pub fn insert_response_cache_vary_header(
     }
 }
 
-pub async fn should_store_response_cache(
+pub fn should_store_response_cache(
     state: &ServerState,
     cache_policy: &response::RouteCachePolicy,
+    request_context: &RequestContext,
 ) -> bool {
     if !cache_policy.enabled || !state.response_cache.config.enabled {
         return false;
     }
 
-    !state.pipelines.runtime().is_dynamic_render().await.unwrap_or(true)
+    request_context.rendered_static()
 }
 
 pub async fn decompress_bytes(data: &Bytes, encoding: CompressionEncoding) -> Result<Bytes, Error> {

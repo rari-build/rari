@@ -136,11 +136,43 @@ function patchProcessShim(process: { [key: string]: unknown }) {
   }
 }
 
+const PROCESS_EVENT_METHODS = [
+  'on',
+  'once',
+  'off',
+  'addListener',
+  'prependListener',
+  'prependOnceListener',
+  'removeListener',
+  'removeAllListeners',
+  'emit',
+  'listeners',
+  'listenerCount',
+  'setUncaughtExceptionCaptureCallback',
+  'hasUncaughtExceptionCaptureCallback',
+] as const
+
+const loadNodeProcess = core.createLazyLoader<{ default: Record<string, unknown> }>('node:process')
+
+function delegateProcessEvents(process: { [key: string]: unknown }) {
+  for (const method of PROCESS_EVENT_METHODS) {
+    if (typeof process[method] === 'function') continue
+    process[method] = (...args: unknown[]) => {
+      const nodeProcess = loadNodeProcess().default
+      const fn = nodeProcess[method]
+      if (typeof fn !== 'function') return undefined
+      // oxlint-disable-next-line typescript/no-unsafe-return
+      return Reflect.apply(fn, nodeProcess, args)
+    }
+  }
+}
+
 if (!g.process) {
   g.process = createProcessShim()
 } else {
   patchProcessShim(g.process)
 }
+delegateProcessEvents(g.process)
 
 // @ts-expect-error - Minimal Buffer shim with incompatible signatures
 g.Buffer ??= class Buffer extends Uint8Array {

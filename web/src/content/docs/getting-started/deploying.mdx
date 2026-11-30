@@ -33,15 +33,30 @@ The server binds to `127.0.0.1:3000` by default. On supported platforms (Railway
 
 ## Environment Variables
 
-| Variable    | Description                                                        | Default                                                     |
-| ----------- | ------------------------------------------------------------------ | ----------------------------------------------------------- |
-| `PORT`      | Server port                                                        | `3000`                                                      |
-| `RSC_PORT`  | Alternative server port (fallback if `PORT` is not set)            | `3000`                                                      |
-| `NODE_ENV`  | Environment mode                                                   | `production` for `rari start`, `development` for `rari dev` |
-| `RUST_LOG`  | Rust runtime log level (`error`, `warn`, `info`, `debug`, `trace`) | `error`                                                     |
-| `RARI_HOST` | Server bind address                                                | `127.0.0.1` (`0.0.0.0` on Railway, Render, and Fly.io)      |
+| Variable            | Description                                                               | Default                                                         |
+| ------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `PORT`              | Server port                                                               | `3000`                                                          |
+| `RSC_PORT`          | Alternative server port (fallback if `PORT` is not set)                   | `3000`                                                          |
+| `NODE_ENV`          | Environment mode                                                          | `production` for `rari start`, `development` for `rari dev`     |
+| `RUST_LOG`          | Rust runtime log level (`error`, `warn`, `info`, `debug`, `trace`)        | `error`                                                         |
+| `RARI_HOST`         | Server bind address                                                       | `127.0.0.1` (`0.0.0.0` on Railway, Render, and Fly.io)          |
+| `RARI_JS_POOL_SIZE` | Number of rendering workers (see [Rendering workers](#rendering-workers)) | CPU cores available, up to 8, in production; `1` in development |
 
 `PORT` takes precedence over `RSC_PORT`. Most hosting platforms set `PORT` automatically.
+
+## Rendering Workers
+
+rari renders pages in a pool of JavaScript workers, each on its own CPU core. In production the pool has one worker per CPU core available to the server, up to 8; in a container with a CPU limit, the limit counts. In development there is one worker, so a code change reloads quickly.
+
+More workers serve more requests at once, and each one uses memory: about 85 MB under load for a page rendering a 1,000-row table, more for larger apps. On a small instance, or to leave cores for other processes, set the pool size yourself:
+
+```ts title="vite.config.ts"
+rari({
+  jsPoolSize: 2,
+})
+```
+
+`RARI_JS_POOL_SIZE` overrides `jsPoolSize` at deploy time.
 
 ## Caching
 
@@ -71,6 +86,8 @@ rari({
 ```
 
 A route's `s-maxage`, or a `max-age` above 0, also sets how long rari's page cache keeps it. `no-store` or `no-cache` turns rari's page cache off for that route as well.
+
+A page that reads request data, for example with `headers()` or `cookies()`, is never stored in rari's page cache: every request renders it again.
 
 ## OpenTelemetry
 

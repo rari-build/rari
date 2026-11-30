@@ -1,5 +1,8 @@
 'use server'
 
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { cookies } from 'rari/headers'
 
 export interface Todo {
@@ -19,52 +22,46 @@ const DEFAULT_TODOS: Todo[] = [
   { id: '2', text: 'Test Server Actions', completed: false, createdAt: new Date().toISOString() },
 ]
 
-const MAX_SESSIONS = 1000
+const SESSION_DIR = path.join(os.tmpdir(), 'rari-e2e-todo-sessions')
 
-class LRUMap<K, V> {
-  private readonly map: Map<K, V>
-  private readonly maxSize: number
-
-  constructor(maxSize: number) {
-    this.map = new Map()
-    this.maxSize = maxSize
-  }
-
-  get(key: K): V | undefined {
-    const value = this.map.get(key)
-    if (value !== undefined) {
-      this.map.delete(key)
-      this.map.set(key, value)
-    }
-
-    return value
-  }
-
-  set(key: K, value: V): void {
-    if (this.map.has(key)) this.map.delete(key)
-
-    this.map.set(key, value)
-
-    if (this.map.size > this.maxSize) {
-      const firstKey = this.map.keys().next().value
-      if (firstKey !== undefined) this.map.delete(firstKey)
-    }
-  }
-
-  has(key: K): boolean {
-    return this.map.has(key)
-  }
-
-  delete(key: K): boolean {
-    return this.map.delete(key)
-  }
-
-  get size(): number {
-    return this.map.size
-  }
+function sessionFile(id: string): string {
+  return path.join(SESSION_DIR, `${id.replaceAll(/[^\w-]/g, '_')}.json`)
 }
 
-const sessionStore = new LRUMap<string, Todo[]>(MAX_SESSIONS)
+function isTodoList(value: unknown): value is Todo[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (todo: unknown) =>
+        typeof todo === 'object' &&
+        todo !== null &&
+        'id' in todo &&
+        typeof todo.id === 'string' &&
+        'text' in todo &&
+        typeof todo.text === 'string' &&
+        'completed' in todo &&
+        typeof todo.completed === 'boolean',
+    )
+  )
+}
+
+const sessionStore = {
+  has(id: string): boolean {
+    return fs.existsSync(sessionFile(id))
+  },
+  get(id: string): Todo[] | undefined {
+    try {
+      const todos: unknown = JSON.parse(fs.readFileSync(sessionFile(id), 'utf8'))
+      return isTodoList(todos) ? todos : undefined
+    } catch {
+      return undefined
+    }
+  },
+  set(id: string, todos: readonly Todo[]): void {
+    fs.mkdirSync(SESSION_DIR, { recursive: true })
+    fs.writeFileSync(sessionFile(id), JSON.stringify(todos))
+  },
+}
 
 async function getSessionId(): Promise<string> {
   const store = await cookies()

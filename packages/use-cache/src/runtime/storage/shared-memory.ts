@@ -1,0 +1,104 @@
+import type { CacheStorage, CacheStorageEntry, CacheWriteOptions } from './types'
+import { registerUseCacheEntryTags } from '@/runtime/invalidation/cache-tag-registry'
+import { getSharedUseCacheOp } from '@/runtime/shared/deno-ops'
+import { LruCache } from './lru'
+
+interface LocalEntry {
+  readonly value: unknown
+  readonly generation: string
+}
+
+const MAX_DEPTH = 64
+
+function parseJson(json: string): { ok: true; value: unknown } | { ok: false } {
+  try {
+    return { ok: true, value: JSON.parse(json) as unknown }
+  } catch {
+    return { ok: false }
+  }
+}
+
+function isPlainObject(value: object): boolean {
+  const proto: unknown = Object.getPrototypeOf(value)
+  return (
+    (proto === Object.prototype || proto === null) &&
+    Object.getOwnPropertySymbols(value).length === 0
+  )
+}
+
+export function isPlainData(value: unknown, ancestors = new Set<object>(), depth = 0): boolean {
+  if (value === null) return true
+  if (typeof value === 'string' || typeof value === 'boolean') return true
+  if (typeof value === 'number') return Number.isFinite(value)
+  if (typeof value !== 'object' || depth > MAX_DEPTH || ancestors.has(value)) return false
+
+  ancestors.add(value)
+  try {
+    if (Array.isArray(value)) {
+      return (
+        Object.keys(value).length === value.length &&
+        value.every(item => isPlainData(item, ancestors, depth + 1))
+      )
+    }
+    return (
+      isPlainObject(value) &&
+      Object.values(value).every(item => isPlainData(item, ancestors, depth + 1))
+    )
+  } finally {
+    ancestors.delete(value)
+  }
+}
+
+export class SharedMemoryCacheStorage implements CacheStorage {
+  private readonly local: LruCache<string, LocalEntry>
+
+  constructor(
+    private readonly valuePrefix = '',
+    maxEntries = 1000,
+  ) {
+    this.local = new LruCache<string, LocalEntry>(maxEntries)
+  }
+
+  private generation(key: string): string {
+    const generation = getSharedUseCacheOp('generation')?.(key)
+    return typeof generation === 'string' ? generation : ''
+  }
+
+  async read(key: string): Promise<CacheStorageEntry | null> {
+    const json = getSharedUseCacheOp('get')?.(this.valuePrefix + key)
+    if (typeof json === 'string') {
+      const parsed = parseJson(json)
+      if (parsed.ok) return Promise.resolve({ value: parsed.value })
+      getSharedUseCacheOp('delete')?.(this.valuePrefix + key)
+    }
+
+    const entry = this.local.get(key)
+    if (!entry) return Promise.resolve(null)
+    if (entry.generation !== this.generation(key)) {
+      this.local.delete(key)
+      return Promise.resolve(null)
+    }
+
+    return Promise.resolve({ value: entry.value })
+  }
+
+  async write(key: string, value: unknown, options: CacheWriteOptions): Promise<void> {
+    const json = isPlainData(value) ? JSON.stringify(value) : undefined
+    if (json === undefined) {
+      this.local.set(key, { value, generation: this.generation(key) }, options.ttlMs)
+    } else {
+      getSharedUseCacheOp('set')?.(this.valuePrefix + key, json, options.ttlMs)
+    }
+    registerUseCacheEntryTags(key, options.tags ?? [])
+
+    return Promise.resolve()
+  }
+
+  async delete(key: string): Promise<void> {
+    getSharedUseCacheOp('delete')?.(this.valuePrefix + key)
+    if (this.valuePrefix !== '') getSharedUseCacheOp('delete')?.(key)
+    this.local.delete(key)
+
+    return Promise.resolve()
+  }
+}

@@ -9,6 +9,7 @@ pub mod ext;
 pub mod factory;
 pub mod module_loader;
 pub mod ops;
+pub mod shared_use_cache;
 pub mod transpile;
 
 use factory::{JsRuntimePool, PooledRuntime};
@@ -43,18 +44,6 @@ impl Default for JsExecutionRuntime {
     fn default() -> Self {
         Self::new(None)
     }
-}
-
-fn parse_string_array_value(value: &Value) -> Vec<String> {
-    if let Some(items) = value.as_array() {
-        return items.iter().filter_map(|item| item.as_str().map(ToString::to_string)).collect();
-    }
-
-    if let Some(text) = value.as_str() {
-        return serde_json::from_str(text).unwrap_or_default();
-    }
-
-    Vec::new()
 }
 
 fn pool_size_from_env() -> usize {
@@ -192,32 +181,6 @@ impl JsExecutionRuntime {
             metadata: merge_metadata_list(metadata_array),
             cacheable: collected.get("cacheable").and_then(Value::as_bool).unwrap_or(false),
         })
-    }
-
-    pub async fn collect_page_cache_tags(&self) -> Result<Vec<String>, RariError> {
-        const SCRIPT: &str = r"(() => {
-            const tags = new Set(
-                globalThis['~rari']?.pageCacheTags ? [...globalThis['~rari'].pageCacheTags] : [],
-            );
-            const fromRegistry = globalThis.__rariGetActiveUseCacheTags?.() ?? [];
-            for (const tag of fromRegistry)
-                tags.add(tag);
-            return [...tags];
-        })()";
-
-        let result =
-            self.execute_script("collect_page_cache_tags".to_string(), SCRIPT.to_string()).await?;
-
-        Ok(parse_string_array_value(&result))
-    }
-
-    pub async fn is_dynamic_render(&self) -> Result<bool, RariError> {
-        const SCRIPT: &str = "((globalThis['~rari']?.useCacheDynamicDepth ?? 0) > 0)";
-
-        let result =
-            self.execute_script("is_dynamic_render".to_string(), SCRIPT.to_string()).await?;
-
-        Ok(result.as_bool().unwrap_or(false))
     }
 
     pub async fn execute_function(

@@ -382,10 +382,10 @@ pub async fn handle_app_route(
 
                 let can_cache_rsc = !router_state_sensitive
                     && route_match.not_found.is_none()
-                    && should_store_response_cache(&state, &cache_policy).await;
+                    && should_store_response_cache(&state, &cache_policy, &request_context);
                 if can_cache_rsc {
                     let response_cache_tags =
-                        merge_page_cache_tags(&state, cache_policy.tags.clone()).await;
+                        merge_page_cache_tags(cache_policy.tags.clone(), &request_context);
                     if cookie_header.is_some() {
                         insert_response_cache_vary_header(&mut cache_headers, cookie_header, false);
                     }
@@ -558,7 +558,7 @@ pub async fn handle_app_route(
                         policy
                     };
 
-                    if should_store_response_cache(&state, &cache_policy).await {
+                    if should_store_response_cache(&state, &cache_policy, &request_context) {
                         let response_encoding = parts
                             .headers
                             .get("content-encoding")
@@ -614,7 +614,7 @@ pub async fn handle_app_route(
                         );
 
                         let merged_tags =
-                            merge_page_cache_tags(&state, cache_policy.tags.clone()).await;
+                            merge_page_cache_tags(cache_policy.tags.clone(), &request_context);
 
                         let cached_response = response::CachedResponse {
                             body: raw_body,
@@ -721,7 +721,8 @@ pub async fn handle_app_route(
             let cache_control_value = state.config.get_cache_control_for_route(path);
             let cache_policy =
                 response::RouteCachePolicy::from_cache_control(cache_control_value, path);
-            let mut for_response_cache = should_store_response_cache(&state, &cache_policy).await;
+            let mut for_response_cache =
+                should_store_response_cache(&state, &cache_policy, &request_context);
             if route_match.not_found.is_some() {
                 for_response_cache = false;
             }
@@ -799,7 +800,7 @@ pub async fn handle_app_route(
 
             if for_response_cache {
                 let response_cache_tags =
-                    merge_page_cache_tags(&state, cache_policy.tags.clone()).await;
+                    merge_page_cache_tags(cache_policy.tags.clone(), &request_context);
                 let body_bytes = final_html.clone();
 
                 let (compressed_gzip, compressed_zstd, compressed_br) =

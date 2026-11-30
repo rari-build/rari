@@ -592,6 +592,7 @@ impl LayoutRenderer {
 
         let runtime = self.rsc_runtime().await?;
 
+        let recorder = request_context.clone();
         let result = if let Some(ctx) = request_context {
             runtime
                 .with_request_context(ctx, move |rt| async move {
@@ -608,7 +609,19 @@ impl LayoutRenderer {
             }
         };
         let binary = rsc_binary.take();
-        Self::nav_payload_from_result(result?, binary)
+        let result = result?;
+        if let Some(ctx) = recorder.as_deref() {
+            let is_dynamic = result.get("is_dynamic").and_then(Value::as_bool).unwrap_or(true);
+            let cache_tags = result
+                .get("page_cache_tags")
+                .and_then(Value::as_array)
+                .map(|tags| {
+                    tags.iter().filter_map(|tag| tag.as_str().map(str::to_string)).collect()
+                })
+                .unwrap_or_default();
+            ctx.record_render(is_dynamic, cache_tags);
+        }
+        Self::nav_payload_from_result(result, binary)
     }
 
     pub async fn compose_route_for_action_refresh(
@@ -1234,6 +1247,9 @@ impl LayoutRenderer {
             };
 
             let (html, is_dynamic_render, page_cache_tags) = html;
+            if let Some(ctx) = request_context.as_deref() {
+                ctx.record_render(is_dynamic_render, page_cache_tags.clone());
+            }
 
             if layout_cache_enabled && route_match.not_found.is_none() && !is_dynamic_render {
                 let mut layout_cache_tags = page_cache_tags;

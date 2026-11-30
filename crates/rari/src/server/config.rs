@@ -5,8 +5,10 @@ use std::{
     env,
     fmt::{self, Display, Formatter},
     fs,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     sync::OnceLock,
+    thread,
 };
 
 use cow_utils::CowUtils;
@@ -46,10 +48,23 @@ pub struct ServerConfig {
     pub timeout_seconds: u64,
     #[serde(default = "default_js_pool_size")]
     pub js_pool_size: usize,
+    #[serde(skip)]
+    pub js_pool_size_configured: bool,
 }
 
 fn default_js_pool_size() -> usize {
     1
+}
+
+pub const MAX_DEFAULT_PRODUCTION_JS_POOL_SIZE: usize = 8;
+
+pub fn default_js_pool_size_for_mode(mode: Mode) -> usize {
+    match mode {
+        Mode::Development => 1,
+        Mode::Production => thread::available_parallelism()
+            .map_or(1, NonZeroUsize::get)
+            .clamp(1, MAX_DEFAULT_PRODUCTION_JS_POOL_SIZE),
+    }
 }
 
 impl Default for ServerConfig {
@@ -61,6 +76,7 @@ impl Default for ServerConfig {
             enable_logging: true,
             timeout_seconds: 30,
             js_pool_size: default_js_pool_size(),
+            js_pool_size_configured: false,
         }
     }
 }
@@ -534,6 +550,9 @@ impl Config {
         config.mode = mode;
         config.apply_mode_cache_control();
         config.sanitize_use_cache_for_mode();
+        if !config.server.js_pool_size_configured {
+            config.server.js_pool_size = default_js_pool_size_for_mode(mode);
+        }
         Ok(config)
     }
 
@@ -776,6 +795,7 @@ impl Config {
                         }
                         Ok(size) => {
                             config.server.js_pool_size = size;
+                            config.server.js_pool_size_configured = true;
                         }
                     }
                 }
@@ -906,6 +926,7 @@ impl Config {
                 return Err(ConfigError::Config("RARI_JS_POOL_SIZE must be >= 1".to_string()));
             }
             config.server.js_pool_size = pool_size;
+            config.server.js_pool_size_configured = true;
         }
 
         if config.mode == Mode::Development {
@@ -1364,11 +1385,36 @@ mod tests {
         let from_env = Config::from_env_with_base(Some(&temp_dir)).unwrap();
         assert_eq!(from_env.server.js_pool_size, 4);
 
+        let configured =
+            Config::load_from_env_with_base_for_mode(Mode::Production, Some(&temp_dir)).unwrap();
+        assert_eq!(configured.server.js_pool_size, 4);
+        unsafe { env::remove_var("RARI_JS_POOL_SIZE") };
+        let configured_dev =
+            Config::load_from_env_with_base_for_mode(Mode::Development, Some(&temp_dir)).unwrap();
+        assert_eq!(configured_dev.server.js_pool_size, 3);
+
+        fs::write(dist_server_dir.join("config.json"), "{}").unwrap();
+        let production =
+            Config::load_from_env_with_base_for_mode(Mode::Production, Some(&temp_dir)).unwrap();
+        assert_eq!(production.server.js_pool_size, default_js_pool_size_for_mode(Mode::Production));
+        let development =
+            Config::load_from_env_with_base_for_mode(Mode::Development, Some(&temp_dir)).unwrap();
+        assert_eq!(development.server.js_pool_size, 1);
+
         let _ = fs::remove_dir_all(&temp_dir);
         match prev {
             Some(v) => unsafe { env::set_var("RARI_JS_POOL_SIZE", v) },
             None => unsafe { env::remove_var("RARI_JS_POOL_SIZE") },
         }
+    }
+
+    #[test]
+    fn default_js_pool_size_uses_cores_in_production_only() {
+        let cores = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+        let production = default_js_pool_size_for_mode(Mode::Production);
+        assert_eq!(production, cores.clamp(1, MAX_DEFAULT_PRODUCTION_JS_POOL_SIZE));
+        assert!((1..=MAX_DEFAULT_PRODUCTION_JS_POOL_SIZE).contains(&production));
+        assert_eq!(default_js_pool_size_for_mode(Mode::Development), 1);
     }
 
     #[test]

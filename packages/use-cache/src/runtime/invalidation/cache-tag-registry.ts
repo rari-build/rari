@@ -1,4 +1,5 @@
 import type { CacheStorage } from '@/runtime/storage/types'
+import { getSharedUseCacheOp, hasSharedUseCacheOps } from '@/runtime/shared/deno-ops'
 
 const tagToKeys = new Map<string, Set<string>>()
 const keyToTags = new Map<string, Set<string>>()
@@ -32,7 +33,21 @@ function removeKeyTags(key: string): void {
   keyToTags.delete(key)
 }
 
+function forgetSharedKey(key: string): void {
+  getSharedUseCacheOp('delete')?.(key)
+}
+
+function stringArray(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : []
+}
+
 export function registerUseCacheEntryTags(key: string, tags: readonly string[]): void {
+  if (hasSharedUseCacheOps()) {
+    getSharedUseCacheOp('registerTags')?.(key, [...new Set(tags)])
+    return
+  }
   removeKeyTags(key)
   addKeyTags(key, tags)
 }
@@ -41,6 +56,20 @@ export async function invalidateUseCacheTag(
   tag: string,
   deleteKey: (key: string) => Promise<void>,
 ): Promise<number> {
+  if (hasSharedUseCacheOps()) {
+    let invalidated = 0
+    for (const key of stringArray(getSharedUseCacheOp('tagKeys')?.(tag))) {
+      try {
+        await deleteKey(key)
+        forgetSharedKey(key)
+        invalidated += 1
+      } catch (error) {
+        console.error(`[rari] failed to invalidate use cache key "${key}" for tag "${tag}":`, error)
+      }
+    }
+    return invalidated
+  }
+
   const keys = tagToKeys.get(tag)
   if (!keys || keys.size === 0) return 0
 
@@ -66,10 +95,12 @@ export async function invalidateUseCacheKey(
   deleteKey: (key: string) => Promise<void>,
 ): Promise<void> {
   await deleteKey(key)
-  removeKeyTags(key)
+  if (hasSharedUseCacheOps()) forgetSharedKey(key)
+  else removeKeyTags(key)
 }
 
 export function getActiveUseCacheTags(): string[] {
+  if (hasSharedUseCacheOps()) return stringArray(getSharedUseCacheOp('activeTags')?.())
   return [...tagToKeys.keys()]
 }
 

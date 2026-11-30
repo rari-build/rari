@@ -252,9 +252,17 @@
     const sentBinary = rscBinary != null && binaryKey != null && binaryKey !== ''
     if (sentBinary) Deno.core.ops.op_rari_put_rsc_binary(binaryKey, rscBinary)
 
+    const rari = g['~rari']
+    const isDynamic = (rari?.useCacheDynamicDepth ?? 0) > 0
+    const pageCacheTags = isDynamic
+      ? []
+      : [...new Set([...(rari?.pageCacheTags ?? []), ...(g.__rariGetActiveUseCacheTags?.() ?? [])])]
+
     const result = {
       rsc_data: sentBinary ? '' : rscData,
       rsc_binary: sentBinary ? true : undefined,
+      is_dynamic: isDynamic,
+      page_cache_tags: pageCacheTags,
       boundaries,
       pending_promises: pendingPromises,
       has_suspense: boundaries.length > 0 || pendingPromises.length > 0,
