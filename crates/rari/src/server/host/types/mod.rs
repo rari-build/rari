@@ -8,7 +8,7 @@ pub mod request;
 
 use crate::{
     RscHtmlRenderer, RscRenderer,
-    rendering::layout::LayoutHtmlCache,
+    rendering::{base::RenderPipelines, layout::LayoutHtmlCache},
     server::{
         cache::{
             CacheHandlerRegistry,
@@ -78,7 +78,10 @@ impl FallbackHtmlCache {
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct ServerState {
+    /// Exclusive access for dev-time component registration and HMR only.
     pub renderer: Arc<Mutex<RscRenderer>>,
+    /// The runtime and pipeline handle for requests: shared without a lock.
+    pub pipelines: Arc<RenderPipelines>,
     pub ssr_renderer: Arc<RscHtmlRenderer>,
     pub config: Arc<Config>,
     pub app_router: Option<Arc<AppRouter>>,

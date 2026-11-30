@@ -5,7 +5,7 @@ use std::{future::Future, pin::Pin, sync::Arc};
 use bytes::Bytes;
 use rari_error::RariError;
 use serde_json::Value;
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use super::{
@@ -16,7 +16,7 @@ use super::{
 use crate::{
     RscHtmlRenderer,
     rendering::{
-        base::{RscRenderer, run_with_renderer_result},
+        base::RenderPipelines,
         html_shell::inject_css_links,
         layout::{
             LayoutInfo, RouteComposer,
@@ -43,6 +43,13 @@ use crate::{
 };
 
 const LAYOUT_KEY_PREFIX: &str = "layout:";
+
+fn take_string(result: &mut Value, key: &str) -> Option<String> {
+    match result.get_mut(key).map(Value::take) {
+        Some(Value::String(value)) => Some(value),
+        _ => None,
+    }
+}
 
 #[must_use]
 pub fn is_rari_page_not_found(err: &RariError) -> bool {
@@ -407,20 +414,30 @@ async fn compose_then_queue_streaming_script(
 }
 
 pub struct LayoutRenderer {
-    renderer: Arc<Mutex<RscRenderer>>,
+    pipelines: Arc<RenderPipelines>,
     html_cache: Arc<LayoutHtmlCache>,
 }
 
 impl LayoutRenderer {
-    pub fn new(renderer: Arc<Mutex<RscRenderer>>) -> Self {
-        Self { renderer, html_cache: Arc::new(LayoutHtmlCache::new()) }
+    pub fn new(pipelines: Arc<RenderPipelines>) -> Self {
+        Self { pipelines, html_cache: Arc::new(LayoutHtmlCache::new()) }
     }
 
     pub fn with_shared_cache(
-        renderer: Arc<Mutex<RscRenderer>>,
+        pipelines: Arc<RenderPipelines>,
         html_cache: Arc<LayoutHtmlCache>,
     ) -> Self {
-        Self { renderer, html_cache }
+        Self { pipelines, html_cache }
+    }
+
+    async fn rsc_runtime(&self) -> Result<Arc<JsExecutionRuntime>, RariError> {
+        self.pipelines.ensure_rsc_pipeline().await?;
+        Ok(Arc::clone(self.pipelines.runtime()))
+    }
+
+    async fn streaming_runtime(&self) -> Result<Arc<JsExecutionRuntime>, RariError> {
+        self.pipelines.ensure_streaming_pipeline().await?;
+        Ok(Arc::clone(self.pipelines.runtime()))
     }
 
     pub fn create_shared_cache() -> Arc<LayoutHtmlCache> {
@@ -505,10 +522,10 @@ impl LayoutRenderer {
         let result = if let Some(runtime) = sticky_runtime {
             runtime.execute_script("check_not_found".to_string(), check_script).await?
         } else {
-            let renderer = self.renderer.lock().await;
-            let runtime = Arc::clone(&renderer.runtime);
-            drop(renderer);
-            runtime.execute_script("check_not_found".to_string(), check_script).await?
+            self.pipelines
+                .runtime()
+                .execute_script("check_not_found".to_string(), check_script)
+                .await?
         };
 
         if production
@@ -573,29 +590,25 @@ impl LayoutRenderer {
             Some(rsc_binary.key()),
         )?;
 
-        let runtime = run_with_renderer_result(Arc::clone(&self.renderer), |renderer| async move {
-            renderer.ensure_rsc_pipeline().await?;
-            Ok(Arc::clone(&renderer.runtime))
-        })
-        .await?;
+        let runtime = self.rsc_runtime().await?;
 
         let result = if let Some(ctx) = request_context {
             runtime
                 .with_request_context(ctx, move |rt| async move {
-                    Self::run_composition_on(None, Some(rt), composition_script).await
+                    Self::run_composition_on(rt, composition_script).await
                 })
                 .await
         } else {
             match runtime.pick_runtime().await {
                 Ok(handle) => {
                     let rt = Arc::clone(handle.runtime());
-                    Self::run_composition_on(None, Some(rt), composition_script).await
+                    Self::run_composition_on(rt, composition_script).await
                 }
                 Err(e) => Err(e),
             }
         };
         let binary = rsc_binary.take();
-        Self::nav_payload_from_result(&result?, binary)
+        Self::nav_payload_from_result(result?, binary)
     }
 
     pub async fn compose_route_for_action_refresh(
@@ -632,14 +645,7 @@ impl LayoutRenderer {
                 .map_err(|e| RariError::serialization(e.to_string()))?
         );
 
-        let runtime = {
-            let renderer = Arc::clone(&self.renderer);
-            run_with_renderer_result(renderer, move |renderer| async move {
-                renderer.ensure_rsc_pipeline().await?;
-                Ok(Arc::clone(&renderer.runtime))
-            })
-            .await?
-        };
+        let runtime = { self.rsc_runtime().await? };
 
         runtime
             .with_request_context(request_context, move |rt| async move {
@@ -778,16 +784,7 @@ impl LayoutRenderer {
                     }})()",
                 );
 
-                let runtime = {
-                    run_with_renderer_result(
-                        Arc::clone(&self.renderer),
-                        move |renderer| async move {
-                            renderer.ensure_streaming_pipeline().await?;
-                            Ok(Arc::clone(&renderer.runtime))
-                        },
-                    )
-                    .await?
-                };
+                let runtime = self.streaming_runtime().await?;
 
                 let (completion, stream_lease) = compose_then_queue_streaming_script(
                     &runtime,
@@ -840,7 +837,6 @@ impl LayoutRenderer {
                 let shell = Bytes::from_static(b"<!DOCTYPE html>");
                 let closing = Bytes::new();
 
-                let renderer = Arc::clone(&self.renderer);
                 let route_match = route_match.clone();
                 let mut context = context.clone();
                 let loading_component_id = loading_component_id.clone();
@@ -850,33 +846,26 @@ impl LayoutRenderer {
                 let metadata_rx = metadata_rx;
 
                 let route_match_for_prep = route_match.clone();
-                let (runtime, head_content_json) =
-                    run_with_renderer_result(renderer, move |renderer| async move {
-                        renderer.ensure_streaming_pipeline().await?;
+                let runtime = self.streaming_runtime().await?;
+                let head_content_json = {
+                    let html_renderer = RscHtmlRenderer::with_public_dir(
+                        Arc::clone(&runtime),
+                        config.public_dir().clone(),
+                    );
+                    let css_links = RscHtmlRenderer::css_links_for_route(&route_match_for_prep);
+                    let cache_template = config.rsc_html.cache_template;
+                    let is_dev_mode = config.is_development();
+                    let vite_host = config.vite.host.clone();
+                    let vite_port = config.vite.port;
+                    let template = html_renderer
+                        .load_template(cache_template, is_dev_mode, &vite_host, vite_port)
+                        .await?;
+                    let template = inject_css_links(&template, &css_links);
 
-                        let html_renderer = RscHtmlRenderer::with_public_dir(
-                            Arc::clone(&renderer.runtime),
-                            config.public_dir().clone(),
-                        );
-                        let css_links = RscHtmlRenderer::css_links_for_route(&route_match_for_prep);
-                        let cache_template = config.rsc_html.cache_template;
-                        let is_dev_mode = config.is_development();
-                        let vite_host = config.vite.host.clone();
-                        let vite_port = config.vite.port;
-                        let template = html_renderer
-                            .load_template(cache_template, is_dev_mode, &vite_host, vite_port)
-                            .await?;
-                        let template = inject_css_links(&template, &css_links);
+                    let head_content = RscHtmlRenderer::client_head_fragment(&template).to_string();
 
-                        let head_content =
-                            RscHtmlRenderer::client_head_fragment(&template).to_string();
-
-                        let head_content_json = serde_json::to_string(&head_content)
-                            .unwrap_or_else(|_| "\"\"".to_string());
-
-                        Ok((Arc::clone(&renderer.runtime), head_content_json))
-                    })
-                    .await?;
+                    serde_json::to_string(&head_content).unwrap_or_else(|_| "\"\"".to_string())
+                };
 
                 tokio::spawn(async move {
                     let fallback_metadata = context.metadata.take();
@@ -1057,12 +1046,10 @@ impl LayoutRenderer {
 
                 let prepared = {
                     let composition_script = composition_script.clone();
-                    run_with_renderer_result(Arc::clone(&self.renderer), move |renderer| async move {
-                        renderer.ensure_streaming_pipeline().await?;
-
-                        let runtime = Arc::clone(&renderer.runtime);
+                    let runtime = self.streaming_runtime().await?;
+                    async move {
                         let html_renderer = Arc::new(RscHtmlRenderer::with_public_dir(
-                            Arc::clone(&renderer.runtime),
+                            Arc::clone(&runtime),
                             config.public_dir().clone(),
                         ));
                         let css_links = RscHtmlRenderer::css_links_for_route(&route_match);
@@ -1145,7 +1132,7 @@ impl LayoutRenderer {
                     }})()",
                         );
 
-                        Ok((
+                        Ok::<_, RariError>((
                             runtime,
                             html_renderer,
                             css_links,
@@ -1155,7 +1142,7 @@ impl LayoutRenderer {
                             vite_host,
                             vite_port,
                         ))
-                    })
+                    }
                     .await?
                 };
 
@@ -1181,7 +1168,7 @@ impl LayoutRenderer {
                         let css_links = css_links.clone();
                         let vite_host = vite_host.clone();
                         async move {
-                            let result = rt
+                            let mut result = rt
                                 .execute_script("static_document_render".to_string(), script)
                                 .await?;
 
@@ -1200,11 +1187,7 @@ impl LayoutRenderer {
                                 )));
                             }
 
-                            let html = result
-                                .get("html")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or_default()
-                                .to_string();
+                            let html = take_string(&mut result, "html").unwrap_or_default();
 
                             let assembled = html_renderer
                                 .assemble_document(
@@ -1274,21 +1257,9 @@ impl LayoutRenderer {
     }
 
     async fn run_composition_on(
-        renderer: Option<&RscRenderer>,
-        runtime: Option<Arc<dyn JsRuntimeInterface>>,
+        rt: Arc<dyn JsRuntimeInterface>,
         composition_script: String,
     ) -> Result<Value, RariError> {
-        let rt = if let Some(rt) = runtime {
-            rt
-        } else {
-            let renderer = renderer.ok_or_else(|| {
-                RariError::internal("run_composition_on requires renderer or runtime")
-            })?;
-            renderer.ensure_rsc_pipeline().await?;
-            let handle = renderer.runtime.pick_runtime().await?;
-            Arc::clone(handle.runtime())
-        };
-
         let promise_result =
             rt.execute_script("compose_and_render".to_string(), composition_script).await?;
 
@@ -1300,7 +1271,7 @@ impl LayoutRenderer {
     }
 
     fn nav_payload_from_result(
-        result: &Value,
+        result: Value,
         binary: Option<Vec<u8>>,
     ) -> Result<RscNavPayload, RariError> {
         if result.get("rsc_binary").and_then(Value::as_bool) == Some(true) {
@@ -1313,26 +1284,25 @@ impl LayoutRenderer {
         Ok(RscNavPayload::Text(Self::extract_flight_text(result)?))
     }
 
-    fn extract_flight_text(result: &Value) -> Result<String, RariError> {
-        let rsc_data = result.get("rsc_data").ok_or_else(|| {
+    fn extract_flight_text(mut result: Value) -> Result<String, RariError> {
+        let Some(rsc_data) = result.get_mut("rsc_data") else {
             tracing::error!(
                 "Failed to extract RSC data from result (keys: {:?})",
                 result.as_object().map(|o| o.keys().collect::<Vec<_>>())
             );
-            RariError::internal("No RSC data in render result")
-        })?;
+            return Err(RariError::internal("No RSC data in render result"));
+        };
 
-        if let Some(flight_protocol_str) = rsc_data.as_str() {
-            if flight_protocol_str.trim().is_empty() {
-                return Err(RariError::internal("No RSC data in render result"));
+        match rsc_data.take() {
+            Value::String(flight) if flight.trim().is_empty() => {
+                Err(RariError::internal("No RSC data in render result"))
             }
-            return Ok(flight_protocol_str.to_string());
+            Value::String(flight) => Ok(flight),
+            _ => Err(RariError::internal(
+                "RSC render did not produce a Flight protocol string. The renderer may not be loaded."
+                    .to_string(),
+            )),
         }
-
-        Err(RariError::internal(
-            "RSC render did not produce a Flight protocol string. The renderer may not be loaded."
-                .to_string(),
-        ))
     }
 
     pub fn compose_route_script(
@@ -1545,16 +1515,16 @@ mod tests {
     fn nav_payload_uses_text_unless_the_composer_sent_binary() {
         let text = serde_json::json!({ "rsc_data": "0:\"hello\"\n" });
         assert!(matches!(
-            LayoutRenderer::nav_payload_from_result(&text, None),
+            LayoutRenderer::nav_payload_from_result(text, None),
             Ok(RscNavPayload::Text(flight)) if flight == "0:\"hello\"\n"
         ));
 
         let binary = serde_json::json!({ "rsc_data": "", "rsc_binary": true });
         assert!(matches!(
-            LayoutRenderer::nav_payload_from_result(&binary, Some(vec![0xff, 0x00, 0x0a])),
+            LayoutRenderer::nav_payload_from_result(binary.clone(), Some(vec![0xff, 0x00, 0x0a])),
             Ok(RscNavPayload::Binary(bytes)) if bytes == [0xff, 0x00, 0x0a]
         ));
-        assert!(LayoutRenderer::nav_payload_from_result(&binary, None).is_err());
+        assert!(LayoutRenderer::nav_payload_from_result(binary, None).is_err());
     }
 
     #[tokio::test]

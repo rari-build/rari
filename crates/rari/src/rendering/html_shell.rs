@@ -150,37 +150,47 @@ pub struct RscHtmlRenderer {
     public_dir: PathBuf,
 }
 
+pub(crate) fn starts_with_ignore_ascii_case(html: &str, prefix: &str) -> bool {
+    html.trim_start()
+        .as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+}
+
+#[cfg(test)]
 pub(crate) fn inject_head_tags(template: &str, tags: &str) -> String {
+    inject_head_tags_into(template.to_string(), tags)
+}
+
+pub(crate) fn inject_head_tags_into(mut document: String, tags: &str) -> String {
     let tags = tags.trim();
     if tags.is_empty() {
-        return template.to_string();
+        return document;
     }
 
     let tag_block = split_head_inject_units(tags)
         .into_iter()
-        .filter(|unit| !template.contains(unit.as_str()))
+        .filter(|unit| !document.contains(unit.as_str()))
         .collect::<Vec<_>>()
         .join("\n");
 
     if tag_block.is_empty() {
-        return template.to_string();
+        return document;
     }
 
     let tag_block = format!("{tag_block}\n");
-    if let Some(head_end) = find_closing_head_tag(template) {
-        let mut result = String::with_capacity(template.len() + tag_block.len());
-        result.push_str(&template[..head_end]);
-        result.push_str(&tag_block);
-        result.push_str(&template[head_end..]);
-        result
-    } else {
-        format!("{tag_block}{template}")
-    }
+    let insert_at = find_closing_head_tag(&document).unwrap_or(0);
+    document.insert_str(insert_at, &tag_block);
+    document
 }
 
 pub(crate) fn inject_css_links(template: &str, css_links: &[String]) -> String {
+    inject_css_links_into(template.to_string(), css_links)
+}
+
+pub(crate) fn inject_css_links_into(mut result: String, css_links: &[String]) -> String {
     if css_links.is_empty() {
-        return template.to_string();
+        return result;
     }
 
     let mut stylesheet_links = Vec::new();
@@ -188,7 +198,7 @@ pub(crate) fn inject_css_links(template: &str, css_links: &[String]) -> String {
 
     for href in css_links {
         if let Some(font_url) = href.strip_prefix("preload:") {
-            if RscHtmlRenderer::template_has_href(template, font_url) {
+            if RscHtmlRenderer::template_has_href(&result, font_url) {
                 continue;
             }
             let type_attr = if font_url.ends_with(".woff") {
@@ -205,7 +215,7 @@ pub(crate) fn inject_css_links(template: &str, css_links: &[String]) -> String {
                 RscHtmlRenderer::escape_html_attribute(font_url),
                 type_attr
             ));
-        } else if !RscHtmlRenderer::template_has_href(template, href) {
+        } else if !RscHtmlRenderer::template_has_href(&result, href) {
             stylesheet_links.push(format!(
                 r#"<link rel="stylesheet" href="{}">"#,
                 RscHtmlRenderer::escape_html_attribute(href)
@@ -214,18 +224,16 @@ pub(crate) fn inject_css_links(template: &str, css_links: &[String]) -> String {
     }
 
     if preload_links.is_empty() && stylesheet_links.is_empty() {
-        return template.to_string();
+        return result;
     }
 
-    let mut result = template.to_string();
-    let has_head = find_closing_head_tag(&result).is_some();
-
-    if !has_head {
+    if find_closing_head_tag(&result).is_none() {
         let mut combined = Vec::with_capacity(preload_links.len() + stylesheet_links.len());
         combined.extend(preload_links);
         combined.extend(stylesheet_links);
         let block = format!("{}\n", combined.join("\n"));
-        return format!("{block}{result}");
+        result.insert_str(0, &block);
+        return result;
     }
 
     if !preload_links.is_empty() {
@@ -672,7 +680,7 @@ import 'http://{host}:{vite_port}/@id/virtual:rari-entry-client';
         css_links: &[String],
     ) -> Result<String, RariError> {
         let is_complete_document = html_content.trim_start().starts_with("<!DOCTYPE")
-            || html_content.trim_start().cow_to_lowercase().starts_with("<html");
+            || starts_with_ignore_ascii_case(&html_content, "<html");
 
         if !is_complete_document {
             return Err(RariError::internal(
@@ -687,13 +695,11 @@ import 'http://{host}:{vite_port}/@id/virtual:rari-entry-client';
             self.load_template(cache_template, is_dev_mode, vite_host, vite_port).await?
         };
 
-        let mut final_html = html_content;
-        final_html = inject_head_tags(&final_html, &client_head);
-        final_html = inject_css_links(&final_html, css_links);
+        let mut final_html = inject_head_tags_into(html_content, &client_head);
+        final_html = inject_css_links_into(final_html, css_links);
 
-        let trimmed_lower = final_html.trim_start().cow_to_lowercase();
-        if !trimmed_lower.starts_with("<!doctype") {
-            final_html = format!("<!DOCTYPE html>\n{final_html}");
+        if !starts_with_ignore_ascii_case(&final_html, "<!doctype") {
+            final_html.insert_str(0, "<!DOCTYPE html>\n");
         }
 
         Ok(final_html)

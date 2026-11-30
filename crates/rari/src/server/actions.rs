@@ -24,13 +24,10 @@ use serde_json::Value;
 
 use crate::{
     rendering::{
-        base::{
-            constants::{ACTION_FLIGHT_ENCODE_SCRIPT, ACTION_HANDLER_SCRIPT, GET_RSC_BINARY_B64},
-            run_with_renderer_result,
-        },
+        base::constants::{ACTION_FLIGHT_ENCODE_SCRIPT, ACTION_HANDLER_SCRIPT},
         layout::{LayoutRenderer, create_layout_context},
     },
-    runtime::factory::JsRuntimeInterface,
+    runtime::{factory::JsRuntimeInterface, ops::RscBinarySlot},
     server::{
         ServerState,
         cache::revalidate::{invalidate_route_caches, invalidate_route_caches_on},
@@ -462,16 +459,6 @@ fn rpc_action_flight_response(
     response
 }
 
-async fn capture_last_action_flight_binary(
-    runtime: &Arc<dyn JsRuntimeInterface>,
-) -> Result<Option<Vec<u8>>, RariError> {
-    let result = runtime
-        .execute_script("get_action_flight_binary_b64".to_string(), GET_RSC_BINARY_B64.to_string())
-        .await?;
-
-    Ok(result.as_str().and_then(|b64| BASE64_STANDARD.decode(b64).ok()))
-}
-
 fn parse_query_string(search: &str) -> FxHashMap<String, String> {
     let mut query_params = FxHashMap::default();
     let query = search.strip_prefix('?').unwrap_or(search);
@@ -569,7 +556,7 @@ async fn compose_action_refresh_route(
 
     if route_match.not_found.is_none() && route_match.route.is_dynamic {
         let layout_renderer = LayoutRenderer::with_shared_cache(
-            Arc::clone(&state.renderer),
+            Arc::clone(&state.pipelines),
             Arc::clone(&state.layout_html_cache),
         );
         match layout_renderer.check_page_not_found_on(&route_match, &context, sticky_runtime).await
@@ -602,7 +589,7 @@ async fn compose_action_refresh_route(
     }
 
     let layout_renderer = LayoutRenderer::with_shared_cache(
-        Arc::clone(&state.renderer),
+        Arc::clone(&state.pipelines),
         Arc::clone(&state.layout_html_cache),
     );
     if let Some(runtime) = sticky_runtime {
@@ -687,10 +674,7 @@ async fn handle_server_action_at_path(
         .and_then(|value| value.to_str().ok())
         .unwrap_or("text/plain;charset=UTF-8");
 
-    let runtime = {
-        let renderer = state.renderer.lock().await;
-        Arc::clone(&renderer.runtime)
-    };
+    let runtime = Arc::clone(state.pipelines.runtime());
 
     let script = match build_action_script(action_id, content_type, &body) {
         Ok(script) => script,
@@ -706,11 +690,7 @@ async fn handle_server_action_at_path(
 
     let script_name = action_script_name(action_id);
 
-    if let Err(e) = run_with_renderer_result(Arc::clone(&state.renderer), |renderer| async move {
-        renderer.ensure_rsc_pipeline().await
-    })
-    .await
-    {
+    if let Err(e) = state.pipelines.ensure_rsc_pipeline().await {
         tracing::error!("Failed to ensure RSC pipeline for server action: {}", e);
         return Ok(rpc_action_error_response(
             &e,
@@ -866,9 +846,14 @@ async fn handle_server_action_at_path(
         format!("action_flight_encode_req{nonce}.ts")
     };
 
+    let flight_binary = RscBinarySlot::new();
+    let encode_script = format!(
+        "(globalThis['~rari'] ??= {{}}).actionFlightBinaryKey = '{}';\n{ACTION_FLIGHT_ENCODE_SCRIPT}",
+        flight_binary.key()
+    );
     let flight_body = match async {
-        leased.execute_script(encode_script_name, ACTION_FLIGHT_ENCODE_SCRIPT.to_string()).await?;
-        capture_last_action_flight_binary(leased.runtime()).await
+        leased.execute_script(encode_script_name, encode_script).await?;
+        Ok::<_, RariError>(flight_binary.take())
     }
     .await
     {

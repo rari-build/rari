@@ -187,6 +187,7 @@ declare global {
       lastRscBinary?: Uint8Array
       actionPostUrl?: string
       actionRefreshSearch?: string
+      actionFlightBinaryKey?: string
       isActionRefreshCompose?: boolean
       actionRefreshElement?: unknown
       actionFormState?: unknown

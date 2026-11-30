@@ -179,6 +179,7 @@ impl Server {
             Arc::new(ssr)
         };
 
+        let pipelines = Arc::clone(&renderer.pipelines);
         let renderer_arc = Arc::new(Mutex::new(renderer));
 
         {
@@ -246,6 +247,7 @@ impl Server {
 
         let state = ServerState {
             renderer: renderer_arc,
+            pipelines,
             ssr_renderer,
             config: Arc::new(config.clone()),
             app_router,

@@ -1,13 +1,15 @@
-async function readStreamToLastRscBinary(stream: ReadableStream<Uint8Array>): Promise<void> {
+async function readStreamToLastRscBinary(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
   const rari = (g['~rari'] ??= {})
-  rari.lastRscBinary = await readStreamToUint8Array(stream)
+  const bytes = await readStreamToUint8Array(stream)
+  rari.lastRscBinary = bytes
+  return bytes
 }
 
 async function encodeActionFlightResponse(
   actionResult: unknown,
   refreshElement?: unknown,
   renderedSearch?: string,
-): Promise<void> {
+): Promise<Uint8Array> {
   const flightServer = g['~reactServerRenderer'] as
     | {
         renderToReadableStream?: (
@@ -41,7 +43,7 @@ async function encodeActionFlightResponse(
     },
   })
 
-  await readStreamToLastRscBinary(stream)
+  return readStreamToLastRscBinary(stream)
 }
 
 function withSkipRefreshMarker(result: unknown): unknown {

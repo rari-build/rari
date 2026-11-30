@@ -30,9 +30,8 @@ use crate::{
     utils::path::path_to_file_url,
 };
 
-async fn clone_renderer_runtime(state: &ServerState) -> Arc<JsExecutionRuntime> {
-    let renderer = state.renderer.lock().await;
-    Arc::clone(&renderer.runtime)
+fn clone_renderer_runtime(state: &ServerState) -> Arc<JsExecutionRuntime> {
+    Arc::clone(state.pipelines.runtime())
 }
 
 const PROXY_MANIFEST_PATH: &str = "dist/server/proxy.json";
@@ -438,7 +437,7 @@ async fn execute_proxy(
         "headers": headers,
     });
 
-    let runtime = clone_renderer_runtime(state).await;
+    let runtime = clone_renderer_runtime(state);
 
     let result_json = runtime.execute_function("~rariExecuteProxy", vec![request_data]).await?;
 
@@ -678,7 +677,7 @@ pub async fn initialize_proxy(state: &ServerState) -> Result<(), RariError> {
     };
     let proxy_specifier = path_to_file_url(&proxy_absolute);
 
-    let runtime = clone_renderer_runtime(state).await;
+    let runtime = clone_renderer_runtime(state);
 
     let init_script = format!(
         r#"(async function() {{

@@ -126,7 +126,7 @@ async fn warm_route(
     let mut context = create_warmup_context(&route_match);
 
     let layout_renderer = LayoutRenderer::with_shared_cache(
-        Arc::clone(&state.renderer),
+        Arc::clone(&state.pipelines),
         Arc::clone(&state.layout_html_cache),
     );
 

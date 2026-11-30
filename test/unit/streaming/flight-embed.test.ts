@@ -16,11 +16,39 @@ interface LiveFlightSource {
   tryDrainNext: () => FlightItem | null
 }
 
+type FormatFlightItems = (items: ReadonlyArray<Readonly<FlightItem>>, nonce: string) => string
+
+type FinishStaticDocument = (fizzHtml: string, headContent: string, bodyInjection: string) => string
+
+interface FlightInternals {
+  createLiveFlightSource: () => LiveFlightSource
+  formatFlightItems: FormatFlightItems
+  finishStaticDocument: FinishStaticDocument
+  stripLeadingDoctype: (html: string) => string
+  findClosingHeadTag: (html: string) => number
+}
+
 function isFlightSourceFactory(value: unknown): value is () => LiveFlightSource {
   return typeof value === 'function'
 }
 
-function loadCreateLiveFlightSource(): () => LiveFlightSource {
+function isFormatFlightItems(value: unknown): value is FormatFlightItems {
+  return typeof value === 'function'
+}
+
+function isFinishStaticDocument(value: unknown): value is FinishStaticDocument {
+  return typeof value === 'function'
+}
+
+function isStringTransform(value: unknown): value is (html: string) => string {
+  return typeof value === 'function'
+}
+
+function isOffsetLookup(value: unknown): value is (html: string) => number {
+  return typeof value === 'function'
+}
+
+function loadFlightInternals(): FlightInternals {
   const sourcePath = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
     '../../../crates/rari/src/rendering/layout/js/streaming_fizz.ts',
@@ -30,24 +58,70 @@ function loadCreateLiveFlightSource(): () => LiveFlightSource {
   if (!source.includes(hook)) throw new Error(`streaming_fizz.ts no longer contains "${hook}"`)
   const exposed = source.replace(
     hook,
-    `${hook}\n  rari.createLiveFlightSource = rariCreateLiveFlightSource`,
+    `${hook}\n  rari.createLiveFlightSource = rariCreateLiveFlightSource\n  rari.formatFlightItems = rariFormatFlightItems\n  rari.finishStaticDocument = rariFinishStaticDocument\n  rari.stripLeadingDoctype = rariStripLeadingDoctype\n  rari.findClosingHeadTag = rariFindClosingHeadTag`,
   )
 
   const sandbox: Record<string, unknown> = { TextDecoder, TextEncoder, btoa, console }
   sandbox.g = sandbox
   vm.runInNewContext(exposed, sandbox)
   const rari = sandbox['~rari']
-  const create: unknown =
-    typeof rari === 'object' && rari !== null
-      ? Reflect.get(rari, 'createLiveFlightSource')
-      : undefined
-  if (!isFlightSourceFactory(create))
-    throw new TypeError('failed to load rariCreateLiveFlightSource from streaming_fizz.ts')
+  const read = (name: string): unknown =>
+    typeof rari === 'object' && rari !== null ? Reflect.get(rari, name) : undefined
+  const create = read('createLiveFlightSource')
+  const format = read('formatFlightItems')
+  const finish = read('finishStaticDocument')
+  const strip = read('stripLeadingDoctype')
+  const findHead = read('findClosingHeadTag')
+  if (
+    !isFlightSourceFactory(create) ||
+    !isFormatFlightItems(format) ||
+    !isFinishStaticDocument(finish) ||
+    !isStringTransform(strip) ||
+    !isOffsetLookup(findHead)
+  )
+    throw new TypeError('failed to load flight internals from streaming_fizz.ts')
 
-  return create
+  return {
+    createLiveFlightSource: create,
+    formatFlightItems: format,
+    finishStaticDocument: finish,
+    stripLeadingDoctype: strip,
+    findClosingHeadTag: findHead,
+  }
 }
 
-const createLiveFlightSource = loadCreateLiveFlightSource()
+const {
+  createLiveFlightSource,
+  formatFlightItems,
+  finishStaticDocument,
+  stripLeadingDoctype,
+  findClosingHeadTag,
+} = loadFlightInternals()
+
+/** The static document assembly as it was before RARI-20, kept to pin its output. */
+function legacyFinishStaticDocument(fizzHtml: string, headContent: string, injection: string) {
+  let html = stripLeadingDoctype(fizzHtml)
+  if (!html.trimStart().toLowerCase().startsWith('<!doctype')) html = `<!DOCTYPE html>\n${html}`
+
+  if (headContent) {
+    const headClose = findClosingHeadTag(html)
+    if (headClose !== -1) html = `${html.slice(0, headClose)}${headContent}${html.slice(headClose)}`
+  }
+
+  const bodyClose = html.lastIndexOf('</body>')
+  if (bodyClose === -1) return `${html}${injection}`
+
+  return `${html.slice(0, bodyClose)}${injection}\n${html.slice(bodyClose)}`
+}
+
+/** Runs the emitted scripts the way a browser would and returns the queue. */
+function runEmbedScripts(html: string): unknown[] {
+  const self: { __rari_f?: unknown[] } = {}
+  for (const match of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script[^>]*>/gi))
+    vm.runInNewContext(match[1], { self })
+
+  return self.__rari_f ?? []
+}
 const encoder = new TextEncoder()
 
 function embed(chunks: readonly Uint8Array[]): FlightItem[] {
@@ -85,6 +159,77 @@ const TEXT_ROWS = [
   '2:[{"id":"a1","name":"first"},{"id":"b2","name":"second"}]',
   '0:["$","$L1",null,{"rows":"$2"}]',
 ]
+
+describe('static document assembly', () => {
+  const documents = [
+    '<!DOCTYPE html><html><head><title>T</title></head><body><main>x</main></body></html>',
+    '<!doctype html>\n<html><HEAD></HEAD><body><p>a</p></body></html>',
+    '  <html><head></head><body>leading space, no doctype</body></html>',
+    '<html><body>no head</body></html>',
+    '<html><head></head>no body close',
+    '<!DOCTYPE html><!DOCTYPE html><html><head></head><body></body></html>',
+    '<html><head><script>const s = "</head>"</script></head><body></body></html>',
+    '<html><head></head><body><template></body></template></body></html>',
+    '',
+  ]
+  const heads = ['', '<script src="/entry.js"></script>', '<link rel="stylesheet" href="/a.css">']
+  const injections = ['', '<script>(self.__rari_f=self.__rari_f||[]).push(0)</script>']
+
+  it('produces the same document as before for every combination', () => {
+    for (const fizzHtml of documents)
+      for (const head of heads)
+        for (const injection of injections)
+          expect(finishStaticDocument(fizzHtml, head, injection)).toBe(
+            legacyFinishStaticDocument(fizzHtml, head, injection),
+          )
+  })
+})
+
+describe('flight embed script tags', () => {
+  it('groups consecutive rows into one script tag', () => {
+    const items: FlightItem[] = TEXT_ROWS.map(line => ({ type: 'line', line }))
+    const html = formatFlightItems(items, '')
+
+    expect(html.match(/<script/g)).toHaveLength(1)
+    expect(runEmbedScripts(html)).toEqual([`${TEXT_ROWS.join('\n')}\n`])
+  })
+
+  it('starts a new tag only around binary chunks', () => {
+    const items: FlightItem[] = [
+      { type: 'line', line: TEXT_ROWS[0] },
+      { type: 'line', line: TEXT_ROWS[1] },
+      { type: 'binary', b64: 'AAEC' },
+      { type: 'line', line: TEXT_ROWS[2] },
+    ]
+    const html = formatFlightItems(items, 'n0nce')
+
+    expect(html.match(/<script nonce="n0nce">/g)).toHaveLength(3)
+    expect(runEmbedScripts(html)).toEqual([
+      `${TEXT_ROWS[0]}\n${TEXT_ROWS[1]}\n`,
+      [2, 'AAEC'],
+      `${TEXT_ROWS[2]}\n`,
+    ])
+  })
+
+  it('round-trips text that could break out of or alter an inline script', () => {
+    const hostile = [
+      '1:"</script><script>alert(1)</script>"',
+      '2:"<!-- comment --> and <!--<script>"',
+      '3:"line\u2028separator\u2029paragraph"',
+      '4:"quotes \\"double\\" \'single\' `back` and \\\\ backslash"',
+      '5:"emoji 🎉 accents café CJK 漢字 lone \uD800 surrogate"',
+    ]
+    const html = formatFlightItems(
+      hostile.map(line => ({ type: 'line', line })),
+      '',
+    )
+    const body = html.slice(html.indexOf('>') + 1, html.lastIndexOf('</script>'))
+
+    expect(body).not.toContain('<')
+    expect(body).not.toMatch(/[\u2028\u2029]/)
+    expect(runEmbedScripts(html)).toEqual([`${hostile.join('\n')}\n`])
+  })
+})
 
 describe('flight embed', () => {
   it('embeds a text payload once, with no binary copy', () => {

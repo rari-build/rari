@@ -8,7 +8,7 @@ use std::{
 };
 
 use axum::http::HeaderMap;
-use dashmap::DashMap;
+use dashmap::{DashMap, DashSet};
 use deno_core::{ModuleSpecifier, OpDecl, OpState, op2};
 use deno_error::JsErrorBox;
 use rari_error::RariError;
@@ -284,11 +284,22 @@ static RSC_BINARY_PAYLOADS: LazyLock<DashMap<String, (Instant, Vec<u8>)>> =
 /// it; it is dropped by the next store once it is this old.
 const RSC_BINARY_ABANDONED_AFTER: Duration = Duration::from_secs(60);
 
+/// Keys of slots still waiting for their bytes. A store for any other key
+/// comes from a request that was abandoned (for example after a timeout) and is
+/// dropped, so it can never be read as another request's payload.
+static RSC_BINARY_LIVE_SLOTS: LazyLock<DashSet<String>> = LazyLock::new(DashSet::new);
+
 fn put_rsc_binary(key: &str, bytes: &[u8]) {
+    if !RSC_BINARY_LIVE_SLOTS.contains(key) {
+        return;
+    }
     let now = Instant::now();
     RSC_BINARY_PAYLOADS
         .retain(|_, (stored_at, _)| now.duration_since(*stored_at) < RSC_BINARY_ABANDONED_AFTER);
     RSC_BINARY_PAYLOADS.insert(key.to_string(), (now, bytes.to_vec()));
+    if !RSC_BINARY_LIVE_SLOTS.contains(key) {
+        RSC_BINARY_PAYLOADS.remove(key);
+    }
 }
 
 #[op2(fast)]
@@ -305,7 +316,9 @@ pub struct RscBinarySlot {
 
 impl RscBinarySlot {
     pub fn new() -> Self {
-        Self { key: uuid::Uuid::new_v4().to_string() }
+        let key = uuid::Uuid::new_v4().to_string();
+        RSC_BINARY_LIVE_SLOTS.insert(key.clone());
+        Self { key }
     }
 
     pub fn key(&self) -> &str {
@@ -336,6 +349,7 @@ impl Default for RscBinarySlot {
 
 impl Drop for RscBinarySlot {
     fn drop(&mut self) {
+        RSC_BINARY_LIVE_SLOTS.remove(&self.key);
         RSC_BINARY_PAYLOADS.remove(&self.key);
     }
 }
@@ -360,6 +374,18 @@ mod rsc_binary_tests {
         slot.put_for_test(&[9]);
         drop(slot);
         assert!(!RSC_BINARY_PAYLOADS.contains_key(&key));
+    }
+
+    #[test]
+    fn stores_for_dropped_slots_are_refused() {
+        let slot = RscBinarySlot::new();
+        let key = slot.key().to_string();
+        drop(slot);
+        put_rsc_binary(&key, &[7]);
+        assert!(!RSC_BINARY_PAYLOADS.contains_key(&key));
+
+        put_rsc_binary("rsc-binary-test-never-a-slot", &[8]);
+        assert!(!RSC_BINARY_PAYLOADS.contains_key("rsc-binary-test-never-a-slot"));
     }
 
     #[test]

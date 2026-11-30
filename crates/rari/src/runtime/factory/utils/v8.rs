@@ -3,7 +3,7 @@
     reason = "V8 utility functions return Result for API consistency with error-handling variants"
 )]
 
-use std::{cmp, panic, time::Duration};
+use std::{panic, time::Duration};
 
 use deno_core::{
     JsRuntime, PollEventLoopOptions,
@@ -65,10 +65,10 @@ fn classify_event_loop_error(error: &CoreError, context: &str) -> Result<(), Rar
 }
 
 fn extract_promise_metadata<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
+    scope: &v8::PinScope<'s, '_>,
     value: v8::Local<'s, v8::Value>,
 ) -> Option<Value> {
-    if !is_promise(scope, value) {
+    if !is_promise(value) {
         return None;
     }
 
@@ -98,31 +98,16 @@ fn deserialize_composition_result<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     value: v8::Local<'s, v8::Value>,
 ) -> Result<Value, RariError> {
-    if is_promise(scope, value)
+    if is_promise(value)
         && let Some(metadata) = extract_promise_metadata(scope, value)
     {
         return Ok(metadata);
     }
 
-    let v8_type_str = value.type_of(scope).to_rust_string_lossy(scope.as_ref());
-
-    if value.is_object()
-        && let Ok(obj) = v8::Local::<v8::Object>::try_from(value)
-        && let Some(keys) = obj.get_own_property_names(scope, v8::GetPropertyNamesArgs::default())
-    {
-        let key_count = keys.length();
-
-        for i in 0..cmp::min(key_count, 10) {
-            if let Some(key) = keys.get_index(scope, i)
-                && let Some(_key_str) = key.to_string(scope)
-                && let Some(_val) = obj.get(scope, key)
-            {}
-        }
-    }
-
     match panic::catch_unwind(panic::AssertUnwindSafe(|| serde_v8::from_v8(scope, value))) {
         Ok(Ok(json_value)) => Ok(json_value),
         Ok(Err(err)) => {
+            let v8_type_str = value.type_of(scope).to_rust_string_lossy(scope.as_ref());
             let err_str = err.to_string();
             tracing::error!("Serialization error for V8 type '{}': {}", v8_type_str, err);
 
@@ -135,6 +120,7 @@ fn deserialize_composition_result<'s>(
             extract_composition_result_manually(scope, value, &err)
         }
         Err(_panic) => {
+            let v8_type_str = value.type_of(scope).to_rust_string_lossy(scope.as_ref());
             tracing::error!(
                 "V8 serialization panicked for type '{}', attempting manual extraction",
                 v8_type_str
@@ -242,36 +228,8 @@ pub fn v8_to_json<'s>(
     deserialize_composition_result(scope, value)
 }
 
-pub fn is_promise(scope: &mut v8::PinScope, value: v8::Local<v8::Value>) -> bool {
-    if !value.is_object() {
-        return false;
-    }
-
-    if let Some(string_rep) = value.to_string(scope) {
-        let string_val = string_rep.to_rust_string_lossy(scope.as_ref());
-
-        if string_val == "[object Promise]"
-            && let Ok(obj) = v8::Local::<v8::Object>::try_from(value)
-        {
-            let then_key = match v8::String::new(scope, "then") {
-                Some(key) => key.into(),
-                None => return false,
-            };
-            let catch_key = match v8::String::new(scope, "catch") {
-                Some(key) => key.into(),
-                None => return false,
-            };
-
-            if let Some(then_val) = obj.get(scope, then_key)
-                && let Some(catch_val) = obj.get(scope, catch_key)
-            {
-                let result = then_val.is_function() && catch_val.is_function();
-                return result;
-            }
-        }
-    }
-
-    false
+pub fn is_promise(value: v8::Local<v8::Value>) -> bool {
+    value.is_promise()
 }
 
 const IDLE_RECHECK_INTERVAL: Duration = Duration::from_millis(10);
