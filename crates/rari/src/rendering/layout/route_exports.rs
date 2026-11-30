@@ -31,7 +31,13 @@ pub async fn built_module_path(source_path: &str) -> Option<PathBuf> {
     }
 
     let path = component_dist_path(&dist_server_path()?, source_path);
-    let found = fs::try_exists(&path).await.unwrap_or(false).then_some(path);
+    let found = match fs::try_exists(&path).await {
+        Ok(exists) => exists.then_some(path),
+        Err(error) => {
+            tracing::debug!(path = %path.display(), %error, "could not check built module");
+            return None;
+        }
+    };
     if production {
         BUILT_MODULES.insert(source_path.to_string(), found.clone());
     }

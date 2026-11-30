@@ -1,7 +1,7 @@
 use std::{
     env,
     sync::{
-        Arc,
+        Arc, LazyLock,
         atomic::{AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
@@ -329,8 +329,12 @@ impl RouteCachePolicy {
     }
 
     pub fn default_server_ttl() -> u64 {
-        Config::get().map_or(Self::default().ttl, |config| {
-            config.cache.layer(CACHE_LAYER_RESPONSE).default_ttl_secs
+        static ENV_TTL: LazyLock<Option<u64>> =
+            LazyLock::new(|| env::var("RARI_CACHE_DEFAULT_TTL").ok().and_then(|v| v.parse().ok()));
+        (*ENV_TTL).unwrap_or_else(|| {
+            Config::get().map_or(Self::default().ttl, |config| {
+                config.cache.layer(CACHE_LAYER_RESPONSE).default_ttl_secs
+            })
         })
     }
 

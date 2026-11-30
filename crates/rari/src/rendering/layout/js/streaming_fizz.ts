@@ -205,6 +205,8 @@ declare function rariCreateHtmlBoundaryTracker(): {
     let chunksConsumed = 0
     let rowsInserted = 0
     let sawLengthPrefixedRow = false
+    const seenRowIds = new Set<number>()
+    let sawDuplicateRowId = false
 
     const notifyWaiters = () => {
       const pending = waiters.splice(0)
@@ -214,7 +216,10 @@ declare function rariCreateHtmlBoundaryTracker(): {
     const insertRow = (line: string) => {
       const trimmed = line.trim()
       if (RARI_FLIGHT_LENGTH_PREFIXED_ROW.test(trimmed)) sawLengthPrefixedRow = true
-      buffer.set(rariParseFlightRowId(trimmed), trimmed)
+      const id = rariParseFlightRowId(trimmed)
+      if (seenRowIds.has(id)) sawDuplicateRowId = true
+      else seenRowIds.add(id)
+      buffer.set(id, trimmed)
       rowsInserted++
       notifyWaiters()
     }
@@ -248,7 +253,7 @@ declare function rariCreateHtmlBoundaryTracker(): {
       pendingText = ''
       const tailIsText = tailLines.length === 0 || rariFlightEmbedLooksText(tailLines)
       if (tailIsText) for (const line of tailLines) insertRow(line)
-      if (tailIsText && rowsInserted > 0 && !sawLengthPrefixedRow) return
+      if (tailIsText && rowsInserted > 0 && !sawLengthPrefixedRow && !sawDuplicateRowId) return
       if (totalBytes > 0) {
         const out = new Uint8Array(totalBytes)
         let offset = 0

@@ -6,7 +6,9 @@ const EXPECTED = '255,0,10,127'
 test.describe('Binary RSC payload', () => {
   test('renders and hydrates on a full page load', async ({ page }) => {
     await page.goto('/binary-payload')
-    await expect(page.getByTestId('bytes')).toHaveText(EXPECTED)
+    const bytes = page.getByTestId('bytes')
+    await expect(bytes).toHaveAttribute('data-hydrated', 'true')
+    await expect(bytes).toHaveText(EXPECTED)
   })
 
   test('navigation request returns the raw bytes', async ({ request }) => {
@@ -34,6 +36,8 @@ test.describe('Binary RSC payload', () => {
 
     expect((await rsc).status()).toBe(200)
     await expect(page).toHaveURL(/\/binary-payload$/)
-    await expect(page.getByTestId('bytes')).toHaveText(EXPECTED)
+    const bytes = page.getByTestId('bytes')
+    await expect(bytes).toHaveAttribute('data-hydrated', 'true')
+    await expect(bytes).toHaveText(EXPECTED)
   })
 })

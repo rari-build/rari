@@ -113,6 +113,15 @@ describe('flight embed', () => {
     expect(decodeB64(binary[0].b64)).toEqual(payload)
   })
 
+  it('falls back to binary when row IDs repeat, since the text rows lose one', () => {
+    const rows = [':HL["/a.css","style"]', ':HL["/b.css","style"]', ...TEXT_ROWS]
+    const payload = encoder.encode(`${rows.join('\n')}\n`)
+    const binary = embed([payload]).filter(isBinary)
+
+    expect(binary).toHaveLength(1)
+    expect(decodeB64(binary[0].b64)).toEqual(payload)
+  })
+
   it('falls back to binary for typed array rows, keeping the exact bytes', () => {
     const raw = new Uint8Array([0xff, 0x0a, 0x00, 0xc3, 0x28, 0x0a])
     const payload = concat([

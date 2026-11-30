@@ -556,7 +556,7 @@ impl LayoutRenderer {
         loading_component_id: Option<&str>,
         request_context: Option<Arc<RequestContext>>,
     ) -> Result<RscNavPayload, RariError> {
-        let rsc_binary_key = Uuid::new_v4().to_string();
+        let rsc_binary = runtime_ops::RscBinarySlot::new();
         let composition_script = Self::compose_route_script_inner(
             route_match,
             context,
@@ -565,7 +565,7 @@ impl LayoutRenderer {
             false,
             None,
             true,
-            Some(&rsc_binary_key),
+            Some(rsc_binary.key()),
         )?;
 
         let runtime = run_with_renderer_result(Arc::clone(&self.renderer), |renderer| async move {
@@ -589,8 +589,7 @@ impl LayoutRenderer {
                 Err(e) => Err(e),
             }
         };
-        // Always take the bytes so an error after the op ran can't leave them behind.
-        let binary = runtime_ops::take_rsc_binary(&rsc_binary_key);
+        let binary = rsc_binary.take();
         Self::nav_payload_from_result(&result?, binary)
     }
 
@@ -1551,15 +1550,6 @@ mod tests {
             Ok(RscNavPayload::Binary(bytes)) if bytes == [0xff, 0x00, 0x0a]
         ));
         assert!(LayoutRenderer::nav_payload_from_result(&binary, None).is_err());
-    }
-
-    #[test]
-    fn rsc_binary_is_taken_once() {
-        let key = "core-test-rsc-binary-key";
-        assert!(runtime_ops::take_rsc_binary(key).is_none());
-        runtime_ops::put_rsc_binary_for_test(key, &[1, 2, 3]);
-        assert_eq!(runtime_ops::take_rsc_binary(key), Some(vec![1, 2, 3]));
-        assert!(runtime_ops::take_rsc_binary(key).is_none());
     }
 
     #[tokio::test]

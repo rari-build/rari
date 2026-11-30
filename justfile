@@ -422,4 +422,5 @@ ci-verify-dist:
     test -d packages/logger/dist
     test -d packages/deploy/dist
     test -d packages/rari/dist
+    test -d packages/font/dist
     test -d packages/create-rari-app/dist

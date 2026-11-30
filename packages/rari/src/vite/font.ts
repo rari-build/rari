@@ -43,7 +43,7 @@ export function requireFontEntry(
 export function loadFontPlugin(
   projectRoot: string,
   loadEntry: () => unknown = () =>
-    requireFontEntry([import.meta.url, path.join(projectRoot, 'package.json')]),
+    requireFontEntry([import.meta.url, path.resolve(projectRoot, 'package.json')]),
 ): Plugin | null {
   const entry = loadEntry()
   if (entry === undefined) return null

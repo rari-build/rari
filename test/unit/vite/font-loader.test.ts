@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vite-plus/test'
+import * as fontViteEntry from '../../../packages/font/src/vite/index'
 import {
   createMovedFontImportGuard,
   FONT_MOVED_MESSAGE,
@@ -17,7 +18,7 @@ const rariRoot = path.resolve(
 
 describe('@rari/font loading', () => {
   it('registers the font plugin when @rari/font is installed', () => {
-    const plugin = loadFontPlugin(rariRoot)
+    const plugin = loadFontPlugin(rariRoot, () => fontViteEntry)
 
     expect(plugin?.name).toBe('rari:font')
   })
