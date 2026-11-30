@@ -45,18 +45,6 @@
     "./image/static": {
       "types": "./dist/image/static.d.mts"
     },
-    "./font": {
-      "types": "./dist/font.d.mts",
-      "default": "./dist/font.mjs"
-    },
-    "./font/local": {
-      "types": "./dist/font/local.d.mts",
-      "default": "./dist/font/local.mjs"
-    },
-    "./font/google": {
-      "types": "./dist/font/google-catalog.d.mts",
-      "default": "./dist/font/google.mjs"
-    },
     "./mdx": {
       "types": "./dist/mdx.d.mts",
       "default": "./dist/mdx.mjs"
@@ -137,16 +125,16 @@
     "node": "^24.21.0 || >=26.0.0"
   },
   "scripts": {
-    "build": "pnpm typecheck && vp pack && node ./scripts/update-google-fonts.ts --types-only",
+    "build": "pnpm typecheck && vp pack",
     "clean": "node --eval \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\"",
     "lint": "vp lint",
     "lint:fix": "vp lint --fix",
     "typecheck": "tsc",
-    "update-google-fonts": "node ./scripts/update-google-fonts.ts",
     "update-react-refresh-runtime": "node ./scripts/update-react-refresh-runtime.ts"
   },
   "peerDependencies": {
     "@mdx-js/mdx": "catalog:mdx",
+    "@rari/font": "workspace:^",
     "@rari/use-cache": "catalog:rari",
     "oxc-transform-react": "catalog:build",
     "react": "catalog:react",
@@ -154,6 +142,9 @@
   },
   "peerDependenciesMeta": {
     "@mdx-js/mdx": {
+      "optional": true
+    },
+    "@rari/font": {
       "optional": true
     },
     "@rari/use-cache": {
@@ -164,8 +155,6 @@
     }
   },
   "dependencies": {
-    "@capsizecss/metrics": "catalog:font",
-    "@capsizecss/unpack": "catalog:font",
     "react-server-dom-webpack": "catalog:react"
   },
   "optionalDependencies": {

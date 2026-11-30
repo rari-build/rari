@@ -5,7 +5,6 @@ declare global {
     '~rsc'?: {
       modules?: Record<string, { default?: unknown; [key: string]: unknown }>
       functions?: Record<string, unknown>
-      renderResult?: unknown
     }
     '~render'?: {
       lastResult?: unknown
@@ -116,6 +115,7 @@ declare global {
       name: string,
     ) => ((...args: readonly unknown[]) => Promise<unknown>) | null
     'renderToRsc'?: (element: unknown) => Promise<string>
+    'renderToRscPayload'?: (element: unknown) => Promise<{ text: string; binary?: Uint8Array }>
     'renderToHtmlFizz'?: (element: unknown) => Promise<string>
     'React'?: {
       createElement: (
@@ -201,6 +201,12 @@ declare global {
           params: Readonly<Record<string, string>>,
           searchParams: Readonly<Record<string, string>>,
         ) => Promise<unknown[]>
+        collectDetailed: (
+          layoutPaths: readonly string[],
+          pagePath: string,
+          params: Readonly<Record<string, string>>,
+          searchParams: Readonly<Record<string, string>>,
+        ) => Promise<{ metadata: unknown[]; cacheable: boolean }>
       }
       injectMetadataIntoDocument?: (element: unknown, metadata: unknown) => unknown
       buildMetadataHeadElements?: (metadata: unknown) => unknown[]

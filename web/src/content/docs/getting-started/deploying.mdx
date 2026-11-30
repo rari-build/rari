@@ -43,6 +43,35 @@ The server binds to `127.0.0.1:3000` by default. On supported platforms (Railway
 
 `PORT` takes precedence over `RSC_PORT`. Most hosting platforms set `PORT` automatically.
 
+## Caching
+
+rari keeps pages it detects as static in an in-memory page cache, and sends these `Cache-Control` headers by default in production:
+
+| Response                       | Default `Cache-Control`               |
+| ------------------------------ | ------------------------------------- |
+| Server-rendered HTML           | `public, max-age=0, must-revalidate`  |
+| Hashed assets under `/assets/` | `public, max-age=31536000, immutable` |
+
+With the HTML default, browsers and CDNs check back on every request. rari answers with a `304 Not Modified` when the page's ETag hasn't changed, so revalidating is cheap, and a new deploy is visible straight away. rari's own page cache keeps a page for `cache.layers.response.defaultTtlSecs` seconds, 60 by default.
+
+To let browsers or CDNs keep a route for longer, or to turn caching off for it, set its header in `cacheControl.routes`. Keys are exact paths, `/prefix/*`, or patterns with `*`:
+
+```ts title="vite.config.ts"
+rari({
+  cacheControl: {
+    routes: {
+      '/blog/*': 'public, max-age=300, s-maxage=3600',
+      '/account/*': 'no-store',
+    },
+  },
+  cache: {
+    layers: { response: { defaultTtlSecs: 300 } },
+  },
+})
+```
+
+A route's `s-maxage`, or a `max-age` above 0, also sets how long rari's page cache keeps it. `no-store` or `no-cache` turns rari's page cache off for that route as well.
+
 ## OpenTelemetry
 
 rari can export traces, metrics, and logs from your server code to any [OpenTelemetry](https://opentelemetry.io) collector. It's off by default, and turns on when you set an OTLP endpoint:

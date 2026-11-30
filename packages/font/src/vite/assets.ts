@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import { hashedAssetFileName, publicAssetUrl } from '@/shared/utils/hashed-asset'
+import { hashedAssetFileName, publicAssetUrl } from './utils'
 
 export function hashedFontFileName(filePath: string, hash: string, assetsDir: string): string {
   return hashedAssetFileName(filePath, hash, assetsDir, {

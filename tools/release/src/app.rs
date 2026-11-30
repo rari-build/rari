@@ -270,7 +270,11 @@ impl App {
                     let unit_name = unit.name();
                     let generates_changelog = matches!(
                         unit_name,
-                        "rari" | "create-rari-app" | "@rari/use-cache" | "@rari/lint"
+                        "rari"
+                            | "create-rari-app"
+                            | "@rari/use-cache"
+                            | "@rari/lint"
+                            | "@rari/font"
                     );
                     let tag = release_tag(unit_name, version);
                     let notes_override = self.notes_file.as_deref();
@@ -352,7 +356,11 @@ impl App {
 
                             let generates_changelog = matches!(
                                 unit.name(),
-                                "rari" | "create-rari-app" | "@rari/use-cache" | "@rari/lint"
+                                "rari"
+                                    | "create-rari-app"
+                                    | "@rari/use-cache"
+                                    | "@rari/lint"
+                                    | "@rari/font"
                             );
                             let mut files_to_add = Vec::new();
                             if generates_changelog {

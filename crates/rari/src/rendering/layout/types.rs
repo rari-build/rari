@@ -17,7 +17,7 @@ pub struct LayoutRenderContext {
     pub reuse_layout_paths: Vec<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct PageMetadata {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -31,7 +31,7 @@ pub struct PageMetadata {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub twitter: Option<TwitterMetadata>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub robots: Option<RobotsMetadata>,
+    pub robots: Option<RobotsValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icons: Option<IconsMetadata>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -63,6 +63,8 @@ pub struct OpenGraphMetadata {
     pub images: Option<Vec<OpenGraphImage>>,
     #[serde(skip_serializing_if = "Option::is_none", rename = "type")]
     pub og_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -103,6 +105,14 @@ pub struct TwitterMetadata {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+#[non_exhaustive]
+pub enum RobotsValue {
+    Directives(String),
+    Rules(RobotsMetadata),
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct RobotsMetadata {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -111,6 +121,12 @@ pub struct RobotsMetadata {
     pub follow: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nocache: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub noarchive: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nosnippet: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub noimageindex: Option<bool>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -118,6 +134,8 @@ pub struct RobotsMetadata {
 pub struct IconsMetadata {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<IconValue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<IconValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub apple: Option<IconValue>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -76,6 +76,7 @@ declare global {
         function op_stream_promise_settled(streamId: string, ok: boolean, error: string): void
         function op_internal_log(message: string): void
         function op_get_csp_nonce(requestId: string): string
+        function op_rari_put_rsc_binary(key: string, bytes: Uint8Array): void
       }
     }
   }

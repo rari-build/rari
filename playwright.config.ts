@@ -30,7 +30,7 @@ export default defineConfig({
   },
 
   webServer: {
-    command: `pnpm --filter rari build && pnpm --filter @test/app build && pnpm --filter @test/app start > "${getRariLogPath()}" 2>&1`,
+    command: `pnpm --filter rari build && pnpm --filter @rari/font build && pnpm --filter @test/app build && pnpm --filter @test/app start > "${getRariLogPath()}" 2>&1`,
     url: `http://localhost:${port}`,
     // Reusing a running server after `pnpm build` serves stale SSR HTML with outdated
     // asset hashes (client JS 404s). Set E2E_REUSE_SERVER=1 to opt in locally.

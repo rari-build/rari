@@ -25,14 +25,17 @@ use crate::{
         layout::{
             ChunkedContentType, LayoutRenderContext, LayoutRenderer, OpenGraphImage,
             OpenGraphImageDescriptor, OpenGraphMetadata, PageMetadata, RenderResult,
-            TwitterMetadata, component_dist_path, is_rari_page_not_found, sort_flight_protocol,
+            TwitterMetadata, is_rari_page_not_found, route_exports, sort_flight_protocol,
         },
     },
     server::{
         ServerState,
         compression::{CompressionEncoding, compress_stream},
         config::Config,
-        document::{pretty_html::pretty_print_html, utils::inject_assets_into_html},
+        document::{
+            metadata::parse_page_metadata, pretty_html::pretty_print_html,
+            utils::inject_assets_into_html,
+        },
         error_response,
         host::utils::http::merge_vary_with_accept,
         image::schedule_image_prewarm,
@@ -82,74 +85,101 @@ pub fn resolve_not_found_entry(
         .or_else(|| app_router.find_not_found(&route_match.pathname))
 }
 
-pub async fn collect_page_metadata(
+async fn collect_metadata_from_runtime(
     state: &ServerState,
     route_match: &AppRouteMatch,
     context: &LayoutRenderContext,
-) -> Option<PageMetadata> {
-    let dist_server_path = match env::current_dir() {
-        Ok(cwd) => {
-            let path = cwd.join("dist/server");
-            fs::canonicalize(&path).await.ok()
-        }
-        Err(_) => None,
-    };
-
-    let Some(base_path) = dist_server_path else {
-        tracing::debug!("Could not determine dist/server path for metadata collection");
-        return None;
-    };
-
+    page_source_path: &str,
+    cache_key: Option<String>,
+) -> Option<Result<serde_json::Value, RariError>> {
+    let mut lookup_failed = false;
     let mut layout_paths = Vec::with_capacity(route_match.layouts.len());
     for layout in &route_match.layouts {
-        let file_path = component_dist_path(&base_path, &layout.file_path);
-        if fs::try_exists(&file_path).await.unwrap_or(false) {
-            layout_paths.push(path_to_file_url(&file_path));
+        match route_exports::built_module_path(&layout.file_path).await {
+            Ok(Some(file_path)) => layout_paths.push(path_to_file_url(&file_path)),
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(layout = %layout.file_path, %error, "could not check built layout");
+                lookup_failed = true;
+            }
         }
     }
+    let cache_key = cache_key.filter(|_| !lookup_failed);
 
-    let page_source_path = route_match
-        .not_found
-        .as_ref()
-        .map(|entry| entry.file_path.as_str())
-        .unwrap_or(route_match.route.file_path.as_str());
-    let page_file_path = component_dist_path(&base_path, page_source_path);
-
-    if !fs::try_exists(&page_file_path).await.unwrap_or(false) {
-        return None;
-    }
-
-    let page_path = path_to_file_url(&page_file_path);
+    let page_file_path = match route_exports::built_module_path(page_source_path).await {
+        Ok(Some(path)) => path,
+        Ok(None) => {
+            tracing::debug!("No built module for {page_source_path}; skipping metadata collection");
+            return None;
+        }
+        Err(error) => {
+            tracing::warn!(page = %page_source_path, %error, "could not check built page");
+            return None;
+        }
+    };
 
     let renderer = state.renderer.lock().await;
     let runtime = Arc::clone(&renderer.runtime);
     drop(renderer);
 
-    match runtime
-        .collect_metadata(
+    let collected = runtime
+        .collect_route_metadata(
             layout_paths,
-            page_path.clone(),
+            path_to_file_url(&page_file_path),
             context.params.clone(),
             context.search_params.clone(),
         )
-        .await
-    {
-        Ok(metadata_value) => match serde_json::from_value::<PageMetadata>(metadata_value) {
-            Ok(mut metadata) => {
-                inject_og_image_into_metadata(state, &route_match.pathname, &mut metadata, context)
-                    .await;
-                inject_app_icons_into_metadata(
-                    &state.app_icons,
-                    &route_match.route.path,
-                    &mut metadata,
-                );
-                Some(metadata)
-            }
-            Err(e) => {
-                tracing::error!("Failed to deserialize metadata: {}", e);
-                None
-            }
-        },
+        .await;
+
+    Some(collected.map(|collected| {
+        if collected.cacheable
+            && let Some(key) = cache_key
+        {
+            route_exports::remember_metadata(key, collected.metadata.clone());
+        }
+        collected.metadata
+    }))
+}
+
+pub async fn collect_page_metadata(
+    state: &ServerState,
+    route_match: &AppRouteMatch,
+    context: &LayoutRenderContext,
+) -> Option<PageMetadata> {
+    let page_source_path = route_match
+        .not_found
+        .as_ref()
+        .map(|entry| entry.file_path.as_str())
+        .unwrap_or(route_match.route.file_path.as_str());
+
+    // Production only: a dev server reloads modules, which can change exports.
+    let cache_key = state.config.is_production().then(|| {
+        route_exports::metadata_key(
+            route_match.layouts.iter().map(|layout| layout.file_path.as_str()),
+            page_source_path,
+        )
+    });
+
+    let metadata_result = match cache_key.as_deref().and_then(route_exports::cached_metadata) {
+        Some(metadata) => Ok(metadata),
+        None => {
+            collect_metadata_from_runtime(state, route_match, context, page_source_path, cache_key)
+                .await?
+        }
+    };
+
+    match metadata_result {
+        Ok(metadata_value) => {
+            let mut metadata = parse_page_metadata(metadata_value);
+            inject_og_image_into_metadata(state, &route_match.pathname, &mut metadata, context)
+                .await;
+            inject_app_icons_into_metadata(
+                &state.app_icons,
+                &route_match.route.path,
+                &mut metadata,
+            );
+            Some(metadata)
+        }
         Err(e) => {
             tracing::error!("Failed to collect metadata from runtime: {}", e);
             None
@@ -180,6 +210,7 @@ async fn inject_og_image_into_metadata(
             site_name: None,
             images: None,
             og_type: None,
+            locale: None,
         });
     }
 

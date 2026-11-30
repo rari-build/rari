@@ -72,6 +72,10 @@ fn push_package_cliff_args(args: &mut Vec<String>, package_name: &str, package_p
             args.push("--tag-pattern".to_string());
             args.push("^@rari/lint@".to_string());
         }
+        "@rari/font" => {
+            args.push("--tag-pattern".to_string());
+            args.push("^@rari/font@".to_string());
+        }
         _ => {}
     }
 }
@@ -282,6 +286,11 @@ async fn generate_auto_release_notes(
             args.push("packages/lint/**".to_string());
             args.push("--tag-pattern".to_string());
             args.push("^@rari/lint@".to_string());
+        } else if package_name == "@rari/font" {
+            args.push("--include-path".to_string());
+            args.push("packages/font/**".to_string());
+            args.push("--tag-pattern".to_string());
+            args.push("^@rari/font@".to_string());
         } else if package_name == "@rari/use-cache-binaries" {
             args.push("--include-path".to_string());
             args.push("crates/rari_use_cache/**".to_string());

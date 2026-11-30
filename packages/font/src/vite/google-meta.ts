@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { isRecord } from '@/shared/utils/type-guards'
 import { ensureCacheDir } from './assets'
+import { isRecord } from './utils'
 
 const FONT_METADATA_URL = 'https://fonts.google.com/metadata/fonts'
 const METADATA_FETCH_TIMEOUT_MS = 30_000
@@ -145,7 +145,7 @@ export async function loadGoogleFontFamilyMeta(
     const index = await loadMetadataIndex(cacheDir)
     return index.get(family) ?? null
   } catch (error) {
-    console.warn(`[rari/font] Failed to load Google font metadata for ${family}:`, error)
+    console.warn(`[@rari/font] Failed to load Google font metadata for ${family}:`, error)
     return null
   }
 }

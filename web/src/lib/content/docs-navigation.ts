@@ -15,6 +15,7 @@ export const docsNavigation: NavItem[] = [
       { label: 'Database', href: '/docs/getting-started/database' },
       { label: 'Links and Navigation', href: '/docs/getting-started/links' },
       { label: 'Metadata', href: '/docs/getting-started/metadata' },
+      { label: 'Fonts', href: '/docs/getting-started/fonts' },
       { label: 'Deploying', href: '/docs/getting-started/deploying' },
     ],
   },

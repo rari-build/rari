@@ -3,11 +3,12 @@ use std::{
     cmp::Ordering,
     collections::BTreeMap,
     rc::Rc,
-    sync::{Arc, Mutex, OnceLock},
-    time::Duration,
+    sync::{Arc, LazyLock, Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 
 use axum::http::HeaderMap;
+use dashmap::DashMap;
 use deno_core::{ModuleSpecifier, OpDecl, OpState, op2};
 use deno_error::JsErrorBox;
 use rari_error::RariError;
@@ -274,6 +275,108 @@ pub async fn op_send_chunk_to_rust(
     Ok(())
 }
 
+/// Binary RSC payloads handed from JS to Rust as raw bytes, keyed per request so
+/// concurrent compositions on one isolate can't clobber each other.
+static RSC_BINARY_PAYLOADS: LazyLock<DashMap<String, (Instant, Vec<u8>)>> =
+    LazyLock::new(DashMap::new);
+
+/// A store that lands after its request was abandoned has no one left to take
+/// it; it is dropped by the next store once it is this old.
+const RSC_BINARY_ABANDONED_AFTER: Duration = Duration::from_secs(60);
+
+fn put_rsc_binary(key: &str, bytes: &[u8]) {
+    let now = Instant::now();
+    RSC_BINARY_PAYLOADS
+        .retain(|_, (stored_at, _)| now.duration_since(*stored_at) < RSC_BINARY_ABANDONED_AFTER);
+    RSC_BINARY_PAYLOADS.insert(key.to_string(), (now, bytes.to_vec()));
+}
+
+#[op2(fast)]
+pub fn op_rari_put_rsc_binary(#[string] key: &str, #[buffer] bytes: &[u8]) {
+    put_rsc_binary(key, bytes);
+}
+
+/// The slot a composition stores its binary RSC payload in. Dropping the slot
+/// removes any stored bytes, so a request that is cancelled mid-render (its
+/// future dropped) leaves nothing behind.
+pub struct RscBinarySlot {
+    key: String,
+}
+
+impl RscBinarySlot {
+    pub fn new() -> Self {
+        Self { key: uuid::Uuid::new_v4().to_string() }
+    }
+
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// Removes and returns the bytes `op_rari_put_rsc_binary` stored here.
+    pub fn take(&self) -> Option<Vec<u8>> {
+        RSC_BINARY_PAYLOADS.remove(&self.key).map(|(_, (_, bytes))| bytes)
+    }
+
+    #[cfg(test)]
+    pub fn put_for_test(&self, bytes: &[u8]) {
+        put_rsc_binary(&self.key, bytes);
+    }
+
+    #[cfg(test)]
+    pub fn is_stored(&self) -> bool {
+        RSC_BINARY_PAYLOADS.contains_key(&self.key)
+    }
+}
+
+impl Default for RscBinarySlot {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for RscBinarySlot {
+    fn drop(&mut self) {
+        RSC_BINARY_PAYLOADS.remove(&self.key);
+    }
+}
+
+#[cfg(test)]
+mod rsc_binary_tests {
+    use super::*;
+
+    #[test]
+    fn slot_hands_over_bytes_once() {
+        let slot = RscBinarySlot::new();
+        assert!(slot.take().is_none());
+        slot.put_for_test(&[1, 2, 3]);
+        assert_eq!(slot.take(), Some(vec![1, 2, 3]));
+        assert!(slot.take().is_none());
+    }
+
+    #[test]
+    fn dropping_a_slot_removes_unclaimed_bytes() {
+        let slot = RscBinarySlot::new();
+        let key = slot.key().to_string();
+        slot.put_for_test(&[9]);
+        drop(slot);
+        assert!(!RSC_BINARY_PAYLOADS.contains_key(&key));
+    }
+
+    #[test]
+    fn late_stores_for_abandoned_requests_expire() {
+        let stale_key = "rsc-binary-test-stale".to_string();
+        let stale_at = Instant::now()
+            .checked_sub(RSC_BINARY_ABANDONED_AFTER + Duration::from_secs(1))
+            .unwrap_or_else(Instant::now);
+        RSC_BINARY_PAYLOADS.insert(stale_key.clone(), (stale_at, vec![1]));
+
+        let slot = RscBinarySlot::new();
+        slot.put_for_test(&[2]);
+        assert!(!RSC_BINARY_PAYLOADS.contains_key(&stale_key));
+        assert!(slot.is_stored());
+    }
+}
+
 #[op2(fast)]
 pub fn op_rari_has_node_modules_dir(state: &OpState) -> bool {
     state.try_borrow::<BootstrapOptions>().is_some_and(|options| options.has_node_modules_dir)
@@ -350,6 +453,7 @@ pub fn rari_main_module() -> ModuleSpecifier {
 pub fn get_streaming_ops() -> Vec<OpDecl> {
     vec![
         op_rari_has_node_modules_dir(),
+        op_rari_put_rsc_binary(),
         op_main_module(),
         op_ppid(),
         op_send_chunk_to_rust(),

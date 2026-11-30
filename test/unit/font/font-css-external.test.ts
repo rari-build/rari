@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { build, createLogger } from 'vite-plus'
 import { describe, expect, it } from 'vite-plus/test'
-import { createFontPlugin } from '../../../packages/rari/src/vite/font/plugin'
+import { createFontPlugin } from '../../../packages/font/src/vite/plugin'
 
 function createWarnCapturingLogger() {
   const logger = createLogger('warn')
@@ -49,7 +49,9 @@ describe('font CSS public URL externalization', () => {
     const withoutPlugin = await buildFontFixture([])
     expect(withoutPlugin.some(message => message.includes('.woff2'))).toBe(true)
 
-    const withPlugin = await buildFontFixture([createFontPlugin()])
+    const withPlugin = await buildFontFixture([
+      createFontPlugin({ addClientHeadExtraTag: () => {} }),
+    ])
     expect(withPlugin.some(message => message.includes('.woff2'))).toBe(true)
   })
 
@@ -59,7 +61,7 @@ describe('font CSS public URL externalization', () => {
     fs.writeFileSync(
       path.join(dir, 'fonts.ts'),
       `
-import localFont from 'rari/font/local'
+import localFont from '@rari/font/local'
 export const geist = localFont({
   src: './Geist.woff2',
   variable: '--font-geist',
@@ -77,7 +79,7 @@ export const geist = localFont({
       root: dir,
       logLevel: 'warn',
       customLogger: logger,
-      plugins: [createFontPlugin()],
+      plugins: [createFontPlugin({ addClientHeadExtraTag: () => {} })],
       builder: {
         sharedConfigBuild: false,
         sharedPlugins: true,

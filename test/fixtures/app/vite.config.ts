@@ -11,6 +11,7 @@ export default defineConfig({
       cacheControl: {
         routes: {
           '/headers-test': 'no-store',
+          '/metadata-per-request': 'no-store',
           '/use-cache-revalidate': 'no-store',
         },
       },

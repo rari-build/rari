@@ -1,0 +1,70 @@
+{
+  "name": "@rari/font",
+  "type": "module",
+  "version": "0.17.11",
+  "description": "Self-hosted local and Google fonts for rari",
+  "author": "Ryan Skinner",
+  "license": "MIT",
+  "homepage": "https://github.com/rari-build/rari#readme",
+  "repository": {
+    "directory": "packages/font",
+    "type": "git",
+    "url": "git+https://github.com/rari-build/rari.git"
+  },
+  "bugs": {
+    "url": "https://github.com/rari-build/rari/issues"
+  },
+  "keywords": [
+    "fonts",
+    "google-fonts",
+    "rari",
+    "react",
+    "server-components",
+    "vite"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    },
+    "./local": {
+      "types": "./dist/local.d.mts",
+      "default": "./dist/local.mjs"
+    },
+    "./google": {
+      "types": "./dist/google-catalog.d.mts",
+      "default": "./dist/google.mjs"
+    },
+    "./vite": {
+      "types": "./dist/vite.d.mts",
+      "default": "./dist/vite.mjs"
+    }
+  },
+  "types": "./dist/index.d.mts",
+  "files": [
+    "LICENSE",
+    "README.md",
+    "dist"
+  ],
+  "engines": {
+    "node": "^24.21.0 || >=26.0.0"
+  },
+  "scripts": {
+    "build": "pnpm typecheck && vp pack && node ./scripts/update-google-fonts.ts --types-only",
+    "clean": "node --eval \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\"",
+    "lint": "vp lint",
+    "lint:fix": "vp lint --fix",
+    "typecheck": "tsc",
+    "update-google-fonts": "node ./scripts/update-google-fonts.ts"
+  },
+  "dependencies": {
+    "@capsizecss/metrics": "catalog:font",
+    "@capsizecss/unpack": "catalog:font"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:typescript",
+    "typescript": "catalog:typescript",
+    "typescript-7": "catalog:typescript",
+    "vite-plus": "catalog:build"
+  }
+}

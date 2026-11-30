@@ -80,6 +80,39 @@ impl RouteComposer {
         expand_root_layout: bool,
         reuse_layout_paths: &[String],
     ) -> String {
+        Self::format_compose_route_with_binary_key(
+            page_render_script,
+            layouts,
+            templates,
+            pathname_json,
+            template_key_json,
+            error_boundary,
+            metadata_json,
+            defer_rsc,
+            action_post_url_json,
+            capture_stream_id,
+            expand_root_layout,
+            reuse_layout_paths,
+            None,
+        )
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    pub fn format_compose_route_with_binary_key(
+        page_render_script: &str,
+        layouts: &[LayoutInfo],
+        templates: &[TemplateInfo],
+        pathname_json: &str,
+        template_key_json: &str,
+        error_boundary: Option<&ErrorBoundaryInfo>,
+        metadata_json: &str,
+        defer_rsc: bool,
+        action_post_url_json: &str,
+        capture_stream_id: Option<&str>,
+        expand_root_layout: bool,
+        reuse_layout_paths: &[String],
+        rsc_binary_key: Option<&str>,
+    ) -> String {
         let layouts_json = Self::layouts_json(layouts);
         let templates_json = Self::templates_json(templates);
         let error_component_id_json =
@@ -89,6 +122,10 @@ impl RouteComposer {
             serde_json::to_string(reuse_layout_paths).unwrap_or_else(|_| "[]".to_string());
         let capture_stream_id_json = match capture_stream_id {
             Some(id) => serde_json::to_string(id).unwrap_or_else(|_| "null".to_string()),
+            None => "null".to_string(),
+        };
+        let rsc_binary_key_json = match rsc_binary_key {
+            Some(key) => serde_json::to_string(key).unwrap_or_else(|_| "null".to_string()),
             None => "null".to_string(),
         };
         let defer_rsc_js = if defer_rsc { "true" } else { "false" };
@@ -125,6 +162,7 @@ impl RouteComposer {
                         expandRootLayout: {expand_root_js},
                         reuseLayoutPaths: {reuse_paths_json},
                         actionPostUrl: {action_post_url_json},
+                        rscBinaryKey: {rsc_binary_key_json},
                         timings,
                         startTotal,
                     }});
@@ -584,9 +622,34 @@ mod tests {
 
     #[test]
     fn test_route_composer_script_streaming_markers() {
-        assert!(ROUTE_COMPOSER_SCRIPT.contains("rsc_data: rscData"));
+        assert!(ROUTE_COMPOSER_SCRIPT.contains("rsc_data: sentBinary ? '' : rscData"));
+        assert!(ROUTE_COMPOSER_SCRIPT.contains("op_rari_put_rsc_binary(binaryKey, rscBinary)"));
         assert!(ROUTE_COMPOSER_SCRIPT.contains("pending_promises: pendingPromises"));
         assert!(ROUTE_COMPOSER_SCRIPT.contains("boundaries,"));
+    }
+
+    #[test]
+    fn rsc_binary_key_only_set_when_requested() {
+        let without =
+            RouteComposer::format_compose_route_basic("const pageElement = Page();", &[], "\"/\"");
+        assert!(without.contains("rscBinaryKey: null"));
+
+        let with = RouteComposer::format_compose_route_with_binary_key(
+            "const pageElement = Page();",
+            &[],
+            &[],
+            "\"/\"",
+            "\"/\"",
+            None,
+            "{}",
+            false,
+            "\"/\"",
+            None,
+            true,
+            &[],
+            Some("nav-key"),
+        );
+        assert!(with.contains("rscBinaryKey: \"nav-key\""));
     }
 
     #[test]

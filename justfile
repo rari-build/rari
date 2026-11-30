@@ -400,12 +400,14 @@ ci-build-packages:
     pnpm --filter=@rari/logger run build
     pnpm --filter=@rari/deploy run build
     pnpm --filter=rari run build
+    pnpm --filter=@rari/font run build
     pnpm --filter=create-rari-app run build
 
 ci-typecheck-packages:
     # @rari/logger and @rari/deploy have no typecheck script (build-only via vp pack)
     pnpm --filter=@rari/lint run typecheck
     pnpm --filter=rari run typecheck
+    pnpm --filter=@rari/font run typecheck
     pnpm --filter=create-rari-app run typecheck
 
 ci-lint-test: ci-build-packages
@@ -420,4 +422,5 @@ ci-verify-dist:
     test -d packages/logger/dist
     test -d packages/deploy/dist
     test -d packages/rari/dist
+    test -d packages/font/dist
     test -d packages/create-rari-app/dist

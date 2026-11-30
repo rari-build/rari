@@ -93,7 +93,7 @@ async fn load_group(
 pub async fn load_release_units(only: Option<&[String]>) -> Result<Vec<ReleaseUnit>> {
     let wanted = |name: &str| only.is_none_or(|list| list.iter().any(|n| n == name));
 
-    let (rari, create_app, binaries, use_cache, use_cache_binaries, lint) = tokio::join!(
+    let (rari, create_app, binaries, use_cache, use_cache_binaries, lint, font) = tokio::join!(
         load_single(wanted("rari"), "rari", "packages/rari"),
         load_single(wanted("create-rari-app"), "create-rari-app", "packages/create-rari-app"),
         load_group(wanted("rari-binaries"), "rari-binaries", "packages/rari", "rari-"),
@@ -105,9 +105,10 @@ pub async fn load_release_units(only: Option<&[String]>) -> Result<Vec<ReleaseUn
             "@rari/use-cache-",
         ),
         load_single(wanted("@rari/lint"), "@rari/lint", "packages/lint"),
+        load_single(wanted("@rari/font"), "@rari/font", "packages/font"),
     );
 
-    let units = [rari, create_app, binaries, use_cache, use_cache_binaries, lint]
+    let units = [rari, create_app, binaries, use_cache, use_cache_binaries, lint, font]
         .into_iter()
         .flatten()
         .collect::<Result<Vec<_>>>()?;

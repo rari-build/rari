@@ -64,6 +64,7 @@
     readonly expandRootLayout?: boolean
     readonly reuseLayoutPaths?: readonly string[]
     readonly actionPostUrl?: unknown
+    readonly rscBinaryKey?: string | null
     readonly timings: Record<string, number>
     readonly startTotal: number
   }
@@ -167,16 +168,16 @@
     const prepared = await prepareElementForRsc(element, options)
     if (prepared.deferred) return undefined
 
-    const renderToRsc = g.renderToRsc
-    if (typeof renderToRsc !== 'function') {
-      throw new TypeError('[rari] renderToRsc is not available')
+    const renderToRscPayload = g.renderToRscPayload
+    if (typeof renderToRscPayload !== 'function') {
+      throw new TypeError('[rari] renderToRscPayload is not available')
     }
-    const rscData = await renderToRsc(prepared.element)
+    const payload = await renderToRscPayload(prepared.element)
 
     timings.rscConversion = performance.now() - startRsc
     timings.total = performance.now() - startTotal
 
-    return storeRenderResult(rscData, options, timings)
+    return storeRenderResult(payload.text, options, timings, payload.binary)
   }
 
   async function prepareElementForRsc(
@@ -241,13 +242,19 @@
     rscData: unknown,
     options: ComposeRouteOptions,
     timings: Record<string, number>,
+    rscBinary?: Uint8Array,
   ): unknown {
     const suspense = g['~suspense']
     const boundaries = suspense?.discoveredBoundaries ?? []
     const pendingPromises = suspense?.pendingPromises ?? []
 
+    const binaryKey = options.rscBinaryKey
+    const sentBinary = rscBinary != null && binaryKey != null && binaryKey !== ''
+    if (sentBinary) Deno.core.ops.op_rari_put_rsc_binary(binaryKey, rscBinary)
+
     const result = {
-      rsc_data: rscData,
+      rsc_data: sentBinary ? '' : rscData,
+      rsc_binary: sentBinary ? true : undefined,
       boundaries,
       pending_promises: pendingPromises,
       has_suspense: boundaries.length > 0 || pendingPromises.length > 0,
@@ -256,10 +263,7 @@
       success: true,
     }
 
-    const rsc = (g['~rsc'] ??= {})
-    const jsonResult = toJsonForRust(result)
-    rsc.renderResult = jsonResult
-    return jsonResult
+    return toJsonForRust(result)
   }
 
   function toJsonForRust(value: unknown): unknown {

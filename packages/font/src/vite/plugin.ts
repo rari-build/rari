@@ -1,20 +1,17 @@
 // oxlint-disable typescript/prefer-readonly-parameter-types
 import type { Plugin } from 'vite-plus'
-import type { FallbackFontName } from './metrics'
-import type { JsonValue } from './parse-options'
 import type {
   Font,
   FontDisplay,
   GoogleFontOptions,
   LocalFontOptions,
   ResolvedFontFace,
-} from '@/font/types'
+} from '../types'
+import type { FallbackFontName } from './metrics'
+import type { JsonValue } from './parse-options'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fromBuffer } from '@capsizecss/unpack'
-import { contentHash } from '@/shared/utils/content-hash'
-import { resolvePluginPaths } from '@/shared/utils/vite-aliases'
-import { addClientHeadExtraTag } from '../client-head'
 import {
   classNameFromHash,
   hashedFontFileName,
@@ -35,9 +32,10 @@ import {
   loadMetricsForFamily,
 } from './metrics'
 import { extractObjectLiteral } from './parse-options'
+import { contentHash, resolvePluginPaths } from './utils'
 
-const LOCAL_ID = 'rari/font/local'
-const GOOGLE_ID = 'rari/font/google'
+const LOCAL_ID = '@rari/font/local'
+const GOOGLE_ID = '@rari/font/google'
 const CSS_PREFIX = '\0rari-font-css:'
 const FONT_EXT_RE = /\.(?:woff2?|ttf|otf)$/i
 
@@ -85,11 +83,11 @@ function asLocalOptions(value: Record<string, JsonValue>): LocalFontOptions {
     src = srcValue.map(entry => {
       if (typeof entry === 'string') return { path: entry }
       if (entry == null || typeof entry !== 'object' || Array.isArray(entry)) {
-        throw new Error('rari/font/local: invalid src entry')
+        throw new Error('@rari/font/local: invalid src entry')
       }
       const pathValue = entry.path
       if (typeof pathValue !== 'string')
-        throw new TypeError('rari/font/local: src.path must be a string')
+        throw new TypeError('@rari/font/local: src.path must be a string')
       return {
         path: pathValue,
         weight:
@@ -100,7 +98,7 @@ function asLocalOptions(value: Record<string, JsonValue>): LocalFontOptions {
       }
     })
   } else {
-    throw new TypeError('rari/font/local: `src` is required')
+    throw new TypeError('@rari/font/local: `src` is required')
   }
 
   return {
@@ -267,7 +265,7 @@ async function prepareFaces(
     })
   }
 
-  if (emittedFaces.length === 0) throw new Error('rari/font: no font files resolved')
+  if (emittedFaces.length === 0) throw new Error('@rari/font: no font files resolved')
 
   const primary = emittedFaces[0]
   const optionsIdentity = JSON.stringify({
@@ -594,13 +592,13 @@ export async function transformFontSource(
   projectRoot: string,
   assetsDir: string,
 ): Promise<FontTransformResult | null> {
-  if (!code.includes('rari/font/')) return null
+  if (!code.includes('@rari/font/')) return null
 
   const localImport = parseImportBindings(code, LOCAL_ID)
   const googleImport = parseImportBindings(code, GOOGLE_ID)
   if (hasUnsupportedFontImport(code, LOCAL_ID) || hasUnsupportedFontImport(code, GOOGLE_ID)) {
     throw new Error(
-      'rari/font only supports default imports from `rari/font/local` and named imports from `rari/font/google` (optionally with `as`). Namespace and side-effect imports are not supported.',
+      '@rari/font only supports default imports from `@rari/font/local` and named imports from `@rari/font/google` (optionally with `as`). Namespace and side-effect imports are not supported.',
     )
   }
   if (localImport.statements.length === 0 && googleImport.statements.length === 0) return null
@@ -631,7 +629,7 @@ export async function transformFontSource(
     resolvePrepared: (optionsLiteral: Record<string, JsonValue> | null) => Promise<PreparedFont>,
   ) => {
     const fail = (reason: string): never => {
-      throw new Error(`rari/font: failed to transform \`${localName}()\` call: ${reason}`)
+      throw new Error(`@rari/font: failed to transform \`${localName}()\` call: ${reason}`)
     }
 
     for (const site of findCalls(nextCode, localName).sort((a, b) => b.start - a.start)) {
@@ -658,7 +656,7 @@ export async function transformFontSource(
 
   for (const defaultName of localImport.defaultNames) {
     await replaceCall(defaultName, async optionsLiteral => {
-      if (optionsLiteral == null) throw new Error('rari/font/local: options object required')
+      if (optionsLiteral == null) throw new Error('@rari/font/local: options object required')
       const options = asLocalOptions(optionsLiteral)
       const faces = resolveLocalFontFaces(options, importerDir, projectRoot)
       const family = `Rari ${path.basename(faces[0].filePaths[0], path.extname(faces[0].filePaths[0]))}`
@@ -686,7 +684,7 @@ export async function transformFontSource(
   for (const localName of bindingNames) {
     if (findCalls(nextCode, localName).length > 0) {
       throw new Error(
-        `rari/font: failed to transform all \`${localName}()\` calls; leaving imports in place`,
+        `@rari/font: failed to transform all \`${localName}()\` calls; leaving imports in place`,
       )
     }
   }
@@ -863,7 +861,13 @@ function silenceEmittedFontCssUrls(
   }
 }
 
-export function createFontPlugin(): Plugin {
+/** What the rari Vite plugin provides to the font plugin. */
+export interface FontPluginHost {
+  /** Adds a tag (font preloads) to the client document head rari builds. */
+  readonly addClientHeadExtraTag: (tag: string) => void
+}
+
+export function createFontPlugin(host: FontPluginHost): Plugin {
   let projectRoot = process.cwd()
   let assetsDir = 'assets'
   let outDir = path.join(projectRoot, 'dist', 'client')
@@ -903,7 +907,7 @@ export function createFontPlugin(): Plugin {
       }
       for (const url of result.preloadUrls) {
         const format = fontFormatFromExt(path.extname(url).toLowerCase())
-        addClientHeadExtraTag(
+        host.addClientHeadExtraTag(
           `<link rel="preload" href="${url}" as="font" type="${fontMimeType(format)}" crossorigin />`,
         )
       }

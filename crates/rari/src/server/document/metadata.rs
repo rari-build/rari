@@ -67,25 +67,115 @@ fn merge_object_field(
     child: &Map<String, Value>,
     field: &str,
 ) {
-    if let Some(child_value) = child.get(field)
-        && let Some(child_obj) = child_value.as_object()
-    {
-        let mut result = Map::new();
+    let Some(child_value) = child.get(field) else {
+        return;
+    };
+    let Some(child_obj) = child_value.as_object() else {
+        merged.insert(field.to_string(), child_value.clone());
+        return;
+    };
 
-        if let Some(parent_value) = parent.and_then(|p| p.get(field))
-            && let Some(parent_obj) = parent_value.as_object()
-        {
-            for (k, v) in parent_obj {
-                result.insert(k.clone(), v.clone());
-            }
-        }
-
-        for (k, v) in child_obj {
+    let mut result = Map::new();
+    if let Some(parent_obj) = parent.and_then(|p| p.get(field)).and_then(Value::as_object) {
+        for (k, v) in parent_obj {
             result.insert(k.clone(), v.clone());
         }
-
-        merged.insert(field.to_string(), Value::Object(result));
     }
+    for (k, v) in child_obj {
+        result.insert(k.clone(), v.clone());
+    }
+    merged.insert(field.to_string(), Value::Object(result));
+}
+
+pub fn parse_page_metadata(metadata: Value) -> PageMetadata {
+    parse_page_metadata_reporting_dropped(metadata).0
+}
+
+fn parse_page_metadata_reporting_dropped(mut metadata: Value) -> (PageMetadata, Vec<String>) {
+    normalize_metadata(&mut metadata);
+    if let Ok(parsed) = serde_json::from_value::<PageMetadata>(metadata.clone()) {
+        return (parsed, Vec::new());
+    }
+
+    let Value::Object(fields) = metadata else {
+        tracing::warn!("Ignoring page metadata that is not an object");
+        return (PageMetadata::default(), Vec::new());
+    };
+    let mut valid = Map::new();
+    let mut dropped = Vec::new();
+    for (name, value) in fields {
+        let single = Value::Object(Map::from_iter([(name.clone(), value.clone())]));
+        match serde_json::from_value::<PageMetadata>(single) {
+            Ok(_) => {
+                valid.insert(name, value);
+            }
+            Err(error) => {
+                tracing::warn!("Ignoring invalid metadata field `{name}`: {error}");
+                dropped.push(name);
+            }
+        }
+    }
+    (serde_json::from_value(Value::Object(valid)).unwrap_or_default(), dropped)
+}
+
+fn normalize_metadata(metadata: &mut Value) {
+    let Some(obj) = metadata.as_object_mut() else {
+        return;
+    };
+
+    if let Some(Value::String(keywords)) = obj.get("keywords") {
+        let list = keywords
+            .split(',')
+            .map(str::trim)
+            .filter(|keyword| !keyword.is_empty())
+            .map(|keyword| Value::String(keyword.to_string()))
+            .collect();
+        obj.insert("keywords".to_string(), Value::Array(list));
+    }
+
+    if let Some(Value::Object(viewport)) = obj.get("viewport") {
+        let content = viewport_content(viewport);
+        obj.insert("viewport".to_string(), Value::String(content));
+    }
+
+    if let Some(Value::Object(icons)) = obj.get_mut("icons") {
+        for key in ["icon", "shortcut", "apple", "other"] {
+            if let Some(single @ Value::Object(_)) = icons.get_mut(key) {
+                *single = Value::Array(vec![single.take()]);
+            }
+        }
+    }
+
+    if let Some(Value::Object(twitter)) = obj.get_mut("twitter")
+        && let Some(Value::Array(images)) = twitter.get_mut("images")
+    {
+        for image in images {
+            if let Some(url) = image.get("url").and_then(Value::as_str).map(str::to_string) {
+                *image = Value::String(url);
+            }
+        }
+    }
+}
+
+fn viewport_content(viewport: &Map<String, Value>) -> String {
+    let mut parts = Vec::new();
+    for (key, name) in [
+        ("width", "width"),
+        ("height", "height"),
+        ("initialScale", "initial-scale"),
+        ("minimumScale", "minimum-scale"),
+        ("maximumScale", "maximum-scale"),
+        ("userScalable", "user-scalable"),
+    ] {
+        let value = match viewport.get(key) {
+            Some(Value::String(value)) => value.clone(),
+            Some(Value::Number(value)) => value.to_string(),
+            Some(Value::Bool(value)) => (if *value { "yes" } else { "no" }).to_string(),
+            _ => continue,
+        };
+        parts.push(format!("{name}={value}"));
+    }
+    parts.join(", ")
 }
 
 pub fn finalize_metadata(metadata: &mut Value) {
@@ -108,9 +198,88 @@ pub fn finalize_metadata(metadata: &mut Value) {
 #[cfg(test)]
 #[expect(clippy::unwrap_used)]
 mod tests {
+    use std::slice;
+
     use serde_json::json;
 
     use super::*;
+    use crate::{
+        rendering::layout::types::{IconValue, RobotsValue},
+        runtime::merge_metadata_list,
+    };
+
+    fn parse_form(form: &Value) -> (PageMetadata, Vec<String>) {
+        parse_page_metadata_reporting_dropped(merge_metadata_list(slice::from_ref(form)))
+    }
+
+    #[test]
+    fn every_form_the_public_type_allows_parses_without_dropping_fields() {
+        let forms: Map<String, Value> =
+            serde_json::from_str(include_str!("metadata_forms.json")).unwrap();
+        assert!(!forms.is_empty());
+
+        for (name, form) in &forms {
+            let (parsed, dropped) = parse_form(form);
+            assert!(dropped.is_empty(), "form `{name}` dropped {dropped:?}");
+
+            let reparsed = serde_json::to_value(&parsed).unwrap();
+            for field in form.as_object().unwrap().keys() {
+                assert!(reparsed.get(field).is_some(), "form `{name}` lost `{field}`");
+            }
+        }
+    }
+
+    #[test]
+    fn shorthand_forms_are_normalized() {
+        let (parsed, _) = parse_form(&json!({ "keywords": "alpha, beta ,, gamma" }));
+        assert_eq!(parsed.keywords.unwrap(), ["alpha", "beta", "gamma"]);
+
+        let (parsed, _) = parse_form(&json!({
+            "viewport": { "width": "device-width", "initialScale": 1, "userScalable": false }
+        }));
+        assert_eq!(
+            parsed.viewport.unwrap(),
+            "width=device-width, initial-scale=1, user-scalable=no"
+        );
+
+        let (parsed, _) = parse_form(&json!({ "robots": "noindex, nofollow" }));
+        assert!(
+            matches!(parsed.robots, Some(RobotsValue::Directives(d)) if d == "noindex, nofollow")
+        );
+
+        let (parsed, _) = parse_form(&json!({ "icons": { "icon": { "url": "/icon.png" } } }));
+        assert!(matches!(
+            parsed.icons.unwrap().icon,
+            Some(IconValue::Detailed(icons)) if icons.len() == 1 && icons[0].url == "/icon.png"
+        ));
+
+        let (parsed, _) = parse_form(&json!({
+            "twitter": { "images": [{ "url": "https://example.com/tw.png", "alt": "Tw" }] }
+        }));
+        assert_eq!(parsed.twitter.unwrap().images.unwrap(), ["https://example.com/tw.png"]);
+    }
+
+    #[test]
+    fn an_invalid_field_drops_only_itself() {
+        let (parsed, dropped) = parse_form(&json!({
+            "title": "Kept",
+            "description": "Also kept",
+            "manifest": 42
+        }));
+
+        assert_eq!(dropped, ["manifest"]);
+        assert_eq!(parsed.title.as_deref(), Some("Kept"));
+        assert_eq!(parsed.description.as_deref(), Some("Also kept"));
+    }
+
+    #[test]
+    fn a_robots_string_replaces_a_parent_robots_object() {
+        let merged = merge_metadata(
+            &json!({ "robots": { "index": true } }),
+            &json!({ "robots": "noindex" }),
+        );
+        assert_eq!(merged["robots"], "noindex");
+    }
 
     #[test]
     fn test_merge_simple_fields() {

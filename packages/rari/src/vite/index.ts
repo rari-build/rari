@@ -70,7 +70,7 @@ import {
   VIRTUAL_CLIENT_ENTRY,
 } from './client-head'
 import { createFindSourceMapURLPlugin } from './find-source-map-url'
-import { createFontPlugin } from './font/plugin'
+import { createMovedFontImportGuard, loadFontPlugin } from './font'
 import { HMRCoordinator } from './hmr/coordinator'
 import { walkImporters } from './hmr/import-graph'
 import { createStaticImagePlugin } from './image/static-import'
@@ -2702,17 +2702,18 @@ ${clientTransformedCode}`
   if (options.compiler != null && options.compiler !== false)
     plugins.push(createReactCompilerPlugin(options.compiler))
 
+  const projectRoot =
+    options.projectRoot != null && options.projectRoot !== '' ? options.projectRoot : process.cwd()
+  const fontPlugin = loadFontPlugin(projectRoot)
+
   plugins.push(
     mainPlugin,
     createStaticImagePlugin(),
-    createFontPlugin(),
+    createMovedFontImportGuard(),
+    ...(fontPlugin ? [fontPlugin] : []),
     webpackRequirePatchPlugin,
     serverBuildPlugin,
-    createFindSourceMapURLPlugin(
-      options.projectRoot != null && options.projectRoot !== ''
-        ? options.projectRoot
-        : process.cwd(),
-    ),
+    createFindSourceMapURLPlugin(projectRoot),
   )
 
   if (options.proxy !== false) plugins.push(rariProxy(options.proxy ?? {}))

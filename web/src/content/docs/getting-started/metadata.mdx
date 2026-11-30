@@ -24,7 +24,7 @@ export default function HomePage() {
 }
 ```
 
-The `Metadata` type provides full type safety and autocomplete for all metadata fields.
+The `Metadata` type provides full type safety and autocomplete for all metadata fields. Every form the type allows is rendered. If a field has a value rari can't read (for example from an untyped `generateMetadata`), only that field is skipped, and the server logs a warning naming it. The rest of the page's metadata still renders.
 
 ### Dynamic Metadata
 
@@ -129,6 +129,8 @@ export const metadata: Metadata = {
 }
 ```
 
+A comma-separated string works too: `keywords: 'react, tutorial, javascript'`.
+
 ### Canonical URL
 
 Specify the canonical URL to avoid duplicate content issues:
@@ -155,7 +157,20 @@ export const metadata: Metadata = {
     index: false,
     follow: false,
     nocache: true,
+    noarchive: true,
+    nosnippet: true,
+    noimageindex: true,
   },
+}
+```
+
+Each flag adds the matching directive to `<meta name="robots">`. To write the directive yourself, pass a string instead:
+
+```tsx
+import type { Metadata } from 'rari'
+
+export const metadata: Metadata = {
+  robots: 'noindex, nofollow',
 }
 ```
 
@@ -176,6 +191,7 @@ export const metadata: Metadata = {
     description: 'An interesting article about web development',
     url: 'https://example.com/blog/my-post',
     siteName: 'My Blog',
+    locale: 'en_US',
     type: 'article',
   },
 }
@@ -315,6 +331,8 @@ export const metadata: Metadata = {
 }
 ```
 
+`twitter.images` also accepts objects, such as `{ url: 'https://example.com/images/article.jpg', alt: 'Article cover' }`.
+
 ## Icons and Favicons
 
 ### Favicon
@@ -349,6 +367,23 @@ export const metadata: Metadata = {
 }
 ```
 
+### Icon Objects and Shortcut Icons
+
+Each of `icon`, `apple` and `other` accepts a URL string, a single object, or a list of objects. `shortcut` renders a `<link rel="shortcut icon">`:
+
+```tsx
+import type { Metadata } from 'rari'
+
+export const metadata: Metadata = {
+  title: 'My App',
+  icons: {
+    icon: { url: '/icon.png', type: 'image/png', sizes: '32x32' },
+    shortcut: '/favicon.ico',
+    other: { url: '/mask.svg', rel: 'mask-icon' },
+  },
+}
+```
+
 ## Viewport
 
 Configure the viewport meta tag:
@@ -359,6 +394,22 @@ import type { Metadata } from 'rari'
 export const metadata: Metadata = {
   title: 'My App',
   viewport: 'width=device-width, initial-scale=1, maximum-scale=5',
+}
+```
+
+Or pass an object, and rari builds the string for you:
+
+```tsx
+import type { Metadata } from 'rari'
+
+export const metadata: Metadata = {
+  title: 'My App',
+  viewport: {
+    width: 'device-width',
+    initialScale: 1,
+    maximumScale: 5,
+    userScalable: true,
+  },
 }
 ```
 

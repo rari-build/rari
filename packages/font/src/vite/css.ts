@@ -1,7 +1,7 @@
+import type { FontDisplay, ResolvedFontFace } from '../types'
 import type { CssFontGeneric, FontMetricOverrides } from './metrics'
-import type { FontDisplay, ResolvedFontFace } from '@/font/types'
-import { escapeXml } from '@/shared/utils/xml'
 import { fallbackIncludesCssGeneric } from './metrics'
+import { escapeXml } from './utils'
 
 function cssEscape(value: string): string {
   return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')

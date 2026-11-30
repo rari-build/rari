@@ -166,11 +166,16 @@ declare function rariCreateHtmlBoundaryTracker(): {
   }
 
   function rariFlightBytesToB64(bytes: Uint8Array): string {
-    let b64 = ''
-    for (let i = 0; i < bytes.length; i++) b64 += String.fromCharCode(bytes[i])
+    const CHUNK = 0x8000
+    let binary = ''
+    for (let i = 0; i < bytes.length; i += CHUNK) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK))
+    }
 
-    return btoa(b64)
+    return btoa(binary)
   }
+
+  const RARI_FLIGHT_LENGTH_PREFIXED_ROW = /^[0-9a-f]+:[AGLMOS-Vbglmos][0-9a-f]+,/
 
   function rariFlightEmbedLooksText(lines: readonly string[]): boolean {
     if (lines.length === 0) return false
@@ -198,6 +203,10 @@ declare function rariCreateHtmlBoundaryTracker(): {
     const textDecoder = new TextDecoder()
     let totalBytes = 0
     let chunksConsumed = 0
+    let rowsInserted = 0
+    let sawLengthPrefixedRow = false
+    const seenRowIds = new Set<number>()
+    let sawDuplicateRowId = false
 
     const notifyWaiters = () => {
       const pending = waiters.splice(0)
@@ -205,8 +214,13 @@ declare function rariCreateHtmlBoundaryTracker(): {
     }
 
     const insertRow = (line: string) => {
-      const id = rariParseFlightRowId(line)
-      buffer.set(id, line.trim())
+      const trimmed = line.trim()
+      if (RARI_FLIGHT_LENGTH_PREFIXED_ROW.test(trimmed)) sawLengthPrefixedRow = true
+      const id = rariParseFlightRowId(trimmed)
+      if (seenRowIds.has(id)) sawDuplicateRowId = true
+      else seenRowIds.add(id)
+      buffer.set(id, trimmed)
+      rowsInserted++
       notifyWaiters()
     }
 
@@ -237,11 +251,9 @@ declare function rariCreateHtmlBoundaryTracker(): {
         .map(line => line.trim())
         .filter(Boolean)
       pendingText = ''
-      if (tailLines.length > 0 && rariFlightEmbedLooksText(tailLines)) {
-        for (const line of tailLines) insertRow(line)
-
-        return
-      }
+      const tailIsText = tailLines.length === 0 || rariFlightEmbedLooksText(tailLines)
+      if (tailIsText) for (const line of tailLines) insertRow(line)
+      if (tailIsText && rowsInserted > 0 && !sawLengthPrefixedRow && !sawDuplicateRowId) return
       if (totalBytes > 0) {
         const out = new Uint8Array(totalBytes)
         let offset = 0

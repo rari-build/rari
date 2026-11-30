@@ -445,6 +445,7 @@ jobs:
             packages/logger/dist/**
             packages/deploy/dist/**
             packages/rari/dist/**
+            packages/font/dist/**
             packages/create-rari-app/dist/**
 
       - uses: ./.github/actions/cancel-merge-group-on-failure

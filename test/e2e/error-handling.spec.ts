@@ -140,6 +140,19 @@ test.describe('Error Handling', () => {
       await expect(page.locator('[data-testid="site-nav"], nav, a[href="/"]').first()).toBeVisible()
     })
 
+    test('should keep returning 404 when getData reports notFound on a parameterized page', async ({
+      request,
+    }) => {
+      for (let i = 0; i < 3; i++) {
+        const found = await request.get(`/data-not-found/present`)
+        expect(found.status()).toBe(200)
+        expect(await found.text()).toContain('>Data not found fixture</title>')
+
+        const missing = await request.get(`/data-not-found/missing`)
+        expect(missing.status()).toBe(404)
+      }
+    })
+
     test('should show 404 for deeply nested non-existent routes', async ({ page }) => {
       await page.goto(`/a/b/c/d/e/f/non-existent`)
 

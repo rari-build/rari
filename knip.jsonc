@@ -33,6 +33,10 @@
       "entry": ["src/**/*.ts"],
       "project": ["src/**/*.ts"]
     },
+    "packages/font": {
+      "entry": ["src/**/*.ts", "scripts/**/*.ts"],
+      "project": ["src/**/*.ts", "scripts/**/*.ts"]
+    },
     "packages/lint": {
       "entry": ["src/**/*.ts"],
       "project": ["src/**/*.ts"]

@@ -19,6 +19,22 @@ use crate::server::{
 
 pub const DEFAULT_JS_POOL_SIZE: usize = 1;
 
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct CollectedMetadata {
+    pub metadata: Value,
+    pub cacheable: bool,
+}
+
+pub fn merge_metadata_list(items: &[Value]) -> Value {
+    let mut merged = serde_json::json!({});
+    for item in items {
+        merged = metadata::merge_metadata(&merged, item);
+    }
+    metadata::finalize_metadata(&mut merged);
+    merged
+}
+
 pub struct JsExecutionRuntime {
     pool: Arc<JsRuntimePool>,
 }
@@ -130,6 +146,19 @@ impl JsExecutionRuntime {
         params: FxHashMap<String, ParamValue>,
         search_params: FxHashMap<String, Vec<String>>,
     ) -> Result<Value, RariError> {
+        Ok(self
+            .collect_route_metadata(layout_paths, page_path, params, search_params)
+            .await?
+            .metadata)
+    }
+
+    pub async fn collect_route_metadata(
+        &self,
+        layout_paths: Vec<String>,
+        page_path: String,
+        params: FxHashMap<String, ParamValue>,
+        search_params: FxHashMap<String, Vec<String>>,
+    ) -> Result<CollectedMetadata, RariError> {
         let data = serde_json::json!({
             "layoutPaths": layout_paths,
             "pagePath": page_path,
@@ -143,7 +172,7 @@ impl JsExecutionRuntime {
         let script = format!(
             r"(function() {{
                 const data = {data_json};
-                return globalThis['~rari'].metadataCollector.collect(
+                return globalThis['~rari'].metadataCollector.collectDetailed(
                     data.layoutPaths,
                     data.pagePath,
                     data.params,
@@ -152,20 +181,17 @@ impl JsExecutionRuntime {
             }})()"
         );
 
-        let metadata_list = self.execute_script("collect_metadata".to_string(), script).await?;
+        let collected = self.execute_script("collect_metadata".to_string(), script).await?;
 
-        let metadata_array = metadata_list.as_array().ok_or_else(|| {
-            RariError::serialization("Expected metadata list to be an array".to_string())
-        })?;
+        let metadata_array =
+            collected.get("metadata").and_then(Value::as_array).ok_or_else(|| {
+                RariError::serialization("Expected metadata list to be an array".to_string())
+            })?;
 
-        let mut merged_metadata = serde_json::json!({});
-        for metadata_item in metadata_array {
-            merged_metadata = metadata::merge_metadata(&merged_metadata, metadata_item);
-        }
-
-        metadata::finalize_metadata(&mut merged_metadata);
-
-        Ok(merged_metadata)
+        Ok(CollectedMetadata {
+            metadata: merge_metadata_list(metadata_array),
+            cacheable: collected.get("cacheable").and_then(Value::as_bool).unwrap_or(false),
+        })
     }
 
     pub async fn collect_page_cache_tags(&self) -> Result<Vec<String>, RariError> {
@@ -290,10 +316,12 @@ mod tests {
     };
 
     use rari_error::RariError;
+    use rustc_hash::FxHashMap;
     use tokio::sync::mpsc;
     use uuid::Uuid;
 
     use super::JsExecutionRuntime;
+    use crate::{server::routing::types::ParamValue, utils::path::path_to_file_url};
 
     async fn observe_file_write(api: &str, file: &str, watch_and_wait: &str) -> serde_json::Value {
         let dir = env::temp_dir().join(format!("rari-watch-{api}-{}", Uuid::new_v4()));
@@ -362,6 +390,52 @@ mod tests {
             error.to_string().contains("Promise resolution timeout"),
             "unexpected error: {error}"
         );
+    }
+
+    #[tokio::test]
+    async fn collect_route_metadata_reports_whether_metadata_can_be_reused() {
+        let dir = env::temp_dir().join(format!("rari-metadata-{}", Uuid::new_v4())).join("app");
+        fs::create_dir_all(&dir).expect("create app dir");
+        for (name, source) in [
+            ("layout.js", "export const metadata = { title: 'Layout' };"),
+            ("page-static.js", "export const metadata = { description: 'static' };"),
+            ("page-none.js", "export default function Page() { return null; }"),
+            (
+                "page-dynamic.js",
+                "export async function generateMetadata({ params }) { return { title: `Post ${params.id}` }; }",
+            ),
+        ] {
+            fs::write(dir.join(name), source).expect("write module");
+        }
+        let url = |name: &str| path_to_file_url(&dir.join(name));
+        let runtime = JsExecutionRuntime::with_pool_size(None, 1);
+        let collect = |page: &str, params: FxHashMap<String, ParamValue>| {
+            runtime.collect_route_metadata(
+                vec![url("layout.js")],
+                url(page),
+                params,
+                FxHashMap::default(),
+            )
+        };
+
+        let static_only = collect("page-static.js", FxHashMap::default()).await.expect("static");
+        assert!(static_only.cacheable);
+        assert_eq!(static_only.metadata["title"], "Layout");
+        assert_eq!(static_only.metadata["description"], "static");
+
+        let none = collect("page-none.js", FxHashMap::default()).await.expect("none");
+        assert!(none.cacheable);
+
+        let mut params = FxHashMap::default();
+        params.insert("id".to_string(), ParamValue::Single("7".to_string()));
+        let dynamic = collect("page-dynamic.js", params).await.expect("dynamic");
+        assert!(!dynamic.cacheable, "generateMetadata must run per request");
+        assert_eq!(dynamic.metadata["title"], "Post 7");
+
+        let missing = collect("page-missing.js", FxHashMap::default()).await.expect("missing");
+        assert!(!missing.cacheable, "a module that failed to load must be retried");
+
+        let _ = fs::remove_dir_all(dir.parent().expect("temp root"));
     }
 
     #[tokio::test]

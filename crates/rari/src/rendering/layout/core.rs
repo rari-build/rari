@@ -1,8 +1,7 @@
 #![expect(clippy::missing_errors_doc)]
 
-use std::{env, future::Future, pin::Pin, sync::Arc};
+use std::{future::Future, pin::Pin, sync::Arc};
 
-use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 use rari_error::RariError;
 use serde_json::Value;
@@ -10,6 +9,7 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 use uuid::Uuid;
 
 use super::{
+    route_exports,
     types::{ChunkedContentType, LayoutRenderContext, PageMetadata, RenderResult},
     utils,
 };
@@ -64,12 +64,6 @@ fn should_use_layout_html_cache(
     let cache_control = config.get_cache_control_for_route(&context.pathname);
     RouteCachePolicy::from_cache_control(cache_control, &context.pathname).enabled
 }
-const JS_GET_RESULT: &str = r"
-globalThis['~rsc'].renderResult
-";
-
-use crate::rendering::base::constants::GET_RSC_BINARY_B64;
-
 const FIZZ_STREAM_ERROR_HELPER: &str = r"
                         let rariErrorInjected = false;
                         async function injectRariErrorFromCaught() {
@@ -456,23 +450,24 @@ impl LayoutRenderer {
         context: &LayoutRenderContext,
         sticky_runtime: Option<&Arc<dyn JsRuntimeInterface>>,
     ) -> Result<bool, RariError> {
+        let production = Config::get().is_some_and(Config::is_production);
+        if production && route_exports::page_has_no_get_data(&route_match.route.file_path) {
+            return Ok(false);
+        }
+
         let page_props = utils::create_page_props(route_match, context)?;
         let page_props_json = serde_json::to_string(&page_props)?;
 
-        let dist_server_path = env::current_dir()
-            .ok()
-            .map(|p| p.join("dist/server"))
-            .and_then(|p| p.canonicalize().ok());
-
-        let Some(base_path) = dist_server_path else {
-            return Ok(false);
+        let page_file_path = match route_exports::built_module_path(&route_match.route.file_path)
+            .await
+        {
+            Ok(Some(path)) => path,
+            Ok(None) => return Ok(false),
+            Err(error) => {
+                tracing::warn!(page = %route_match.route.file_path, %error, "could not check built page");
+                return Ok(false);
+            }
         };
-
-        let page_file_path = utils::component_dist_path(&base_path, &route_match.route.file_path);
-
-        if !page_file_path.exists() {
-            return Ok(false);
-        }
 
         let page_path = path_to_file_url(&page_file_path);
 
@@ -486,7 +481,7 @@ impl LayoutRenderer {
                     const module = await import("{page_path}");
 
                     if (typeof module.getData !== 'function') {{
-                        return {{ notFound: false }};
+                        return {{ notFound: false, hasGetData: false }};
                     }}
 
                     const pageProps = {page_props_json};
@@ -516,61 +511,91 @@ impl LayoutRenderer {
             runtime.execute_script("check_not_found".to_string(), check_script).await?
         };
 
+        if production
+            && result.get("hasGetData").and_then(serde_json::Value::as_bool) == Some(false)
+        {
+            route_exports::remember_page_without_get_data(&route_match.route.file_path);
+        }
+
         let not_found =
             result.get("notFound").and_then(serde_json::Value::as_bool).unwrap_or(false);
 
         Ok(not_found)
     }
 
+    /// Renders the route's RSC payload. Binary Flight payloads come back byte for
+    /// byte; text payloads come back as UTF-8.
     pub async fn render_route(
         &self,
         route_match: &AppRouteMatch,
         context: &LayoutRenderContext,
         request_context: Option<Arc<RequestContext>>,
-    ) -> Result<String, RariError> {
+    ) -> Result<Vec<u8>, RariError> {
         let loading_enabled = Config::get().map(|config| config.loading.enabled).unwrap_or(true);
-
         let loading_component_id = if loading_enabled {
-            if let Some(loading_entry) = &route_match.loading {
-                let loading_id = utils::create_component_id(&loading_entry.file_path);
-                Some(loading_id)
-            } else {
-                None
-            }
+            route_match.loading.as_ref().map(|entry| utils::create_component_id(&entry.file_path))
         } else {
             None
         };
 
-        let composition_script = Self::compose_route_script(
+        let payload = self
+            .render_rsc_payload(
+                route_match,
+                context,
+                loading_component_id.as_deref(),
+                request_context,
+            )
+            .await?;
+        Ok(match payload {
+            RscNavPayload::Binary(bytes) => bytes,
+            RscNavPayload::Text(flight) => flight.into_bytes(),
+        })
+    }
+
+    /// Composes and renders the route in one JS call. A binary payload is handed
+    /// over as raw bytes through `op_rari_put_rsc_binary`, never as base64.
+    async fn render_rsc_payload(
+        &self,
+        route_match: &AppRouteMatch,
+        context: &LayoutRenderContext,
+        loading_component_id: Option<&str>,
+        request_context: Option<Arc<RequestContext>>,
+    ) -> Result<RscNavPayload, RariError> {
+        let rsc_binary = runtime_ops::RscBinarySlot::new();
+        let composition_script = Self::compose_route_script_inner(
             route_match,
             context,
-            loading_component_id.as_deref(),
+            loading_component_id,
             loading_component_id.is_some(),
             false,
+            None,
+            true,
+            Some(rsc_binary.key()),
         )?;
 
-        let renderer = Arc::clone(&self.renderer);
-        let runtime = {
-            run_with_renderer_result(Arc::clone(&renderer), move |renderer| async move {
-                renderer.ensure_rsc_pipeline().await?;
-                Ok(Arc::clone(&renderer.runtime))
-            })
-            .await?
-        };
+        let runtime = run_with_renderer_result(Arc::clone(&self.renderer), |renderer| async move {
+            renderer.ensure_rsc_pipeline().await?;
+            Ok(Arc::clone(&renderer.runtime))
+        })
+        .await?;
 
-        if let Some(ctx) = request_context {
+        let result = if let Some(ctx) = request_context {
             runtime
                 .with_request_context(ctx, move |rt| async move {
-                    Self::execute_composition_and_serialize_on(None, Some(rt), composition_script)
-                        .await
+                    Self::run_composition_on(None, Some(rt), composition_script).await
                 })
                 .await
         } else {
-            run_with_renderer_result(renderer, move |renderer| async move {
-                Self::execute_composition_and_serialize(&renderer, composition_script).await
-            })
-            .await
-        }
+            match runtime.pick_runtime().await {
+                Ok(handle) => {
+                    let rt = Arc::clone(handle.runtime());
+                    Self::run_composition_on(None, Some(rt), composition_script).await
+                }
+                Err(e) => Err(e),
+            }
+        };
+        let binary = rsc_binary.take();
+        Self::nav_payload_from_result(&result?, binary)
     }
 
     pub async fn compose_route_for_action_refresh(
@@ -790,63 +815,14 @@ impl LayoutRenderer {
                 });
             }
 
-            let composition_script = Self::compose_route_script_with_stream(
-                route_match,
-                context,
-                loading_component_id.as_deref(),
-                loading_component_id.is_some(),
-                false,
-                None,
-                true,
-            )?;
-
-            let rsc_payload = {
-                let runtime = {
-                    run_with_renderer_result(
-                        Arc::clone(&self.renderer),
-                        move |renderer| async move {
-                            renderer.ensure_rsc_pipeline().await?;
-                            Ok(Arc::clone(&renderer.runtime))
-                        },
-                    )
-                    .await?
-                };
-
-                if let Some(ctx) = request_context {
-                    runtime
-                        .with_request_context(ctx, move |rt| async move {
-                            let result = Self::run_composition_on(
-                                None,
-                                Some(Arc::clone(&rt)),
-                                composition_script,
-                            )
-                            .await?;
-
-                            if let Some(bytes) = Self::capture_last_rsc_binary_on(Some(rt)).await?
-                                && !bytes.is_empty()
-                            {
-                                return Ok(RscNavPayload::Binary(bytes));
-                            }
-
-                            Ok(RscNavPayload::Text(Self::extract_flight_text(&result)?))
-                        })
-                        .await?
-                } else {
-                    let handle = runtime.pick_runtime().await?;
-                    let rt = Arc::clone(handle.runtime());
-                    let result =
-                        Self::run_composition_on(None, Some(Arc::clone(&rt)), composition_script)
-                            .await?;
-
-                    if let Some(bytes) = Self::capture_last_rsc_binary_on(Some(rt)).await?
-                        && !bytes.is_empty()
-                    {
-                        RscNavPayload::Binary(bytes)
-                    } else {
-                        RscNavPayload::Text(Self::extract_flight_text(&result)?)
-                    }
-                }
-            };
+            let rsc_payload = self
+                .render_rsc_payload(
+                    route_match,
+                    context,
+                    loading_component_id.as_deref(),
+                    request_context,
+                )
+                .await?;
 
             match rsc_payload {
                 RscNavPayload::Binary(bytes) => Ok(RenderResult::StaticBinary(bytes)),
@@ -1283,7 +1259,7 @@ impl LayoutRenderer {
                     layout_cache_tags.push(route_path);
                 }
                 let route_max_age = Config::get().and_then(|config| {
-                    RouteCachePolicy::max_age_from_cache_control(
+                    RouteCachePolicy::server_ttl_from_cache_control(
                         config.get_cache_control_for_route(&route_match.pathname),
                     )
                 });
@@ -1295,22 +1271,6 @@ impl LayoutRenderer {
 
             Ok(RenderResult::Static(html))
         }
-    }
-
-    async fn execute_composition_and_serialize(
-        renderer: &RscRenderer,
-        composition_script: String,
-    ) -> Result<String, RariError> {
-        Self::execute_composition_and_serialize_on(Some(renderer), None, composition_script).await
-    }
-
-    async fn execute_composition_and_serialize_on(
-        renderer: Option<&RscRenderer>,
-        runtime: Option<Arc<dyn JsRuntimeInterface>>,
-        composition_script: String,
-    ) -> Result<String, RariError> {
-        let result = Self::run_composition_on(renderer, runtime, composition_script).await?;
-        Self::extract_flight_text(&result)
     }
 
     async fn run_composition_on(
@@ -1336,29 +1296,21 @@ impl LayoutRenderer {
             return Err(RariError::not_found("RARI_NOT_FOUND"));
         }
 
-        if promise_result.is_object() && promise_result.get("rsc_data").is_some() {
-            Ok(promise_result)
-        } else {
-            let result =
-                rt.execute_script("get_result".to_string(), JS_GET_RESULT.to_string()).await?;
-            if result.get("notFound").and_then(Value::as_bool).unwrap_or(false) {
-                return Err(RariError::not_found("RARI_NOT_FOUND"));
-            }
-            Ok(result)
-        }
+        Ok(promise_result)
     }
 
-    async fn capture_last_rsc_binary_on(
-        runtime: Option<Arc<dyn JsRuntimeInterface>>,
-    ) -> Result<Option<Vec<u8>>, RariError> {
-        let Some(rt) = runtime else {
-            return Ok(None);
-        };
-        let result = rt
-            .execute_script("get_rsc_binary_b64".to_string(), GET_RSC_BINARY_B64.to_string())
-            .await?;
+    fn nav_payload_from_result(
+        result: &Value,
+        binary: Option<Vec<u8>>,
+    ) -> Result<RscNavPayload, RariError> {
+        if result.get("rsc_binary").and_then(Value::as_bool) == Some(true) {
+            let bytes = binary.ok_or_else(|| {
+                RariError::internal("Composer reported a binary RSC payload but sent no bytes")
+            })?;
+            return Ok(RscNavPayload::Binary(bytes));
+        }
 
-        Ok(result.as_str().and_then(|b64| STANDARD.decode(b64).ok()))
+        Ok(RscNavPayload::Text(Self::extract_flight_text(result)?))
     }
 
     fn extract_flight_text(result: &Value) -> Result<String, RariError> {
@@ -1401,7 +1353,6 @@ impl LayoutRenderer {
         )
     }
 
-    #[expect(clippy::too_many_lines)]
     pub fn compose_route_script_with_stream(
         route_match: &AppRouteMatch,
         context: &LayoutRenderContext,
@@ -1410,6 +1361,29 @@ impl LayoutRenderer {
         defer_rsc: bool,
         capture_stream_id: Option<&str>,
         expand_root_layout: bool,
+    ) -> Result<String, RariError> {
+        Self::compose_route_script_inner(
+            route_match,
+            context,
+            loading_component_id,
+            use_suspense,
+            defer_rsc,
+            capture_stream_id,
+            expand_root_layout,
+            None,
+        )
+    }
+
+    #[expect(clippy::too_many_lines, clippy::too_many_arguments)]
+    fn compose_route_script_inner(
+        route_match: &AppRouteMatch,
+        context: &LayoutRenderContext,
+        loading_component_id: Option<&str>,
+        use_suspense: bool,
+        defer_rsc: bool,
+        capture_stream_id: Option<&str>,
+        expand_root_layout: bool,
+        rsc_binary_key: Option<&str>,
     ) -> Result<String, RariError> {
         let page_props = utils::create_page_props(route_match, context).map_err(|e| {
             tracing::error!(
@@ -1541,7 +1515,7 @@ impl LayoutRenderer {
             })
             .unwrap_or_else(|| "{}".to_string());
 
-        let script = RouteComposer::format_compose_route(
+        let script = RouteComposer::format_compose_route_with_binary_key(
             &page_render_script,
             &layouts,
             &templates,
@@ -1554,6 +1528,7 @@ impl LayoutRenderer {
             capture_stream_id,
             expand_root_layout,
             &context.reuse_layout_paths,
+            rsc_binary_key,
         );
 
         Ok(script)
@@ -1565,6 +1540,22 @@ impl LayoutRenderer {
 mod tests {
     use super::*;
     use crate::server::cache::handler::NoOpCacheHandler;
+
+    #[test]
+    fn nav_payload_uses_text_unless_the_composer_sent_binary() {
+        let text = serde_json::json!({ "rsc_data": "0:\"hello\"\n" });
+        assert!(matches!(
+            LayoutRenderer::nav_payload_from_result(&text, None),
+            Ok(RscNavPayload::Text(flight)) if flight == "0:\"hello\"\n"
+        ));
+
+        let binary = serde_json::json!({ "rsc_data": "", "rsc_binary": true });
+        assert!(matches!(
+            LayoutRenderer::nav_payload_from_result(&binary, Some(vec![0xff, 0x00, 0x0a])),
+            Ok(RscNavPayload::Binary(bytes)) if bytes == [0xff, 0x00, 0x0a]
+        ));
+        assert!(LayoutRenderer::nav_payload_from_result(&binary, None).is_err());
+    }
 
     #[tokio::test]
     async fn test_layout_handler_round_trip() {

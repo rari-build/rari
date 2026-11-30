@@ -26,8 +26,8 @@ pub const GET_RSC_BINARY_B64: &str = r"(function() {
     const bin = globalThis['~rari']?.lastRscBinary;
     if (!bin || bin.length === 0) return null;
     let str = '';
-    for (let i = 0; i < bin.length; i++) {
-        str += String.fromCharCode(bin[i]);
+    for (let i = 0; i < bin.length; i += 0x8000) {
+        str += String.fromCharCode.apply(null, bin.subarray(i, i + 0x8000));
     }
     return btoa(str);
 })()";

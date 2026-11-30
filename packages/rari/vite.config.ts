@@ -5,15 +5,11 @@ import { createStripReactDirectivesPlugin } from './src/vite/build/strip-react-d
 import { createReactCompilerPlugin } from './src/vite/transform/react-compiler'
 
 export default defineConfig({
-  fmt: {
-    ...monorepoFmt,
-    ignorePatterns: [...(monorepoFmt.ignorePatterns ?? []), 'src/font/google-families.json'],
-  },
+  fmt: monorepoFmt,
   lint: {
     ...monorepoLint,
     ignorePatterns: [
       ...(monorepoLint.ignorePatterns ?? []),
-      'src/font/google-families.json',
       'src/vite/transform/react-refresh-runtime.ts',
     ],
   },
@@ -33,9 +29,6 @@ export default defineConfig({
       'image': 'src/image/index.ts',
       'image/runtime-config': 'src/image/runtime-config.ts',
       'image/static': 'src/image/static.ts',
-      'font': 'src/font/index.ts',
-      'font/local': 'src/font/local.ts',
-      'font/google': 'src/font/google.ts',
       'og': 'src/og/index.ts',
       'mdx': 'src/mdx/index.ts',
       'mdx/define': 'src/mdx/define.ts',
@@ -60,8 +53,7 @@ export default defineConfig({
     deps: {
       neverBundle: [
         '@mdx-js/mdx',
-        '@capsizecss/metrics',
-        '@capsizecss/unpack',
+        '@rari/font/vite',
         '@voidzero-dev/vite-plus-core',
         'react',
         'react/compiler-runtime',
