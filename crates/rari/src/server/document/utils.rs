@@ -1,11 +1,16 @@
-use axum::http::StatusCode;
-use cow_utils::CowUtils;
+use std::{path::PathBuf, sync::LazyLock};
+
+use dashmap::DashMap;
 use tokio::fs;
 
 use crate::{
-    rendering::html_shell::{RscHtmlRenderer, inject_head_tags},
+    rendering::html_shell::{
+        RscHtmlRenderer, inject_head_tags_into, starts_with_ignore_ascii_case,
+    },
     server::config::Config,
 };
+
+static CLIENT_HEADS: LazyLock<DashMap<PathBuf, String>> = LazyLock::new(DashMap::new);
 
 async fn load_client_head(config: &Config) -> Option<String> {
     if config.is_development() {
@@ -16,8 +21,19 @@ async fn load_client_head(config: &Config) -> Option<String> {
     }
 
     let path = config.public_dir().join("rari-client-head.html");
+    if config.is_production()
+        && let Some(cached) = CLIENT_HEADS.get(&path)
+    {
+        return Some(cached.value().clone());
+    }
+
     match fs::read_to_string(&path).await {
-        Ok(content) => Some(content),
+        Ok(content) => {
+            if config.is_production() {
+                CLIENT_HEADS.insert(path, content.clone());
+            }
+            Some(content)
+        }
         Err(_) => {
             tracing::warn!(path = %path.display(), "Client head file not found");
             None
@@ -25,62 +41,38 @@ async fn load_client_head(config: &Config) -> Option<String> {
     }
 }
 
-#[expect(clippy::missing_errors_doc)]
-pub async fn inject_assets_into_html(html: &str, config: &Config) -> Result<String, StatusCode> {
-    let is_complete_document = is_complete_html_document(html);
-
-    let result = if is_complete_document {
+pub async fn inject_assets_into_html(html: String, config: &Config) -> String {
+    if is_complete_html_document(&html) {
         inject_assets_into_complete_document(html, config).await
     } else {
-        inject_content_into_template(html, config).await
-    };
-
-    if let Err(e) = &result {
-        tracing::error!("Asset injection failed with error: {:?}", e);
+        inject_content_into_template(&html, config).await
     }
-
-    result
 }
 
 fn is_complete_html_document(html: &str) -> bool {
-    let trimmed = html.trim_start();
-    let trimmed_lower = trimmed.cow_to_lowercase();
-    let has_doctype_or_html =
-        trimmed_lower.starts_with("<!doctype") || trimmed_lower.starts_with("<html");
-    let has_body = html.contains("<body");
+    let has_doctype_or_html = starts_with_ignore_ascii_case(html, "<!doctype")
+        || starts_with_ignore_ascii_case(html, "<html");
 
-    has_doctype_or_html && has_body
+    has_doctype_or_html && html.contains("<body")
 }
 
-async fn inject_assets_into_complete_document(
-    html: &str,
-    config: &Config,
-) -> Result<String, StatusCode> {
-    let Some(client_head) = load_client_head(config).await else {
-        let trimmed_lower = html.trim_start().cow_to_lowercase();
-        if trimmed_lower.starts_with("<!doctype") {
-            return Ok(html.to_string());
-        }
-        return Ok(format!("<!DOCTYPE html>\n{html}"));
+async fn inject_assets_into_complete_document(html: String, config: &Config) -> String {
+    let mut final_html = match load_client_head(config).await {
+        Some(client_head) => inject_head_tags_into(html, &client_head),
+        None => html,
     };
 
-    let mut final_html = inject_head_tags(html, &client_head);
-
-    let trimmed_lower = final_html.trim_start().cow_to_lowercase();
-    if !trimmed_lower.starts_with("<!doctype") {
-        final_html = format!("<!DOCTYPE html>\n{final_html}");
+    if !starts_with_ignore_ascii_case(&final_html, "<!doctype") {
+        final_html.insert_str(0, "<!DOCTYPE html>\n");
     }
 
-    Ok(final_html)
+    final_html
 }
 
-async fn inject_content_into_template(
-    content: &str,
-    config: &Config,
-) -> Result<String, StatusCode> {
+async fn inject_content_into_template(content: &str, config: &Config) -> String {
     let client_head = load_client_head(config).await.unwrap_or_default();
 
-    Ok(format!(
+    format!(
         r#"<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -92,7 +84,7 @@ async fn inject_content_into_template(
 {content}
 </body>
 </html>"#
-    ))
+    )
 }
 
 #[cfg(test)]
@@ -132,7 +124,7 @@ mod tests {
 <body></body>
 </html>"#;
 
-        let result = inject_assets_into_html(html, &config).await.expect("inject");
+        let result = inject_assets_into_html(html.to_string(), &config).await;
         assert_eq!(
             result.matches(r#"href="/assets/app.css""#).count(),
             1,

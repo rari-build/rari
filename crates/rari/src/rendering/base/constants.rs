@@ -22,16 +22,6 @@ pub const ACTION_HANDLER_SCRIPT: &str = concat!(
     include_str!("js/action_handler.ts"),
 );
 
-pub const GET_RSC_BINARY_B64: &str = r"(function() {
-    const bin = globalThis['~rari']?.lastRscBinary;
-    if (!bin || bin.length === 0) return null;
-    let str = '';
-    for (let i = 0; i < bin.length; i += 0x8000) {
-        str += String.fromCharCode.apply(null, bin.subarray(i, i + 0x8000));
-    }
-    return btoa(str);
-})()";
-
 pub const FIZZ_RENDER_SCRIPT: &str =
     concat!(include_str!("js/stream_utils.ts"), include_str!("../layout/js/fizz_render.ts"),);
 pub const ROUTE_COMPOSER_SCRIPT: &str = concat!(

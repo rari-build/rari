@@ -1,7 +1,4 @@
-use std::{
-    io::{Cursor, Error},
-    sync::Arc,
-};
+use std::io::{Cursor, Error};
 
 use async_compression::tokio::bufread::{BrotliDecoder, GzipDecoder, ZstdDecoder};
 use axum::http::{HeaderMap, HeaderValue};
@@ -122,12 +119,7 @@ pub async fn should_store_response_cache(
         return false;
     }
 
-    let runtime = {
-        let renderer = state.renderer.lock().await;
-        Arc::clone(&renderer.runtime)
-    };
-
-    !runtime.is_dynamic_render().await.unwrap_or(true)
+    !state.pipelines.runtime().is_dynamic_render().await.unwrap_or(true)
 }
 
 pub async fn decompress_bytes(data: &Bytes, encoding: CompressionEncoding) -> Result<Bytes, Error> {

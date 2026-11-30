@@ -244,7 +244,7 @@ pub async fn handle_app_route(
     }
 
     let layout_renderer = LayoutRenderer::with_shared_cache(
-        Arc::clone(&state.renderer),
+        Arc::clone(&state.pipelines),
         Arc::clone(&state.layout_html_cache),
     );
 
@@ -729,13 +729,7 @@ pub async fn handle_app_route(
             let (final_html, etag) = match render_result {
                 RenderResult::Static(html_content) => {
                     let html_with_assets =
-                        match inject_assets_into_html(&html_content, &state.config).await {
-                            Ok(html) => html,
-                            Err(e) => {
-                                tracing::error!("Failed to inject assets into HTML: {}", e);
-                                html_content
-                            }
-                        };
+                        inject_assets_into_html(html_content, &state.config).await;
 
                     let final_html = wrap_html_with_metadata(html_with_assets, &state);
 

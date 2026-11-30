@@ -10,6 +10,8 @@ export default defineConfig({
     rari({
       cacheControl: {
         routes: {
+          '/bench/small': 'no-store',
+          '/bench/table': 'no-store',
           '/headers-test': 'no-store',
           '/metadata-per-request': 'no-store',
           '/use-cache-revalidate': 'no-store',

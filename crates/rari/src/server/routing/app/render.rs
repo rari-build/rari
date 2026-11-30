@@ -118,9 +118,7 @@ async fn collect_metadata_from_runtime(
         }
     };
 
-    let renderer = state.renderer.lock().await;
-    let runtime = Arc::clone(&renderer.runtime);
-    drop(renderer);
+    let runtime = Arc::clone(state.pipelines.runtime());
 
     let collected = runtime
         .collect_route_metadata(
@@ -298,7 +296,7 @@ pub async fn render_with_fallback(
     metadata_rx: Option<oneshot::Receiver<Option<PageMetadata>>>,
 ) -> Result<Response, StatusCode> {
     let layout_renderer = LayoutRenderer::with_shared_cache(
-        Arc::clone(&state.renderer),
+        Arc::clone(&state.pipelines),
         Arc::clone(&state.layout_html_cache),
     );
 
@@ -333,7 +331,7 @@ pub async fn render_rsc_navigation_streaming(
     request_context: Arc<RequestContext>,
 ) -> Result<Response, StatusCode> {
     let layout_renderer = LayoutRenderer::with_shared_cache(
-        Arc::clone(&state.renderer),
+        Arc::clone(&state.pipelines),
         Arc::clone(&state.layout_html_cache),
     );
 
@@ -725,7 +723,7 @@ pub async fn render_synchronous(
     request_context: Arc<RequestContext>,
 ) -> Result<Response, StatusCode> {
     let layout_renderer = LayoutRenderer::with_shared_cache(
-        Arc::clone(&state.renderer),
+        Arc::clone(&state.pipelines),
         Arc::clone(&state.layout_html_cache),
     );
 
@@ -783,14 +781,7 @@ pub async fn render_synchronous(
 
     match render_result {
         RenderResult::Static(html_content) => {
-            let html_with_assets = match inject_assets_into_html(&html_content, &state.config).await
-            {
-                Ok(html) => html,
-                Err(e) => {
-                    tracing::error!("Failed to inject assets into HTML: {}", e);
-                    html_content
-                }
-            };
+            let html_with_assets = inject_assets_into_html(html_content, &state.config).await;
 
             let final_html = wrap_html_with_metadata(html_with_assets, &state);
 
@@ -928,13 +919,7 @@ pub async fn render_streaming_with_layout(
         RenderResult::Static(html) => {
             use crate::server::compression::compress_body;
 
-            let html_with_assets = match inject_assets_into_html(&html, &state.config).await {
-                Ok(html) => html,
-                Err(e) => {
-                    tracing::error!("Failed to inject assets into HTML: {}", e);
-                    html
-                }
-            };
+            let html_with_assets = inject_assets_into_html(html, &state.config).await;
 
             let final_html = wrap_html_with_metadata(html_with_assets, &state);
 
@@ -1106,7 +1091,9 @@ mod tests {
         public_dir: path::PathBuf,
     ) -> ServerState {
         let runtime = Arc::new(JsExecutionRuntime::new(None));
-        let renderer = Arc::new(Mutex::new(RscRenderer::new(Arc::clone(&runtime))));
+        let rsc_renderer = RscRenderer::new(Arc::clone(&runtime));
+        let pipelines = Arc::clone(&rsc_renderer.pipelines);
+        let renderer = Arc::new(Mutex::new(rsc_renderer));
         let ssr_renderer = Arc::new(RscHtmlRenderer::new(runtime));
         let cache_registry = Arc::new(CacheHandlerRegistry::default_with_memory());
         let image_handler = Arc::new(MemoryCacheHandler::default());
@@ -1116,6 +1103,7 @@ mod tests {
 
         ServerState {
             renderer,
+            pipelines,
             ssr_renderer,
             config: Arc::new(config),
             app_router: None,

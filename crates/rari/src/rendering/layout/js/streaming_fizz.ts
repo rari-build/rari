@@ -67,14 +67,26 @@ declare function rariCreateHtmlBoundaryTracker(): {
     return `${rariScriptOpen(nonce)}if(!window['~rari'])window['~rari']={};window['~rari'].streaming={complete:true}</script>`
   }
 
-  function rariFormatFlightItem(
-    item: Readonly<{ type: 'line'; line: string } | { type: 'binary'; b64: string }>,
-    nonce: string,
-  ): string {
-    if (item.type === 'line') return rariFormatFlightScriptPush(`${item.line}\n`, nonce)
+  type RariFlightItem = Readonly<{ type: 'line'; line: string } | { type: 'binary'; b64: string }>
 
-    return rariFormatFlightBinaryPush(item.b64, nonce)
+  function rariFormatFlightItems(items: readonly RariFlightItem[], nonce: string): string {
+    let out = ''
+    let rows = ''
+    for (const item of items) {
+      if (item.type === 'line') {
+        rows += `${item.line}\n`
+        continue
+      }
+      if (rows) out += rariFormatFlightScriptPush(rows, nonce)
+      rows = ''
+      out += rariFormatFlightBinaryPush(item.b64, nonce)
+    }
+    if (rows) out += rariFormatFlightScriptPush(rows, nonce)
+
+    return out
   }
+
+  const RARI_LEADING_DOCTYPE = /^\s*<!doctype/i
 
   function rariStripLeadingDoctype(text: string): string {
     const match = /^\s*<!doctype[^>]*>/i.exec(text)
@@ -147,14 +159,28 @@ declare function rariCreateHtmlBoundaryTracker(): {
     return session
   }
 
-  function rariFormatFlightScriptPush(payload: string | number, nonce = ''): string {
-    const escaped = JSON.stringify(payload).split('</').join('<\\/')
-    return `${rariScriptOpen(nonce)}(self.__rari_f=self.__rari_f||[]).push(${escaped})</script>`
+  const RARI_LINE_SEPARATORS = /[\u2028\u2029]/
+
+  /**
+   * A JS string literal that is safe inside an inline `<script>`. JSON.stringify
+   * (native, one pass) escapes quotes, backslashes and control characters; `<`
+   * is then escaped so neither `</script` nor `<!--` can end or alter the
+   * script, along with U+2028/U+2029, which JSON leaves raw.
+   */
+  function rariScriptStringLiteral(text: string): string {
+    const literal = JSON.stringify(text).replaceAll('<', '\\u003c')
+    if (!RARI_LINE_SEPARATORS.test(literal)) return literal
+
+    return literal.replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029')
+  }
+
+  function rariFormatFlightScriptPush(payload: string | 0, nonce = ''): string {
+    const value = payload === 0 ? '0' : rariScriptStringLiteral(payload)
+    return `${rariScriptOpen(nonce)}(self.__rari_f=self.__rari_f||[]).push(${value})</script>`
   }
 
   function rariFormatFlightBinaryPush(b64: string, nonce = ''): string {
-    const payload = JSON.stringify([2, b64]).split('</').join('<\\/')
-    return `${rariScriptOpen(nonce)}(self.__rari_f=self.__rari_f||[]).push(${payload})</script>`
+    return `${rariScriptOpen(nonce)}(self.__rari_f=self.__rari_f||[]).push([2,"${b64}"])</script>`
   }
 
   function rariParseFlightRowId(line: string): number {
@@ -310,14 +336,14 @@ declare function rariCreateHtmlBoundaryTracker(): {
       },
 
       async collectAllRemainingText(nonce = ''): Promise<string> {
-        let buf = ''
+        const items: RariFlightItem[] = []
         for (;;) {
           const item = await this.drainNext()
           if (!item) break
-          buf += rariFormatFlightItem(item, nonce)
+          items.push(item)
         }
 
-        return buf
+        return rariFormatFlightItems(items, nonce)
       },
     }
   }
@@ -637,15 +663,15 @@ declare function rariCreateHtmlBoundaryTracker(): {
     }
 
     const collectPendingFlight = (): string => {
-      let out = ''
+      const items: RariFlightItem[] = []
       while (session.safeToInjectFlight()) {
         const item = liveFlight.tryDrainNext()
         if (!item) break
         flightPumpCount++
-        out += rariFormatFlightItem(item, nonce)
+        items.push(item)
       }
 
-      return out
+      return rariFormatFlightItems(items, nonce)
     }
 
     const prepareFizzChunk = (text: string): string => {
@@ -887,22 +913,40 @@ declare function rariCreateHtmlBoundaryTracker(): {
     liveFlight: ReturnType<typeof rariCreateLiveFlightSource>,
     nonce = '',
   ): Promise<string> {
-    let scripts = rariFormatFlightScriptPush(0, nonce)
-    for (;;) {
-      const item = await liveFlight.drainNext()
-      if (!item) break
-      if (item.type === 'line') scripts += rariFormatFlightScriptPush(`${item.line}\n`, nonce)
-      else scripts += rariFormatFlightBinaryPush(item.b64, nonce)
-    }
-
-    return scripts
+    return rariFormatFlightScriptPush(0, nonce) + (await liveFlight.collectAllRemainingText(nonce))
   }
 
-  function rariInjectBeforeBodyClose(html: string, injection: string): string {
-    const bodyClose = html.lastIndexOf('</body>')
-    if (bodyClose === -1) return `${html}${injection}`
+  /** Normalizes the doctype, then adds the head content and payload scripts. */
+  function rariFinishStaticDocument(
+    fizzHtml: string,
+    headContent: string,
+    bodyInjection: string,
+  ): string {
+    const body = rariStripLeadingDoctype(fizzHtml)
+    const html = RARI_LEADING_DOCTYPE.test(body) ? body : `<!DOCTYPE html>\n${body}`
 
-    return `${html.slice(0, bodyClose)}${injection}\n${html.slice(bodyClose)}`
+    return rariAssembleStaticDocument(html, headContent, bodyInjection)
+  }
+
+  /**
+   * Puts the head content before `</head>` and the payload scripts before the
+   * last `</body>` in one pass: both offsets come from the original document,
+   * and the result is built with a single concatenation.
+   */
+  function rariAssembleStaticDocument(
+    html: string,
+    headContent: string,
+    bodyInjection: string,
+  ): string {
+    const headClose = headContent ? rariFindClosingHeadTag(html) : -1
+    const bodyClose = html.lastIndexOf('</body>')
+    const headAt = headClose === -1 ? 0 : headClose
+    const head = headClose === -1 ? '' : headContent
+
+    if (bodyClose === -1 || bodyClose < headAt)
+      return `${html.slice(0, headAt)}${head}${html.slice(headAt)}${bodyInjection}`
+
+    return `${html.slice(0, headAt)}${head}${html.slice(headAt, bodyClose)}${bodyInjection}\n${html.slice(bodyClose)}`
   }
 
   async function renderStaticDocument(options: RenderStaticDocumentOptions): Promise<string> {
@@ -944,20 +988,11 @@ declare function rariCreateHtmlBoundaryTracker(): {
       await ensureSourceComplete()
       rariThrowIfCaughtNotFound(caughtErrors)
 
-      let html = await rariReadStream(fizzStream)
-      html = rariStripLeadingDoctype(html)
-      if (!html.trimStart().toLowerCase().startsWith('<!doctype')) html = `<!DOCTYPE html>\n${html}`
-
-      if (headContent) {
-        const headClose = rariFindClosingHeadTag(html)
-        if (headClose !== -1)
-          html = `${html.slice(0, headClose)}${headContent}${html.slice(headClose)}`
-      }
-
+      const fizzHtml = await rariReadStream(fizzStream)
       const flightScripts = await rariCollectFlightEmbedScripts(liveFlight, nonce)
-      const completionScript = rariStreamingCompleteScript(nonce)
+      const bodyInjection = `${flightScripts}\n${rariStreamingCompleteScript(nonce)}`
 
-      return rariInjectBeforeBodyClose(html, `${flightScripts}\n${completionScript}`)
+      return rariFinishStaticDocument(fizzHtml, headContent, bodyInjection)
     } catch (error) {
       if (rariIsNotFoundError(error) || caughtErrors.some(rariIsNotFoundError)) {
         throw rariCreateNotFoundError()

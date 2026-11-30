@@ -16,16 +16,15 @@ use parking_lot::Mutex;
 use rari_error::RariError;
 use rustc_hash::FxHashSet;
 use serde_json::Value;
-use tokio::{fs, sync::OnceCell, time};
+use tokio::{fs, time};
 
 use super::{
     constants::{
-        BATCH_ERROR_COLLECTION, CACHE_CLEANUP_INTERVAL, EXTENSION_CHECKS, FIZZ_RENDER_SCRIPT,
-        LOAD_FULL_REACT_VENDORS_SCRIPT, LOAD_RSC_VENDORS_SCRIPT, ROUTE_COMPOSER_SCRIPT,
-        RSC_RENDERER_SCRIPT, SERVER_FUNCTION_RESOLVER, STREAMING_FIZZ_SCRIPT,
-        STREAMING_PIPELINE_READY_CHECK, module_registration_script_from_import,
-        resolve_server_functions_for_component,
+        BATCH_ERROR_COLLECTION, CACHE_CLEANUP_INTERVAL, EXTENSION_CHECKS,
+        LOAD_FULL_REACT_VENDORS_SCRIPT, LOAD_RSC_VENDORS_SCRIPT, SERVER_FUNCTION_RESOLVER,
+        module_registration_script_from_import, resolve_server_functions_for_component,
     },
+    pipelines::RenderPipelines,
     types::{ResourceLimits, ResourceTracker},
     utils::transform_imports_for_hmr,
 };
@@ -36,12 +35,6 @@ use crate::{
     server::{config::Config, middleware::request_context::RequestContext},
 };
 
-#[derive(Clone, Copy)]
-enum PipelineScripts {
-    Rsc,
-    Streaming,
-}
-
 pub struct RscRenderer {
     pub(crate) runtime: Arc<JsExecutionRuntime>,
     pub(crate) timeout_ms: u64,
@@ -50,8 +43,7 @@ pub struct RscRenderer {
     pub(crate) script_cache: DashMap<String, String>,
     pub(crate) resource_limits: ResourceLimits,
     pub(crate) resource_tracker: Arc<ResourceTracker>,
-    streaming_pipeline: OnceCell<()>,
-    rsc_pipeline: OnceCell<()>,
+    pub(crate) pipelines: Arc<RenderPipelines>,
 }
 
 impl RscRenderer {
@@ -64,6 +56,7 @@ impl RscRenderer {
         resource_limits: ResourceLimits,
     ) -> Self {
         Self {
+            pipelines: Arc::new(RenderPipelines::new(Arc::clone(&runtime))),
             runtime,
             timeout_ms: 30000,
             initialized: false,
@@ -71,8 +64,6 @@ impl RscRenderer {
             script_cache: DashMap::new(),
             resource_limits,
             resource_tracker: Arc::new(ResourceTracker::new()),
-            streaming_pipeline: OnceCell::new(),
-            rsc_pipeline: OnceCell::new(),
         }
     }
 
@@ -220,79 +211,6 @@ globalThis['~errors'].batch.push({{
         Ok(result)
     }
 
-    async fn load_js_script(&self, name: &str, script: &str) -> Result<(), RariError> {
-        self.runtime
-            .broadcast_script(name, script)
-            .await
-            .map_err(|e| RariError::internal(format!("Failed to load {name}: {e}")))
-    }
-
-    async fn try_load_full_react_vendors(&self) -> Result<bool, RariError> {
-        self.runtime
-            .broadcast_script("setup_react_vendors", LOAD_FULL_REACT_VENDORS_SCRIPT)
-            .await
-            .map_err(|e| RariError::internal(format!("Failed to load React vendors: {e}")))?;
-        let result = self
-            .runtime
-            .execute_script(
-                "check_react_vendors".to_string(),
-                "typeof globalThis['~reactServer']?.renderToReadableStream === 'function'"
-                    .to_string(),
-            )
-            .await
-            .map_err(|e| RariError::internal(format!("Failed to load React vendors: {e}")))?;
-
-        Ok(result.as_bool() == Some(true))
-    }
-
-    async fn load_full_react_vendors(&self) -> Result<(), RariError> {
-        if !self.try_load_full_react_vendors().await? {
-            return Err(RariError::internal(
-                "React vendor modules failed to initialize".to_string(),
-            ));
-        }
-        Ok(())
-    }
-
-    fn pipeline_scripts(mode: PipelineScripts) -> &'static [(&'static str, &'static str)] {
-        match mode {
-            PipelineScripts::Rsc => &[
-                ("rsc_renderer.ts", RSC_RENDERER_SCRIPT),
-                ("route_composer.ts", ROUTE_COMPOSER_SCRIPT),
-            ],
-            PipelineScripts::Streaming => &[
-                ("fizz_render.ts", FIZZ_RENDER_SCRIPT),
-                ("rsc_renderer.ts", RSC_RENDERER_SCRIPT),
-                ("route_composer.ts", ROUTE_COMPOSER_SCRIPT),
-                ("streaming_fizz.ts", STREAMING_FIZZ_SCRIPT),
-            ],
-        }
-    }
-
-    async fn load_pipeline_scripts(&self, mode: PipelineScripts) -> Result<(), RariError> {
-        for (name, script) in Self::pipeline_scripts(mode) {
-            self.load_js_script(name, script).await?;
-        }
-        Ok(())
-    }
-
-    async fn verify_streaming_pipeline_ready(&self) -> Result<(), RariError> {
-        let ready = self
-            .runtime
-            .execute_script(
-                "verify_streaming_fizz".to_string(),
-                STREAMING_PIPELINE_READY_CHECK.to_string(),
-            )
-            .await?;
-
-        if ready.as_bool() != Some(true) {
-            return Err(RariError::internal(
-                "Streaming Fizz pipeline loaded but render functions are unavailable".to_string(),
-            ));
-        }
-        Ok(())
-    }
-
     pub async fn initialize(&mut self) -> Result<(), RariError> {
         if self.initialized {
             return Ok(());
@@ -311,12 +229,8 @@ globalThis['~errors'].batch.push({{
 
         self.runtime.broadcast_script("extension-checks", EXTENSION_CHECKS).await?;
 
-        match self.try_load_full_react_vendors().await {
-            Ok(true) => {
-                self.load_pipeline_scripts(PipelineScripts::Streaming).await?;
-                let _ = self.streaming_pipeline.set(());
-                let _ = self.rsc_pipeline.set(());
-            }
+        match self.pipelines.preload_streaming_pipeline().await {
+            Ok(true) => {}
             Ok(false) => {
                 tracing::warn!("React Fizz module load returned failure");
             }
@@ -333,51 +247,11 @@ globalThis['~errors'].batch.push({{
     }
 
     pub async fn ensure_rsc_pipeline(&self) -> Result<(), RariError> {
-        self.rsc_pipeline
-            .get_or_try_init(|| async { self.ensure_rsc_pipeline_uncached().await })
-            .await?;
-        Ok(())
-    }
-
-    async fn ensure_rsc_pipeline_uncached(&self) -> Result<(), RariError> {
-        self.runtime
-            .broadcast_script("<load_react_server>", LOAD_RSC_VENDORS_SCRIPT)
-            .await
-            .map_err(|e| {
-                RariError::internal(format!("Failed to load React Server renderer: {e}"))
-            })?;
-
-        self.load_pipeline_scripts(PipelineScripts::Rsc).await?;
-
-        let ready = self
-            .runtime
-            .execute_script(
-                "<check_rsc>".to_string(),
-                "typeof globalThis.renderToRsc === 'function' && typeof globalThis['~rari']?.composeRoute === 'function' && typeof globalThis['~rari']?.createPageElement === 'function' && typeof globalThis['~rari']?.wrapLayoutReuse === 'function' && typeof globalThis['~rari']?.stampLayoutPath === 'function'".to_string(),
-            )
-            .await
-            .map_err(|e| {
-                RariError::internal(format!("Failed to verify React Server renderer: {e}"))
-            })?;
-        if ready.as_bool() != Some(true) {
-            return Err(RariError::internal(
-                "React Server renderer module failed to initialize".to_string(),
-            ));
-        }
-        Ok(())
-    }
-
-    async fn ensure_streaming_pipeline_uncached(&self) -> Result<(), RariError> {
-        self.load_full_react_vendors().await?;
-        self.load_pipeline_scripts(PipelineScripts::Streaming).await?;
-        self.verify_streaming_pipeline_ready().await
+        self.pipelines.ensure_rsc_pipeline().await
     }
 
     pub async fn ensure_streaming_pipeline(&self) -> Result<(), RariError> {
-        self.streaming_pipeline
-            .get_or_try_init(|| async { self.ensure_streaming_pipeline_uncached().await })
-            .await?;
-        Ok(())
+        self.pipelines.ensure_streaming_pipeline().await
     }
 
     pub async fn resync_slot(&self, runtime: Arc<dyn JsRuntimeInterface>) -> Result<(), RariError> {
@@ -409,7 +283,7 @@ globalThis['~errors'].batch.push({{
                 .await?;
         }
 
-        for (name, script) in Self::pipeline_scripts(PipelineScripts::Streaming) {
+        for (name, script) in RenderPipelines::streaming_scripts() {
             runtime
                 .execute_script(format!("resync_{name}"), script.to_string())
                 .await

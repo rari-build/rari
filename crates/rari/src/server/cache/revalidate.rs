@@ -1,25 +1,20 @@
 use std::sync::Arc;
 
 use rari_error::RariError;
-use tokio::sync::Mutex;
 
 use crate::{
-    rendering::base::RscRenderer,
+    rendering::base::RenderPipelines,
     runtime::factory::JsRuntimeInterface,
     server::{ServerState, cache::response},
 };
 
 pub(crate) async fn invalidate_use_cache_entries(
-    renderer: &Arc<Mutex<RscRenderer>>,
+    pipelines: &RenderPipelines,
     tag: Option<&str>,
     path: Option<&str>,
 ) -> Result<(), RariError> {
     let script = use_cache_invalidate_script(tag, path);
-    let runtime = {
-        let renderer = renderer.lock().await;
-        Arc::clone(&renderer.runtime)
-    };
-    runtime.broadcast_script("use_cache_invalidate", &script).await
+    pipelines.runtime().broadcast_script("use_cache_invalidate", &script).await
 }
 
 pub(crate) async fn invalidate_use_cache_entries_on(
@@ -86,7 +81,7 @@ async fn invalidate_route_caches_inner(
     let use_cache_result = if let Some(runtime) = sticky_runtime {
         invalidate_use_cache_entries_on(runtime, None, Some(path)).await
     } else {
-        invalidate_use_cache_entries(&state.renderer, None, Some(path)).await
+        invalidate_use_cache_entries(&state.pipelines, None, Some(path)).await
     };
     if let Err(e) = use_cache_result {
         tracing::warn!(error = %e, path = %path, "use cache invalidate failed during route cache invalidation");

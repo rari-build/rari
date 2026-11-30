@@ -297,7 +297,7 @@ async fn execute_as_script(
         Ok(global_v8_val) => {
             let is_promise_result = with_scope!(runtime, |scope| {
                 let local_v8_val = deno_core::v8::Local::new(scope, &global_v8_val);
-                is_promise(scope, local_v8_val)
+                is_promise(local_v8_val)
             });
 
             if is_promise_result {
