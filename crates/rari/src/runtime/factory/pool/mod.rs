@@ -747,7 +747,11 @@ impl JsRuntimePool {
         idx: usize,
         expected: &Arc<dyn JsRuntimeInterface>,
     ) {
-        if self.runtime_still_installed(idx, expected) {
+        let Some(slot) = self.runtimes.get(idx) else {
+            return;
+        };
+        let installed = slot.read();
+        if Arc::ptr_eq(&installed, expected) {
             self.mark_unhealthy(idx);
             self.mark_needs_rebuild(idx);
         }
