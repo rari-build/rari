@@ -25,7 +25,7 @@ use crate::{
         factory::{
             component_ops::pending_component_id,
             executor::{self, execute_script},
-            interface::{AsyncBatchResult, JsRuntimeInterface, QueueStreamingScriptFuture},
+            interface::{self, AsyncBatchResult, JsRuntimeInterface, QueueStreamingScriptFuture},
             request_scripts::{
                 PendingRequestScript, check_pending_request_scripts, fail_pending_request_scripts,
                 pump_until_idle_or_settled, start_request_script,
@@ -115,6 +115,7 @@ enum JsRequest {
     ExecuteScript {
         script_name: String,
         script_code: String,
+        args: Option<String>,
         result_tx: oneshot::Sender<Result<Value, RariError>>,
     },
     ExecuteScriptBatch {
@@ -693,9 +694,20 @@ async fn handle_js_request(
                 pending_scripts.push(pending);
             }
         }
-        JsRequest::ExecuteScript { script_name, script_code, result_tx } => {
-            let result =
-                execute_script(js_runtime, module_loader, &script_name, &script_code).await;
+        JsRequest::ExecuteScript { script_name, script_code, args, result_tx } => {
+            let args_set = match &args {
+                Some(args) => utils::v8::set_string_globals(
+                    js_runtime,
+                    &[(interface::SCRIPT_ARGS_GLOBAL, args.as_str())],
+                ),
+                None => Ok(()),
+            };
+            let result = match args_set {
+                Ok(()) => {
+                    execute_script(js_runtime, module_loader, &script_name, &script_code).await
+                }
+                Err(e) => Err(e),
+            };
             if let Err(e) = &result
                 && is_runtime_restart_needed(e)
             {
@@ -1350,6 +1362,34 @@ impl JsRuntimeInterface for RariRuntime {
                 .send_js_request(JsRequest::ExecuteScript {
                     script_name,
                     script_code,
+                    args: None,
+                    result_tx: response_sender,
+                })
+                .await?;
+
+            response_receiver
+                .await
+                .map_err(|_| RariError::js_runtime(JS_EXECUTOR_FAILED_ERROR.to_string()))?
+        })
+    }
+
+    fn execute_script_with_args(
+        &self,
+        script_name: String,
+        body: &str,
+        args_json: String,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, RariError>> + Send>> {
+        let runtime = self.clone();
+        let script_code = interface::script_with_global_args(body);
+
+        Box::pin(async move {
+            let (response_sender, response_receiver) = oneshot::channel();
+
+            runtime
+                .send_js_request(JsRequest::ExecuteScript {
+                    script_name,
+                    script_code,
+                    args: Some(args_json),
                     result_tx: response_sender,
                 })
                 .await?;
@@ -1431,6 +1471,7 @@ impl JsRuntimeInterface for RariRuntime {
                 .send(JsRequest::ExecuteScript {
                     script_name: format!("exec_func_{function_name}_{unique_id}.js"),
                     script_code: script,
+                    args: None,
                     result_tx: response_sender,
                 })
                 .await

@@ -11,12 +11,36 @@ pub type StreamingCompletionFuture = Pin<Box<dyn Future<Output = Result<(), Rari
 pub type QueueStreamingScriptFuture =
     Pin<Box<dyn Future<Output = Result<StreamingCompletionFuture, RariError>> + Send>>;
 
+pub const SCRIPT_ARGS_GLOBAL: &str = "~rari_script_args";
+
+pub fn script_with_inline_args(body: &str, args_json: &str) -> String {
+    format!("((__rariArgs) => ({body}))({args_json})")
+}
+
+pub fn script_with_global_args(body: &str) -> String {
+    format!(
+        "((__rariArgs) => ({body}))((() => {{ \
+         const raw = globalThis['{SCRIPT_ARGS_GLOBAL}']; \
+         delete globalThis['{SCRIPT_ARGS_GLOBAL}']; \
+         return JSON.parse(raw ?? 'null'); }})())"
+    )
+}
+
 pub trait JsRuntimeInterface: Send + Sync {
     fn execute_script(
         &self,
         script_name: String,
         script_code: String,
     ) -> Pin<Box<dyn Future<Output = Result<Value, RariError>> + Send>>;
+
+    fn execute_script_with_args(
+        &self,
+        script_name: String,
+        body: &str,
+        args_json: String,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, RariError>> + Send>> {
+        self.execute_script(script_name, script_with_inline_args(body, &args_json))
+    }
 
     fn execute_script_batch(&self, scripts: Vec<(String, String)>) -> AsyncBatchResult;
 
