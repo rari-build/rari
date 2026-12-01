@@ -1,4 +1,4 @@
-use std::{future::Future, pin::Pin, sync::Arc};
+use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use rari_error::RariError;
 use serde_json::Value;
@@ -92,4 +92,19 @@ pub trait JsRuntimeInterface: Send + Sync {
         &self,
         request_id: &str,
     ) -> Pin<Box<dyn Future<Output = Result<(), RariError>> + Send>>;
+
+    fn execute_script_in_request(
+        &self,
+        request_context: Arc<RequestContext>,
+        script_name: String,
+        script_code: String,
+        timeout: Duration,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, RariError>> + Send>> {
+        let _ = (request_context, script_name, script_code, timeout);
+        Box::pin(async {
+            Err(RariError::js_runtime(
+                "This runtime cannot run scripts for a request concurrently".to_string(),
+            ))
+        })
+    }
 }

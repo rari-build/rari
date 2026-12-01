@@ -55,6 +55,8 @@ pub const DEFAULT_HEAL_AFTER_MS: u64 = 30_000;
 /// Disable automatic healing (tests / explicit recovery only).
 pub const HEAL_DISABLED: u64 = u64::MAX;
 
+const REQUEST_SCRIPT_TIMEOUT_GRACE: Duration = Duration::from_secs(1);
+
 /// Resolve the pool script timeout from `RARI_JS_POOL_TIMEOUT_MS`.
 ///
 /// Startup bundle loads and per-request script work share this budget; under
@@ -715,6 +717,21 @@ impl JsRuntimePool {
         })?;
         load.fetch_add(1, Ordering::AcqRel);
         Ok((PooledRuntime::new(idx, runtime, self.timeout_ms), StreamingSlotGuard { load }))
+    }
+
+    pub async fn execute_script_in_request(
+        &self,
+        ctx: Arc<RequestContext>,
+        script_name: String,
+        script_code: String,
+    ) -> Result<Value, RariError> {
+        let (handle, _load) = self.pick_runtime_for_streaming().await?;
+        let runtime = Arc::clone(handle.runtime());
+        let timeout = Duration::from_millis(self.timeout_ms);
+        let run = runtime.execute_script_in_request(ctx, script_name, script_code, timeout);
+        time::timeout(timeout + REQUEST_SCRIPT_TIMEOUT_GRACE, run).await.map_err(|_| {
+            RariError::timeout(format!("Request script timed out after {} ms", self.timeout_ms))
+        })?
     }
 
     pub fn stream_load_at(&self, idx: usize) -> usize {

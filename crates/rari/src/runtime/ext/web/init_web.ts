@@ -1,3 +1,4 @@
+import { core } from 'ext:core/mod.js'
 import {
   applyToDeno,
   applyToGlobal,
@@ -104,7 +105,16 @@ applyToGlobal({
   refTimer: propWritableLazyLoaded(t => t.refTimer, lazyTimers),
   setImmediate: propWritableLazyLoaded(t => t.setImmediate, lazyTimers),
   setInterval: propWritableLazyLoaded(t => t.setInterval, lazyTimers),
-  setTimeout: propWritableLazyLoaded(t => t.setTimeout, lazyTimers),
+  setTimeout: {
+    value(...args: readonly unknown[]) {
+      const handle: unknown = Reflect.apply(lazyTimers().setTimeout, undefined, args)
+      core.ops.op_rari_timer_hint(Number(args[1]))
+      return handle
+    },
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  },
   unrefTimer: propWritableLazyLoaded(t => t.unrefTimer, lazyTimers),
   structuredClone: propWritableLazyLoaded(m => m.structuredClone, lazyMessagePort),
   ImageData: propNonEnumerableLazyLoaded(m => m.ImageData, lazyImageData),

@@ -50,7 +50,7 @@ pub async fn run_event_loop_with_error_handling(
     }
 }
 
-fn classify_event_loop_error(error: &CoreError, context: &str) -> Result<(), RariError> {
+pub fn classify_event_loop_error(error: &CoreError, context: &str) -> Result<(), RariError> {
     let error_str = error.to_string();
 
     if error_str.contains("Illegal invocation") && error_str.contains("dispatchEvent") {

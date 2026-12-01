@@ -10,6 +10,7 @@ pub mod factory;
 pub mod module_loader;
 pub mod ops;
 pub mod shared_use_cache;
+pub mod timer_hints;
 pub mod transpile;
 
 use factory::{JsRuntimePool, PooledRuntime};
@@ -96,6 +97,15 @@ impl JsExecutionRuntime {
         &self,
     ) -> Result<(PooledRuntime, factory::StreamingSlotGuard), RariError> {
         self.pool.pick_runtime_for_streaming().await
+    }
+
+    pub async fn execute_script_in_request(
+        &self,
+        request_context: Arc<RequestContext>,
+        script_name: String,
+        script_code: String,
+    ) -> Result<Value, RariError> {
+        self.pool.execute_script_in_request(request_context, script_name, script_code).await
     }
 
     pub fn stream_load_at(&self, idx: usize) -> usize {

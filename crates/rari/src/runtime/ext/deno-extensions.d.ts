@@ -14,6 +14,7 @@ declare module 'ext:core/mod.js' {
       op_bootstrap_no_color: () => boolean
       op_main_module: () => string
       op_rari_has_node_modules_dir: () => boolean
+      op_rari_timer_hint: (delayMs: number) => void
       op_snapshot_options: () => {
         tsVersion: string
         v8Version: string

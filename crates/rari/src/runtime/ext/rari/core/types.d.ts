@@ -233,14 +233,25 @@ declare global {
       invalidateUseCache?: (input: Readonly<{ tag?: string; path?: string }>) => Promise<void>
       requestStorage?: {
         run: <T>(
-          store: Readonly<{ requestId: string; streamId?: string; capturedElement?: unknown }>,
+          store: Readonly<{
+            requestId: string
+            streamId?: string
+            capturedElement?: unknown
+            state?: Record<string, unknown>
+          }>,
           fn: () => T,
         ) => T
         getStore: () =>
-          | { requestId?: string; streamId?: string; capturedElement?: unknown }
+          | {
+              requestId?: string
+              streamId?: string
+              capturedElement?: unknown
+              state?: Record<string, unknown>
+            }
           | undefined
       }
       currentRequestId?: () => string
+      runInRequest?: (requestId: string, run: () => unknown) => unknown
       renderStreamingDocument?: (
         options: Readonly<{
           readonly capturedElement: unknown
@@ -256,7 +267,7 @@ declare global {
           readonly caughtErrors: unknown[]
           readonly streamId?: string
         }>,
-      ) => Promise<string>
+      ) => Promise<Uint8Array>
       composeRoute?: (
         options: Readonly<{
           readonly pageElement: unknown

@@ -20,10 +20,17 @@ type FormatFlightItems = (items: ReadonlyArray<Readonly<FlightItem>>, nonce: str
 
 type FinishStaticDocument = (fizzHtml: string, headContent: string, bodyInjection: string) => string
 
+type FinishStaticDocumentBytes = (
+  fizzBytes: Uint8Array,
+  headContent: string,
+  bodyInjection: string,
+) => Uint8Array
+
 interface FlightInternals {
   createLiveFlightSource: () => LiveFlightSource
   formatFlightItems: FormatFlightItems
   finishStaticDocument: FinishStaticDocument
+  finishStaticDocumentBytes: FinishStaticDocumentBytes
   stripLeadingDoctype: (html: string) => string
   findClosingHeadTag: (html: string) => number
 }
@@ -37,6 +44,10 @@ function isFormatFlightItems(value: unknown): value is FormatFlightItems {
 }
 
 function isFinishStaticDocument(value: unknown): value is FinishStaticDocument {
+  return typeof value === 'function'
+}
+
+function isFinishStaticDocumentBytes(value: unknown): value is FinishStaticDocumentBytes {
   return typeof value === 'function'
 }
 
@@ -58,10 +69,16 @@ function loadFlightInternals(): FlightInternals {
   if (!source.includes(hook)) throw new Error(`streaming_fizz.ts no longer contains "${hook}"`)
   const exposed = source.replace(
     hook,
-    `${hook}\n  rari.createLiveFlightSource = rariCreateLiveFlightSource\n  rari.formatFlightItems = rariFormatFlightItems\n  rari.finishStaticDocument = rariFinishStaticDocument\n  rari.stripLeadingDoctype = rariStripLeadingDoctype\n  rari.findClosingHeadTag = rariFindClosingHeadTag`,
+    `${hook}\n  rari.createLiveFlightSource = rariCreateLiveFlightSource\n  rari.formatFlightItems = rariFormatFlightItems\n  rari.finishStaticDocument = rariFinishStaticDocument\n  rari.finishStaticDocumentBytes = rariFinishStaticDocumentBytes\n  rari.stripLeadingDoctype = rariStripLeadingDoctype\n  rari.findClosingHeadTag = rariFindClosingHeadTag`,
   )
 
-  const sandbox: Record<string, unknown> = { TextDecoder, TextEncoder, btoa, console }
+  const sandbox: Record<string, unknown> = {
+    TextDecoder,
+    TextEncoder,
+    Uint8Array,
+    btoa,
+    console,
+  }
   sandbox.g = sandbox
   vm.runInNewContext(exposed, sandbox)
   const rari = sandbox['~rari']
@@ -70,12 +87,14 @@ function loadFlightInternals(): FlightInternals {
   const create = read('createLiveFlightSource')
   const format = read('formatFlightItems')
   const finish = read('finishStaticDocument')
+  const finishBytes = read('finishStaticDocumentBytes')
   const strip = read('stripLeadingDoctype')
   const findHead = read('findClosingHeadTag')
   if (
     !isFlightSourceFactory(create) ||
     !isFormatFlightItems(format) ||
     !isFinishStaticDocument(finish) ||
+    !isFinishStaticDocumentBytes(finishBytes) ||
     !isStringTransform(strip) ||
     !isOffsetLookup(findHead)
   )
@@ -85,6 +104,7 @@ function loadFlightInternals(): FlightInternals {
     createLiveFlightSource: create,
     formatFlightItems: format,
     finishStaticDocument: finish,
+    finishStaticDocumentBytes: finishBytes,
     stripLeadingDoctype: strip,
     findClosingHeadTag: findHead,
   }
@@ -94,6 +114,7 @@ const {
   createLiveFlightSource,
   formatFlightItems,
   finishStaticDocument,
+  finishStaticDocumentBytes,
   stripLeadingDoctype,
   findClosingHeadTag,
 } = loadFlightInternals()
@@ -182,6 +203,27 @@ describe('static document assembly', () => {
           expect(finishStaticDocument(fizzHtml, head, injection)).toBe(
             legacyFinishStaticDocument(fizzHtml, head, injection),
           )
+  })
+
+  it('assembles the same document from Fizz bytes as from the decoded string', () => {
+    const decoder = new TextDecoder()
+    const rawHeadCloses = '<script>"</head>"</script>'.repeat(12)
+    const byteDocuments = [
+      ...documents,
+      '<!DOCTYPE html><html><head><title>→ é 😀</title></head><body><a>View →</a></body></html>',
+      '  <!DOCTYPE html>\n<html><head><!-- </head> --></head><body>→</body></html>',
+      `<!DOCTYPE html><html><head>${rawHeadCloses}</head><body>many raw candidates</body></html>`,
+      '<!DOCTYPE html><html><head></head><body>→</body><p>after</p></html>',
+      '<html><body></body></html><head></head>',
+    ]
+    const byteInjections = [...injections, '<script>push("→ \\u003c/script")</script>']
+
+    for (const fizzHtml of byteDocuments)
+      for (const head of [...heads, '<meta name="x" content="→">'])
+        for (const injection of byteInjections)
+          expect(
+            decoder.decode(finishStaticDocumentBytes(encoder.encode(fizzHtml), head, injection)),
+          ).toBe(finishStaticDocument(fizzHtml, head, injection))
   })
 })
 

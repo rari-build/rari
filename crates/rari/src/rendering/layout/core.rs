@@ -44,13 +44,6 @@ use crate::{
 
 const LAYOUT_KEY_PREFIX: &str = "layout:";
 
-fn take_string(result: &mut Value, key: &str) -> Option<String> {
-    match result.get_mut(key).map(Value::take) {
-        Some(Value::String(value)) => Some(value),
-        _ => None,
-    }
-}
-
 #[must_use]
 pub fn is_rari_page_not_found(err: &RariError) -> bool {
     matches!(err, RariError::NotFound(message, _) if message == "RARI_NOT_FOUND")
@@ -1067,6 +1060,8 @@ impl LayoutRenderer {
                 let config = config.clone();
                 let request_context = request_context.clone();
 
+                let request_id = request_context.as_deref().map(|ctx| ctx.request_id().to_string());
+
                 let prepared = {
                     let composition_script = composition_script.clone();
                     let runtime = self.streaming_runtime().await?;
@@ -1090,6 +1085,26 @@ impl LayoutRenderer {
 
                         let head_content_json = serde_json::to_string(&head_content)
                             .unwrap_or_else(|_| "\"\"".to_string());
+
+                        let (html_slot, put_html) = match request_id {
+                            Some(request_id) => (
+                                runtime_ops::RscBinarySlot::with_key(
+                                    runtime_ops::static_html_slot_key(&request_id),
+                                ),
+                                "Deno.core.ops.op_rari_put_static_html(globalThis['~rari'].currentRequestId(), html)"
+                                    .to_string(),
+                            ),
+                            None => {
+                                let slot = runtime_ops::RscBinarySlot::new();
+                                let key = serde_json::to_string(slot.key())
+                                    .unwrap_or_else(|_| "\"\"".to_string());
+                                let put = format!(
+                                    "Deno.core.ops.op_rari_put_rsc_binary({key}, html)"
+                                );
+                                (slot, put)
+                            }
+                        };
+                        let html_slot = Arc::new(html_slot);
 
                         let script = format!(
                             r"(async function() {{
@@ -1133,6 +1148,8 @@ impl LayoutRenderer {
                                 return {{ ok: false, notFound: true }};
                             }}
 
+                            {put_html};
+
                             const isDynamic = (globalThis['~rari']?.useCacheDynamicDepth ?? 0) > 0;
                             let pageCacheTags = [];
                             if (!isDynamic) {{
@@ -1145,7 +1162,7 @@ impl LayoutRenderer {
                                 pageCacheTags = [...tags];
                             }}
 
-                            return {{ ok: true, html, isDynamic, pageCacheTags }};
+                            return {{ ok: true, isDynamic, pageCacheTags }};
                         }} catch(e) {{
                             if (isNotFoundError(e) || caughtErrors.some(isNotFoundError)) {{
                                 return {{ ok: false, notFound: true }};
@@ -1160,6 +1177,7 @@ impl LayoutRenderer {
                             html_renderer,
                             css_links,
                             script,
+                            html_slot,
                             cache_template,
                             is_dev_mode,
                             vite_host,
@@ -1174,27 +1192,23 @@ impl LayoutRenderer {
                     html_renderer,
                     css_links,
                     script,
+                    html_slot,
                     cache_template,
                     is_dev_mode,
                     vite_host,
                     vite_port,
                 ) = prepared;
 
-                let render_static = {
-                    let script = script.clone();
+                let finish_static = {
                     let html_renderer = Arc::clone(&html_renderer);
                     let css_links = css_links.clone();
                     let vite_host = vite_host.clone();
-                    move |rt: Arc<dyn JsRuntimeInterface>| {
-                        let script = script.clone();
+                    move |result: Value| {
+                        let html_slot = Arc::clone(&html_slot);
                         let html_renderer = Arc::clone(&html_renderer);
                         let css_links = css_links.clone();
                         let vite_host = vite_host.clone();
                         async move {
-                            let mut result = rt
-                                .execute_script("static_document_render".to_string(), script)
-                                .await?;
-
                             if result.get("notFound").and_then(Value::as_bool).unwrap_or(false) {
                                 return Err(RariError::not_found("RARI_NOT_FOUND"));
                             }
@@ -1210,7 +1224,18 @@ impl LayoutRenderer {
                                 )));
                             }
 
-                            let html = take_string(&mut result, "html").unwrap_or_default();
+                            let html = html_slot
+                                .take()
+                                .map(|bytes| {
+                                    String::from_utf8(bytes).unwrap_or_else(|error| {
+                                        String::from_utf8_lossy(error.as_bytes()).into_owned()
+                                    })
+                                })
+                                .ok_or_else(|| {
+                                    RariError::internal(
+                                        "Static document render returned no HTML".to_string(),
+                                    )
+                                })?;
 
                             let assembled = html_renderer
                                 .assemble_document(
@@ -1248,12 +1273,28 @@ impl LayoutRenderer {
                     }
                 };
 
-                if let Some(ctx) = request_context {
-                    runtime.with_request_context(ctx, render_static).await?
-                } else {
-                    let handle = runtime.pick_runtime().await?;
-                    render_static(Arc::clone(handle.runtime())).await?
-                }
+                let script_name = "static_document_render".to_string();
+                let result = match request_context {
+                    Some(ctx) if ctx.action_form_state.is_none() => {
+                        runtime.execute_script_in_request(ctx, script_name, script).await?
+                    }
+                    Some(ctx) => {
+                        runtime
+                            .with_request_context(
+                                ctx,
+                                |rt: Arc<dyn JsRuntimeInterface>| async move {
+                                    rt.execute_script(script_name, script).await
+                                },
+                            )
+                            .await?
+                    }
+                    None => {
+                        let handle = runtime.pick_runtime().await?;
+                        handle.runtime().execute_script(script_name, script).await?
+                    }
+                };
+
+                finish_static(result).await?
             };
 
             let (html, is_dynamic_render, page_cache_tags) = html;
