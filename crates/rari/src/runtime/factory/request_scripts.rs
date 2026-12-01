@@ -6,11 +6,11 @@ use std::{
 };
 
 use deno_core::{JsRuntime, PollEventLoopOptions, v8};
-use rari_error::RariError;
 use serde_json::Value;
 use tokio::sync::oneshot;
 
 use crate::{
+    error::RariError,
     runtime::{
         factory::utils::{
             constants::{create_graceful_error, is_runtime_restart_needed},
