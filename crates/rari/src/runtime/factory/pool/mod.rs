@@ -733,15 +733,23 @@ impl JsRuntimePool {
         match time::timeout(timeout + REQUEST_SCRIPT_TIMEOUT_GRACE, run).await {
             Ok(result) => result,
             Err(_) => {
-                if self.runtime_still_installed(idx, &runtime) {
-                    self.mark_unhealthy(idx);
-                    self.mark_needs_rebuild(idx);
-                }
+                self.quarantine_if_runtime_matches(idx, &runtime);
                 Err(RariError::timeout(format!(
                     "Request script timed out after {} ms",
                     self.timeout_ms
                 )))
             }
+        }
+    }
+
+    pub fn quarantine_if_runtime_matches(
+        &self,
+        idx: usize,
+        expected: &Arc<dyn JsRuntimeInterface>,
+    ) {
+        if self.runtime_still_installed(idx, expected) {
+            self.mark_unhealthy(idx);
+            self.mark_needs_rebuild(idx);
         }
     }
 

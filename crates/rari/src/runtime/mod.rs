@@ -100,6 +100,14 @@ impl JsExecutionRuntime {
         self.pool.pick_runtime_for_streaming().await
     }
 
+    pub fn quarantine_if_runtime_matches(
+        &self,
+        idx: usize,
+        expected: &Arc<dyn factory::JsRuntimeInterface>,
+    ) {
+        self.pool.quarantine_if_runtime_matches(idx, expected);
+    }
+
     pub async fn execute_script_in_request(
         &self,
         request_context: Arc<RequestContext>,
@@ -352,6 +360,33 @@ mod tests {
         }
         let per_call = start.elapsed() / CALLS;
         assert!(per_call < Duration::from_millis(5), "each call took {per_call:?}");
+    }
+
+    #[tokio::test]
+    async fn request_scoped_render_state_survives_delete() {
+        let runtime = JsExecutionRuntime::with_pool_size(None, 1);
+        let result = runtime
+            .execute_script(
+                "request_scoped_state".into(),
+                r"(() => {
+                    const rari = globalThis['~rari'];
+                    delete rari.capturedElement;
+                    rari.capturedElement = 'shared';
+                    const inA = rari.runInRequest('a', () => {
+                        rari.capturedElement = 'a';
+                        return rari.capturedElement;
+                    });
+                    const inB = rari.runInRequest('b', () => rari.capturedElement ?? null);
+                    const shared = rari.capturedElement;
+                    rari.capturedElement = undefined;
+                    return { inA, inB, shared };
+                })()"
+                    .into(),
+            )
+            .await
+            .expect("script should run");
+
+        assert_eq!(result, serde_json::json!({ "inA": "a", "inB": null, "shared": "shared" }));
     }
 
     #[tokio::test]

@@ -351,6 +351,7 @@ async fn queue_streaming_script(
 }
 
 async fn run_stream_composition(
+    runtime: &JsExecutionRuntime,
     handle: &PooledRuntime,
     request_context: Option<&Arc<RequestContext>>,
     check_name: String,
@@ -370,12 +371,14 @@ async fn run_stream_composition(
         Some(stream_id.to_string()),
         timeout,
     );
-    time::timeout(timeout + COMPOSITION_TIMEOUT_GRACE, composition).await.unwrap_or_else(|_| {
-        Err(RariError::timeout(format!(
-            "Stream composition timed out after {} ms",
-            timeout.as_millis()
-        )))
-    })
+    if let Ok(result) = time::timeout(timeout + COMPOSITION_TIMEOUT_GRACE, composition).await {
+        return result;
+    }
+    runtime.quarantine_if_runtime_matches(handle.idx(), handle.runtime());
+    Err(RariError::timeout(format!(
+        "Stream composition timed out after {} ms",
+        timeout.as_millis()
+    )))
 }
 
 /// Compose on the isolate before queueing the pump (RSC soft-nav needs notFound
@@ -414,6 +417,7 @@ async fn compose_then_queue_streaming_script(
     let check_script = stream_composition_check_script(&composition_script);
     let check_name = format!("{script_name}_compose");
     let check_run = run_stream_composition(
+        runtime,
         &handle,
         request_context.as_ref(),
         check_name,

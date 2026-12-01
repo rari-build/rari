@@ -42,7 +42,7 @@ const REQUEST_SCOPED_KEYS = [
 for (const key of REQUEST_SCOPED_KEYS) {
   let shared: unknown = Reflect.get(rari, key)
   Object.defineProperty(rari, key, {
-    configurable: true,
+    configurable: false,
     enumerable: true,
     get() {
       const state = requestStorage.getStore()?.state
