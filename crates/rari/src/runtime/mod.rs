@@ -302,9 +302,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::JsExecutionRuntime;
-    use crate::{
-        error::RariError, server::routing::types::ParamValue, utils::path::path_to_file_url,
-    };
+    use crate::{error::RariError, server::routing::types::ParamValue, utils::path_to_file_url};
 
     async fn observe_file_write(api: &str, file: &str, watch_and_wait: &str) -> serde_json::Value {
         let dir = env::temp_dir().join(format!("rari-watch-{api}-{}", Uuid::new_v4()));

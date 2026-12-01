@@ -607,11 +607,11 @@ impl ResponseCache {
 
     #[cfg(test)]
     pub async fn clear_percentage(&self, percentage: f64) {
-        use crate::utils::cast;
+        use crate::utils;
 
         let percentage = percentage.clamp(0.0, 1.0);
         let current_size = self.entry_count.load(Ordering::Relaxed);
-        let entries_to_remove = cast::usize_fraction_ceil(current_size, percentage);
+        let entries_to_remove = utils::usize_fraction_ceil(current_size, percentage);
 
         let keys: Vec<String> = self
             .handler
@@ -660,7 +660,7 @@ mod instant_serde {
 
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    use crate::utils::cast;
+    use crate::utils;
 
     pub fn serialize<S: Serializer>(instant: &Instant, s: S) -> Result<S::Ok, S::Error> {
         let now_mono = Instant::now();
@@ -668,7 +668,7 @@ mod instant_serde {
         let elapsed = now_mono.saturating_duration_since(*instant);
         let stored = now_wall.checked_sub(elapsed).unwrap_or(now_wall);
         let stored_ms =
-            cast::duration_millis_u64(stored.duration_since(UNIX_EPOCH).unwrap_or_default());
+            utils::duration_millis_u64(stored.duration_since(UNIX_EPOCH).unwrap_or_default());
         stored_ms.serialize(s)
     }
 

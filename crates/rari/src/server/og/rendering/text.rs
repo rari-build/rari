@@ -16,10 +16,7 @@ use super::{
     super::{layout::ComputedLayout, types::JsxChild},
     renderer::ImageRenderer,
 };
-use crate::{
-    error::RariError,
-    utils::{cast, float},
-};
+use crate::{error::RariError, utils};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TextDecoration {
@@ -243,14 +240,15 @@ impl ImageRenderer {
                     let glyph_y = params.y + glyph.y;
 
                     if let Some(bitmap) =
-                        scaler.scale_color_bitmap(cast::u32_to_u16(glyph.id), StrikeWith::BestFit)
+                        scaler.scale_color_bitmap(utils::u32_to_u16(glyph.id), StrikeWith::BestFit)
                     {
                         self.draw_color_bitmap(&bitmap, glyph_x, glyph_y, image);
                     } else if let Some(outline) =
-                        scaler.scale_color_outline(cast::u32_to_u16(glyph.id))
+                        scaler.scale_color_outline(utils::u32_to_u16(glyph.id))
                     {
                         self.draw_color_outline(&outline, glyph_x, glyph_y, palette, image)?;
-                    } else if let Some(outline) = scaler.scale_outline(cast::u32_to_u16(glyph.id)) {
+                    } else if let Some(outline) = scaler.scale_outline(utils::u32_to_u16(glyph.id))
+                    {
                         self.draw_outline(&outline, glyph_x, glyph_y, params.color, image)?;
                     }
                 }
@@ -319,10 +317,10 @@ impl ImageRenderer {
         color: Rgba<u8>,
         image: &mut RgbaImage,
     ) {
-        let x_start = cast::f32_to_u32(x.max(0.0));
-        let x_end = cast::f32_to_u32(x + width).min(self.width);
-        let y_start = cast::f32_to_u32(y.max(0.0));
-        let y_end = cast::f32_to_u32(y + thickness).min(self.height);
+        let x_start = utils::f32_to_u32(x.max(0.0));
+        let x_end = utils::f32_to_u32(x + width).min(self.width);
+        let y_start = utils::f32_to_u32(y.max(0.0));
+        let y_end = utils::f32_to_u32(y + thickness).min(self.height);
 
         for py in y_start..y_end {
             for px in x_start..x_end {
@@ -341,11 +339,12 @@ impl ImageRenderer {
 
         for row in 0..placement.height {
             for col in 0..placement.width {
-                let pixel_x = cast::f32_to_i32(
-                    x + float::i32_to_f32(placement.left) + float::u32_to_f32(col),
+                let pixel_x = utils::f32_to_i32(
+                    x + utils::i32_to_f32(placement.left) + utils::u32_to_f32(col),
                 );
-                let pixel_y =
-                    cast::f32_to_i32(y - float::i32_to_f32(placement.top) + float::u32_to_f32(row));
+                let pixel_y = utils::f32_to_i32(
+                    y - utils::i32_to_f32(placement.top) + utils::u32_to_f32(row),
+                );
 
                 if pixel_x >= 0
                     && pixel_x < self.width.cast_signed()

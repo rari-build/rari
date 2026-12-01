@@ -18,10 +18,7 @@ use super::{
     resources::fonts::FontContext,
     types::{JsxChild, JsxElement},
 };
-use crate::{
-    server::og::rendering::is_svg_element,
-    utils::{cast, float},
-};
+use crate::{server::og::rendering::is_svg_element, utils};
 
 pub struct MeasureContext {
     font_context: RefCell<ParleyFontContext>,
@@ -440,7 +437,7 @@ fn measure_node(
             .and_then(|v| {
                 v.as_str()
                     .and_then(|s| s.parse::<f32>().ok())
-                    .or_else(|| v.as_f64().map(cast::f64_to_f32))
+                    .or_else(|| v.as_f64().map(utils::f64_to_f32))
             })
             .or_else(|| {
                 node_data.style.get("width").and_then(|s| s.trim_end_matches("px").parse().ok())
@@ -453,7 +450,7 @@ fn measure_node(
             .and_then(|v| {
                 v.as_str()
                     .and_then(|s| s.parse::<f32>().ok())
-                    .or_else(|| v.as_f64().map(cast::f64_to_f32))
+                    .or_else(|| v.as_f64().map(utils::f64_to_f32))
             })
             .or_else(|| {
                 node_data.style.get("height").and_then(|s| s.trim_end_matches("px").parse().ok())
@@ -541,14 +538,14 @@ fn measure_image(
         .props
         .get("width")
         .and_then(serde_json::Value::as_f64)
-        .map(cast::f64_to_f32);
+        .map(utils::f64_to_f32);
 
     let height_prop = node_data
         .element
         .props
         .get("height")
         .and_then(serde_json::Value::as_f64)
-        .map(cast::f64_to_f32);
+        .map(utils::f64_to_f32);
 
     let width_is_100_percent = node_data.style.get("width").map(|w| w == "100%").unwrap_or(false);
     let height_is_100_percent = node_data.style.get("height").map(|h| h == "100%").unwrap_or(false);
@@ -622,8 +619,8 @@ fn load_image_dimensions(src: &str) -> Option<Size<f32>> {
 
         let img = image::load_from_memory(&buffer).ok()?;
         Some(Size {
-            width: float::u32_to_f32(img.width()),
-            height: float::u32_to_f32(img.height()),
+            width: utils::u32_to_f32(img.width()),
+            height: utils::u32_to_f32(img.height()),
         })
     } else if src.starts_with("data:") {
         use base64::{Engine as _, engine::general_purpose};
@@ -639,8 +636,8 @@ fn load_image_dimensions(src: &str) -> Option<Size<f32>> {
             let decoded = general_purpose::STANDARD.decode(data).ok()?;
             let img = image::load_from_memory(&decoded).ok()?;
             Some(Size {
-                width: float::u32_to_f32(img.width()),
-                height: float::u32_to_f32(img.height()),
+                width: utils::u32_to_f32(img.width()),
+                height: utils::u32_to_f32(img.height()),
             })
         } else {
             None
@@ -648,8 +645,8 @@ fn load_image_dimensions(src: &str) -> Option<Size<f32>> {
     } else {
         let img = image::open(src).ok()?;
         Some(Size {
-            width: float::u32_to_f32(img.width()),
-            height: float::u32_to_f32(img.height()),
+            width: utils::u32_to_f32(img.width()),
+            height: utils::u32_to_f32(img.height()),
         })
     }
 }

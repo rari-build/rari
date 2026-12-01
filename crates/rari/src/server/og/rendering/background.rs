@@ -5,10 +5,7 @@ use super::{
     mask::{MaskMemory, build_rounded_rect_path, mask_index},
     renderer::ImageRenderer,
 };
-use crate::{
-    error::RariError,
-    utils::{cast, float},
-};
+use crate::{error::RariError, utils};
 
 impl ImageRenderer {
     pub(super) fn render_background(
@@ -20,8 +17,8 @@ impl ImageRenderer {
     ) -> Result<(), RariError> {
         let border_radius = Self::parse_border_radius(&layout.style);
 
-        let x_start = cast::f32_to_u32(layout.x);
-        let y_start = cast::f32_to_u32(layout.y);
+        let x_start = utils::f32_to_u32(layout.x);
+        let y_start = utils::f32_to_u32(layout.y);
         let box_width = layout.width;
         let box_height = layout.height;
 
@@ -41,8 +38,8 @@ impl ImageRenderer {
         if let Some(gradient) = LinearGradient::parse(bg) {
             let params = gradient.calculate_params(box_width, box_height);
 
-            for rel_y in 0..cast::f32_to_u32(box_height) {
-                for rel_x in 0..cast::f32_to_u32(box_width) {
+            for rel_y in 0..utils::f32_to_u32(box_height) {
+                for rel_x in 0..utils::f32_to_u32(box_width) {
                     let canvas_x = x_start + rel_x;
                     let canvas_y = y_start + rel_y;
 
@@ -73,8 +70,8 @@ impl ImageRenderer {
                         continue;
                     }
 
-                    let dx = float::u32_to_f32(rel_x) - params.cx;
-                    let dy = float::u32_to_f32(rel_y) - params.cy;
+                    let dx = utils::u32_to_f32(rel_x) - params.cx;
+                    let dy = utils::u32_to_f32(rel_y) - params.cy;
                     let projection = dx * params.dir_x + dy * params.dir_y;
                     let position =
                         ((projection + params.max_extent) / params.axis_length).clamp(0.0, 1.0);
@@ -92,8 +89,8 @@ impl ImageRenderer {
         } else {
             let color = Self::parse_color(bg);
 
-            for rel_y in 0..cast::f32_to_u32(box_height) {
-                for rel_x in 0..cast::f32_to_u32(box_width) {
+            for rel_y in 0..utils::f32_to_u32(box_height) {
+                for rel_x in 0..utils::f32_to_u32(box_width) {
                     let canvas_x = x_start + rel_x;
                     let canvas_y = y_start + rel_y;
 
@@ -148,9 +145,9 @@ impl ImageRenderer {
         let inv_alpha = 1.0 - alpha;
 
         image::Rgba([
-            cast::f32_to_u8(f32::from(fg[0]) * alpha + f32::from(bg[0]) * inv_alpha),
-            cast::f32_to_u8(f32::from(fg[1]) * alpha + f32::from(bg[1]) * inv_alpha),
-            cast::f32_to_u8(f32::from(fg[2]) * alpha + f32::from(bg[2]) * inv_alpha),
+            utils::f32_to_u8(f32::from(fg[0]) * alpha + f32::from(bg[0]) * inv_alpha),
+            utils::f32_to_u8(f32::from(fg[1]) * alpha + f32::from(bg[1]) * inv_alpha),
+            utils::f32_to_u8(f32::from(fg[2]) * alpha + f32::from(bg[2]) * inv_alpha),
             255,
         ])
     }

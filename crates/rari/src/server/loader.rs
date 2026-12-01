@@ -17,7 +17,7 @@ use crate::{
             is_server_action_module, wrap_server_action_module,
         },
     },
-    utils::path::path_to_file_url,
+    utils::path_to_file_url,
 };
 
 const DIST_DIR: &str = "dist";

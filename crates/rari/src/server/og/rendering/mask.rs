@@ -3,7 +3,7 @@ use std::f32::consts::SQRT_2;
 use zeno::{Command, Mask, PathBuilder, Placement, Scratch, Style};
 
 use super::border::BorderRadius;
-use crate::utils::cast;
+use crate::utils;
 
 const KAPPA: f32 = 4.0 / 3.0 * (SQRT_2 - 1.0);
 
@@ -32,7 +32,7 @@ impl MaskMemory {
 
         self.buffer.clear();
         self.buffer
-            .resize(cast::f32_to_usize(bounds.width()) * cast::f32_to_usize(bounds.height()), 0);
+            .resize(utils::f32_to_usize(bounds.width()) * utils::f32_to_usize(bounds.height()), 0);
 
         let placement = Mask::with_scratch(paths, &mut self.scratch)
             .style(style)
