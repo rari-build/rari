@@ -7,7 +7,7 @@ use super::{
     super::{layout::ComputedLayout, resources::fonts::FontContext, types::JsxChild},
     mask::MaskMemory,
 };
-use crate::{error::RariError, utils::cast};
+use crate::{error::RariError, utils};
 
 pub struct ImageRenderer {
     pub(super) width: u32,
@@ -77,9 +77,9 @@ impl ImageRenderer {
         let inv_alpha = 1.0 - alpha;
 
         Rgba([
-            cast::f32_to_u8(f32::from(fg[0]) * alpha + f32::from(bg[0]) * inv_alpha),
-            cast::f32_to_u8(f32::from(fg[1]) * alpha + f32::from(bg[1]) * inv_alpha),
-            cast::f32_to_u8(f32::from(fg[2]) * alpha + f32::from(bg[2]) * inv_alpha),
+            utils::f32_to_u8(f32::from(fg[0]) * alpha + f32::from(bg[0]) * inv_alpha),
+            utils::f32_to_u8(f32::from(fg[1]) * alpha + f32::from(bg[1]) * inv_alpha),
+            utils::f32_to_u8(f32::from(fg[2]) * alpha + f32::from(bg[2]) * inv_alpha),
             255,
         ])
     }

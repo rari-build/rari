@@ -27,7 +27,7 @@ use crate::{
         loader::SERVER_MANIFEST_PATH,
         routing::{match_path::match_route_pattern, types::ParamValue},
     },
-    utils::{float, path::path_to_file_url},
+    utils::{self, path_to_file_url},
 };
 
 #[non_exhaustive]
@@ -205,7 +205,7 @@ impl OgImageGenerator {
                 let mut layout_engine = LayoutEngine::new(FontContext::with_cjk_font(cjk_font));
                 let font_context = layout_engine.get_font_context();
                 let computed_layout = layout_engine
-                    .layout(&jsx_element, float::u32_to_f32(width), float::u32_to_f32(height))
+                    .layout(&jsx_element, utils::u32_to_f32(width), utils::u32_to_f32(height))
                     .map_err(|e| OgImageError::GenerationError(format!("Layout failed: {e}")))?;
                 (computed_layout, font_context)
             };

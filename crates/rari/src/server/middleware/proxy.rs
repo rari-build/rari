@@ -27,7 +27,7 @@ use crate::{
     error::RariError,
     runtime::JsExecutionRuntime,
     server::{config::Config, host::types::ServerState},
-    utils::path::path_to_file_url,
+    utils::path_to_file_url,
 };
 
 fn clone_renderer_runtime(state: &ServerState) -> Arc<JsExecutionRuntime> {

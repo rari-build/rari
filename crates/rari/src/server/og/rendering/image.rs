@@ -4,10 +4,7 @@ use image::{RgbaImage, imageops};
 use reqwest::blocking::Client;
 
 use super::{super::layout::ComputedLayout, border::BorderRadius, renderer::ImageRenderer};
-use crate::{
-    error::RariError,
-    utils::{cast, float},
-};
+use crate::{error::RariError, utils};
 
 impl ImageRenderer {
     pub(super) fn render_image(
@@ -28,14 +25,14 @@ impl ImageRenderer {
 
         let border_radius = Self::parse_border_radius(&layout.style);
 
-        let target_width = cast::f32_to_u32(layout.width);
-        let target_height = cast::f32_to_u32(layout.height);
+        let target_width = utils::f32_to_u32(layout.width);
+        let target_height = utils::f32_to_u32(layout.height);
 
         let (processed_image, offset_x, offset_y) =
             Self::process_object_fit(source_image, target_width, target_height, object_fit)?;
 
-        let x_start = cast::f32_to_u32(layout.x) + offset_x;
-        let y_start = cast::f32_to_u32(layout.y) + offset_y;
+        let x_start = utils::f32_to_u32(layout.x) + offset_x;
+        let y_start = utils::f32_to_u32(layout.y) + offset_y;
 
         if border_radius.top_left > 0.0
             || border_radius.top_right > 0.0
@@ -72,16 +69,16 @@ impl ImageRenderer {
         target_height: u32,
         object_fit: &str,
     ) -> Result<(RgbaImage, u32, u32), RariError> {
-        let src_width = float::u32_to_f32(source_image.width());
-        let src_height = float::u32_to_f32(source_image.height());
-        let target_w = float::u32_to_f32(target_width);
-        let target_h = float::u32_to_f32(target_height);
+        let src_width = utils::u32_to_f32(source_image.width());
+        let src_height = utils::u32_to_f32(source_image.height());
+        let target_w = utils::u32_to_f32(target_width);
+        let target_h = utils::u32_to_f32(target_height);
 
         match object_fit {
             "contain" => {
                 let scale = (target_w / src_width).min(target_h / src_height);
-                let new_width = cast::f32_to_u32(src_width * scale);
-                let new_height = cast::f32_to_u32(src_height * scale);
+                let new_width = utils::f32_to_u32(src_width * scale);
+                let new_height = utils::f32_to_u32(src_height * scale);
 
                 let resized = imageops::resize(
                     &source_image,
@@ -97,8 +94,8 @@ impl ImageRenderer {
             }
             "cover" => {
                 let scale = (target_w / src_width).max(target_h / src_height);
-                let new_width = cast::f32_to_u32(src_width * scale);
-                let new_height = cast::f32_to_u32(src_height * scale);
+                let new_width = utils::f32_to_u32(src_width * scale);
+                let new_height = utils::f32_to_u32(src_height * scale);
 
                 let resized = imageops::resize(
                     &source_image,
@@ -118,8 +115,8 @@ impl ImageRenderer {
             }
             "scale-down" => {
                 let scale = (target_w / src_width).min(target_h / src_height).min(1.0);
-                let new_width = cast::f32_to_u32(src_width * scale);
-                let new_height = cast::f32_to_u32(src_height * scale);
+                let new_width = utils::f32_to_u32(src_width * scale);
+                let new_height = utils::f32_to_u32(src_height * scale);
 
                 let resized = if scale < 1.0 {
                     imageops::resize(
@@ -139,30 +136,30 @@ impl ImageRenderer {
             }
             "none" => {
                 let offset_x = if src_width < target_w {
-                    cast::f32_to_u32((target_w - src_width) / 2.0)
+                    utils::f32_to_u32((target_w - src_width) / 2.0)
                 } else {
                     0
                 };
                 let offset_y = if src_height < target_h {
-                    cast::f32_to_u32((target_h - src_height) / 2.0)
+                    utils::f32_to_u32((target_h - src_height) / 2.0)
                 } else {
                     0
                 };
 
                 if src_width > target_w || src_height > target_h {
                     let crop_x = if src_width > target_w {
-                        cast::f32_to_u32((src_width - target_w) / 2.0)
+                        utils::f32_to_u32((src_width - target_w) / 2.0)
                     } else {
                         0
                     };
                     let crop_y = if src_height > target_h {
-                        cast::f32_to_u32((src_height - target_h) / 2.0)
+                        utils::f32_to_u32((src_height - target_h) / 2.0)
                     } else {
                         0
                     };
 
-                    let crop_width = cast::f32_to_u32(src_width.min(target_w));
-                    let crop_height = cast::f32_to_u32(src_height.min(target_h));
+                    let crop_width = utils::f32_to_u32(src_width.min(target_w));
+                    let crop_height = utils::f32_to_u32(src_height.min(target_h));
 
                     let cropped =
                         imageops::crop_imm(&source_image, crop_x, crop_y, crop_width, crop_height)
@@ -200,8 +197,8 @@ impl ImageRenderer {
         y_start: u32,
         radius: BorderRadius,
     ) {
-        let img_width = float::u32_to_f32(image.width());
-        let img_height = float::u32_to_f32(image.height());
+        let img_width = utils::u32_to_f32(image.width());
+        let img_height = utils::u32_to_f32(image.height());
 
         for (x, y, pixel) in image.enumerate_pixels() {
             let canvas_x = x_start + x;
@@ -211,8 +208,8 @@ impl ImageRenderer {
                 continue;
             }
 
-            let fx = float::u32_to_f32(x);
-            let fy = float::u32_to_f32(y);
+            let fx = utils::u32_to_f32(x);
+            let fy = utils::u32_to_f32(y);
 
             let in_corner = if fx < radius.top_left && fy < radius.top_left {
                 let dx = radius.top_left - fx;

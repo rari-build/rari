@@ -12,10 +12,7 @@ use super::{
     },
     renderer::ImageRenderer,
 };
-use crate::{
-    error::RariError,
-    utils::{cast, float},
-};
+use crate::{error::RariError, utils};
 
 const SVG_ELEMENTS: &[&str] = &[
     "svg",
@@ -54,8 +51,8 @@ impl ImageRenderer {
         layout: &ComputedLayout,
         image: &mut RgbaImage,
     ) -> Result<(), RariError> {
-        let width = cast::f32_to_u32(layout.width.round());
-        let height = cast::f32_to_u32(layout.height.round());
+        let width = utils::f32_to_u32(layout.width.round());
+        let height = utils::f32_to_u32(layout.height.round());
 
         if width == 0 || height == 0 {
             return Ok(());
@@ -64,7 +61,7 @@ impl ImageRenderer {
         let svg_string = jsx_to_svg_string(&layout.element);
 
         let options = Options {
-            default_size: Size::from_wh(float::u32_to_f32(width), float::u32_to_f32(height))
+            default_size: Size::from_wh(utils::u32_to_f32(width), utils::u32_to_f32(height))
                 .unwrap_or_else(|| {
                     #[expect(
                         clippy::expect_used,
@@ -82,14 +79,14 @@ impl ImageRenderer {
             .ok_or_else(|| RariError::internal("Failed to create pixmap"))?;
 
         let svg_size = tree.size();
-        let scale_x = float::u32_to_f32(width) / svg_size.width();
-        let scale_y = float::u32_to_f32(height) / svg_size.height();
+        let scale_x = utils::u32_to_f32(width) / svg_size.width();
+        let scale_y = utils::u32_to_f32(height) / svg_size.height();
         let transform = Transform::from_scale(scale_x, scale_y);
 
         resvg::render(&tree, transform, &mut pixmap.as_mut());
 
-        let x_start = cast::f32_to_u32(layout.x.round());
-        let y_start = cast::f32_to_u32(layout.y.round());
+        let x_start = utils::f32_to_u32(layout.x.round());
+        let y_start = utils::f32_to_u32(layout.y.round());
         let data = pixmap.data();
 
         for py in 0..height {
@@ -108,9 +105,9 @@ impl ImageRenderer {
                 } else {
                     let af = f32::from(a) / 255.0;
                     (
-                        cast::f32_to_u8((f32::from(data[idx]) / af).min(255.0)),
-                        cast::f32_to_u8((f32::from(data[idx + 1]) / af).min(255.0)),
-                        cast::f32_to_u8((f32::from(data[idx + 2]) / af).min(255.0)),
+                        utils::f32_to_u8((f32::from(data[idx]) / af).min(255.0)),
+                        utils::f32_to_u8((f32::from(data[idx + 1]) / af).min(255.0)),
+                        utils::f32_to_u8((f32::from(data[idx + 2]) / af).min(255.0)),
                     )
                 };
 

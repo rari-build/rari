@@ -142,7 +142,7 @@ mod tests {
     use swash::scale::StrikeWith::BestFit;
 
     use super::*;
-    use crate::utils::cast;
+    use crate::utils;
 
     #[test]
     fn test_font_context_creation() {
@@ -223,14 +223,14 @@ mod tests {
                         println!("Glyph ID: {}", glyph.id);
 
                         if let Some(bitmap) =
-                            scaler.scale_color_bitmap(cast::u32_to_u16(glyph.id), BestFit)
+                            scaler.scale_color_bitmap(utils::u32_to_u16(glyph.id), BestFit)
                         {
                             println!(
                                 "  -> Color bitmap: {}x{}",
                                 bitmap.placement.width, bitmap.placement.height
                             );
                         } else if let Some(outline) =
-                            scaler.scale_color_outline(cast::u32_to_u16(glyph.id))
+                            scaler.scale_color_outline(utils::u32_to_u16(glyph.id))
                         {
                             println!(
                                 "  -> Color outline with {} layers, is_color: {}",
@@ -238,7 +238,7 @@ mod tests {
                                 outline.is_color()
                             );
                         } else if let Some(_outline) =
-                            scaler.scale_outline(cast::u32_to_u16(glyph.id))
+                            scaler.scale_outline(utils::u32_to_u16(glyph.id))
                         {
                             println!("  -> Regular outline");
                         } else {

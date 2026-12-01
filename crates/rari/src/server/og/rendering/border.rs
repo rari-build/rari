@@ -6,10 +6,7 @@ use super::{
     mask::{MaskMemory, build_rounded_rect_path, mask_index},
     renderer::ImageRenderer,
 };
-use crate::{
-    error::RariError,
-    utils::{cast, float},
-};
+use crate::{error::RariError, utils};
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct BorderWidth {
@@ -58,8 +55,8 @@ impl ImageRenderer {
 
         let border_radius = Self::parse_border_radius(&layout.style);
 
-        let x_start = cast::f32_to_u32(layout.x);
-        let y_start = cast::f32_to_u32(layout.y);
+        let x_start = utils::f32_to_u32(layout.x);
+        let y_start = utils::f32_to_u32(layout.y);
         let width = layout.width;
         let height = layout.height;
 
@@ -107,12 +104,12 @@ impl ImageRenderer {
         color: image::Rgba<u8>,
     ) {
         let x_end =
-            cast::f32_to_u32((float::u32_to_f32(x) + width).min(float::u32_to_f32(self.width)));
+            utils::f32_to_u32((utils::u32_to_f32(x) + width).min(utils::u32_to_f32(self.width)));
         let y_end =
-            cast::f32_to_u32((float::u32_to_f32(y) + height).min(float::u32_to_f32(self.height)));
+            utils::f32_to_u32((utils::u32_to_f32(y) + height).min(utils::u32_to_f32(self.height)));
 
         if border_width.top > 0.0 {
-            let top_height = cast::f32_to_u32(border_width.top).min(cast::f32_to_u32(height));
+            let top_height = utils::f32_to_u32(border_width.top).min(utils::f32_to_u32(height));
             for py in y..y.saturating_add(top_height).min(y_end) {
                 for px in x..x_end {
                     if px < self.width && py < self.height {
@@ -125,7 +122,7 @@ impl ImageRenderer {
         }
 
         if border_width.bottom > 0.0 {
-            let bottom_start = y_end.saturating_sub(cast::f32_to_u32(border_width.bottom));
+            let bottom_start = y_end.saturating_sub(utils::f32_to_u32(border_width.bottom));
             for py in bottom_start..y_end {
                 for px in x..x_end {
                     if px < self.width && py < self.height {
@@ -138,7 +135,7 @@ impl ImageRenderer {
         }
 
         if border_width.left > 0.0 {
-            let left_width = cast::f32_to_u32(border_width.left).min(cast::f32_to_u32(width));
+            let left_width = utils::f32_to_u32(border_width.left).min(utils::f32_to_u32(width));
             for py in y..y_end {
                 for px in x..x.saturating_add(left_width).min(x_end) {
                     if px < self.width && py < self.height {
@@ -151,7 +148,7 @@ impl ImageRenderer {
         }
 
         if border_width.right > 0.0 {
-            let right_start = x_end.saturating_sub(cast::f32_to_u32(border_width.right));
+            let right_start = x_end.saturating_sub(utils::f32_to_u32(border_width.right));
             for py in y..y_end {
                 for px in right_start..x_end {
                     if px < self.width && py < self.height {
@@ -195,8 +192,8 @@ impl ImageRenderer {
 
         let (mask, placement) = mask_memory.render_with_style(&combined_path, Fill::EvenOdd.into());
 
-        for rel_y in 0..cast::f32_to_u32(height) {
-            for rel_x in 0..cast::f32_to_u32(width) {
+        for rel_y in 0..utils::f32_to_u32(height) {
+            for rel_x in 0..utils::f32_to_u32(width) {
                 let canvas_x = x_start + rel_x;
                 let canvas_y = y_start + rel_y;
 
@@ -245,9 +242,9 @@ impl ImageRenderer {
         let inv_alpha = 1.0 - alpha;
 
         image::Rgba([
-            cast::f32_to_u8(f32::from(fg[0]) * alpha + f32::from(bg[0]) * inv_alpha),
-            cast::f32_to_u8(f32::from(fg[1]) * alpha + f32::from(bg[1]) * inv_alpha),
-            cast::f32_to_u8(f32::from(fg[2]) * alpha + f32::from(bg[2]) * inv_alpha),
+            utils::f32_to_u8(f32::from(fg[0]) * alpha + f32::from(bg[0]) * inv_alpha),
+            utils::f32_to_u8(f32::from(fg[1]) * alpha + f32::from(bg[1]) * inv_alpha),
+            utils::f32_to_u8(f32::from(fg[2]) * alpha + f32::from(bg[2]) * inv_alpha),
             255,
         ])
     }

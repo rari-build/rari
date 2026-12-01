@@ -45,7 +45,7 @@ use crate::{
             app_router::{AppRouteMatch, AppRouter, NotFoundEntry},
         },
     },
-    utils::path::path_to_file_url,
+    utils::path_to_file_url,
 };
 
 pub fn wrap_html_with_metadata(html_content: String, state: &ServerState) -> String {

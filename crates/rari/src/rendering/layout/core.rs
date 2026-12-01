@@ -42,7 +42,7 @@ use crate::{
         middleware::request_context::RequestContext,
         routing::app_router::AppRouteMatch,
     },
-    utils::path::path_to_file_url,
+    utils::path_to_file_url,
 };
 
 const LAYOUT_KEY_PREFIX: &str = "layout:";

@@ -26,11 +26,7 @@ use super::{
         OptimizeParams, OptimizedImage,
     },
 };
-use crate::{
-    error::RariError,
-    server::host::utils::path_validation::validate_safe_path,
-    utils::{cast, float},
-};
+use crate::{error::RariError, server::host::utils::path_validation::validate_safe_path, utils};
 
 const MAX_SOURCE_IMAGE_SIZE: usize = 10 * 1024 * 1024;
 const MAX_STATIC_IMAGE_SOURCE_MAP_SIZE: usize = 10 * 1024 * 1024;
@@ -1176,10 +1172,10 @@ impl ImageOptimizer {
                         }
 
                         let client_octets = [
-                            cast::u16_to_u8((segments[6] >> 8) ^ 0xff),
-                            cast::u16_to_u8((segments[6] & 0xff) ^ 0xff),
-                            cast::u16_to_u8((segments[7] >> 8) ^ 0xff),
-                            cast::u16_to_u8((segments[7] & 0xff) ^ 0xff),
+                            utils::u16_to_u8((segments[6] >> 8) ^ 0xff),
+                            utils::u16_to_u8((segments[6] & 0xff) ^ 0xff),
+                            utils::u16_to_u8((segments[7] >> 8) ^ 0xff),
+                            utils::u16_to_u8((segments[7] & 0xff) ^ 0xff),
                         ];
                         if is_private_ipv4(client_octets) {
                             return Err(ImageError::UnauthorizedDomain(format!(
@@ -1532,7 +1528,7 @@ impl ImageOptimizer {
             }
 
             if let Some(content_length) = response.content_length()
-                && cast::u64_to_usize(content_length) > MAX_SOURCE_IMAGE_SIZE
+                && utils::u64_to_usize(content_length) > MAX_SOURCE_IMAGE_SIZE
             {
                 return Err(ImageError::InvalidParams(format!(
                     "Image too large: {content_length} bytes (max {MAX_SOURCE_IMAGE_SIZE} bytes)"
@@ -1540,7 +1536,7 @@ impl ImageOptimizer {
             }
 
             let mut bytes = if let Some(content_length) = response.content_length() {
-                let capacity = cast::u64_to_usize(content_length).min(MAX_SOURCE_IMAGE_SIZE);
+                let capacity = utils::u64_to_usize(content_length).min(MAX_SOURCE_IMAGE_SIZE);
                 Vec::with_capacity(capacity)
             } else {
                 Vec::new()
@@ -1596,9 +1592,9 @@ impl ImageOptimizer {
                 img
             }
         } else if img.width() > MAX_OUTPUT_WIDTH || img.height() > MAX_OUTPUT_HEIGHT {
-            let scale = (float::u32_to_f32(MAX_OUTPUT_WIDTH) / float::u32_to_f32(img.width()))
-                .min(float::u32_to_f32(MAX_OUTPUT_HEIGHT) / float::u32_to_f32(img.height()));
-            let new_width = cast::f32_to_u32(float::u32_to_f32(img.width()) * scale);
+            let scale = (utils::u32_to_f32(MAX_OUTPUT_WIDTH) / utils::u32_to_f32(img.width()))
+                .min(utils::u32_to_f32(MAX_OUTPUT_HEIGHT) / utils::u32_to_f32(img.height()));
+            let new_width = utils::f32_to_u32(utils::u32_to_f32(img.width()) * scale);
             img.resize(new_width, u32::MAX, FilterType::Lanczos3)
         } else {
             img

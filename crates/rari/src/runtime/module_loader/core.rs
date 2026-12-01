@@ -44,7 +44,7 @@ use crate::{
         transpile,
     },
     server::cache::handler::CacheHandlerRegistry,
-    utils::path::path_to_file_url,
+    utils::path_to_file_url,
 };
 
 type ExtensionTranspilerResult = Result<(FastString, Option<Cow<'static, [u8]>>), JsErrorBox>;
