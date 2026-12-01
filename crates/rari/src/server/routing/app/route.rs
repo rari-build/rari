@@ -10,7 +10,6 @@ use axum::{
     response::Response,
 };
 use bytes::Bytes;
-use rari_error::RariError;
 use rustc_hash::FxHashMap;
 use tokio::{fs, sync::oneshot};
 
@@ -27,6 +26,7 @@ use super::{
     },
 };
 use crate::{
+    error::RariError,
     rendering::layout::{
         ChunkedContentType, LayoutRenderer, RenderResult, create_layout_context,
         drain_chunked_stream, is_rari_page_not_found, pathname_from_router_state_header,

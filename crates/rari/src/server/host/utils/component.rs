@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use cow_utils::CowUtils;
-use rari_error::RariError;
 use sha2::{Digest, Sha256};
+
+use crate::error::RariError;
 
 const DIST_DIR: &str = "dist";
 

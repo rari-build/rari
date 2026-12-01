@@ -1,12 +1,14 @@
 use image::RgbaImage;
-use rari_error::RariError;
 
 use super::{
     super::layout::{ComputedLayout, style::LinearGradient},
     mask::{MaskMemory, build_rounded_rect_path, mask_index},
     renderer::ImageRenderer,
 };
-use crate::utils::{cast, float};
+use crate::{
+    error::RariError,
+    utils::{cast, float},
+};
 
 impl ImageRenderer {
     pub(super) fn render_background(

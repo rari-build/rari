@@ -1,11 +1,11 @@
 use std::{env, rc::Rc, string::ToString, time::Duration};
 
 use deno_core::{JsRuntime, error::AnyError, v8};
-use rari_error::RariError;
 use serde_json::Value;
 use tokio::{sync::mpsc, time};
 
 use crate::{
+    error::RariError,
     runtime::{
         factory::utils::{
             constants::{

@@ -15,7 +15,6 @@ use std::{
 use deno_core::ModuleId;
 use futures::future::join_all;
 use parking_lot::RwLock;
-use rari_error::RariError;
 use rustc_hash::FxHashMap;
 use serde_json::Value;
 use tokio::{
@@ -24,6 +23,7 @@ use tokio::{
 };
 
 use super::runtime::RariRuntime;
+use crate::error::RariError;
 
 mod broadcast;
 mod handle;

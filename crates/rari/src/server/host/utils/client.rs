@@ -1,7 +1,8 @@
 use std::sync::OnceLock;
 
-use rari_error::RariError;
 use reqwest::Client;
+
+use crate::error::RariError;
 
 static HTTP_CLIENT: OnceLock<Result<Client, reqwest::Error>> = OnceLock::new();
 

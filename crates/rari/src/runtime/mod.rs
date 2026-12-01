@@ -1,9 +1,10 @@
 use std::{env, future::Future, sync::Arc};
 
-use rari_error::RariError;
 use rustc_hash::FxHashMap;
 use serde_json::Value;
 use tokio::sync::mpsc::{Sender, UnboundedReceiver};
+
+use crate::error::RariError;
 
 pub mod ext;
 pub mod factory;
@@ -288,13 +289,14 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use rari_error::RariError;
     use rustc_hash::FxHashMap;
     use tokio::sync::mpsc;
     use uuid::Uuid;
 
     use super::JsExecutionRuntime;
-    use crate::{server::routing::types::ParamValue, utils::path::path_to_file_url};
+    use crate::{
+        error::RariError, server::routing::types::ParamValue, utils::path::path_to_file_url,
+    };
 
     async fn observe_file_write(api: &str, file: &str, watch_and_wait: &str) -> serde_json::Value {
         let dir = env::temp_dir().join(format!("rari-watch-{api}-{}", Uuid::new_v4()));

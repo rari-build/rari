@@ -4,11 +4,11 @@ use std::{path::Path, sync::Arc};
 
 use axum::{extract::State, http::StatusCode, response::Json};
 use cow_utils::CowUtils;
-use rari_error::RariError;
 use serde_json::Value;
 use tokio::{fs, time};
 
 use crate::{
+    error::RariError,
     rendering::base::run_with_renderer_result,
     rsc::extract_dependencies,
     runtime::factory::component_ops::is_esm_code,

@@ -11,7 +11,6 @@ use std::{
 
 use base64::engine::general_purpose::STANDARD;
 use deno_core::{ModuleSpecifier, v8};
-use rari_error::RariError;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
 use tokio::{
@@ -21,6 +20,7 @@ use tokio::{
 };
 
 use crate::{
+    error::RariError,
     runtime::{
         factory::{
             component_ops::pending_component_id,

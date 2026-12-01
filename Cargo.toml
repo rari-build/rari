@@ -24,7 +24,6 @@ hex = "0.4.3"
 parking_lot = "0.13.0"
 rari = { path = "crates/rari" }
 rari_ast = { path = "crates/rari_ast" }
-rari_error = { path = "crates/rari_error" }
 rari_runtime = { path = "crates/rari_runtime" }
 regex = "1.13.2"
 rustc-hash = "2.1.3"

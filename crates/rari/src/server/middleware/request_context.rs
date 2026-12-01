@@ -11,15 +11,17 @@ use bytes::Bytes;
 use dashmap::DashMap;
 use lru::LruCache;
 use parking_lot::Mutex;
-use rari_error::RariError;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
 use tokio::sync::Mutex as TokioMutex;
 use uuid::Uuid;
 
-use crate::server::{
-    host::utils::{client::get_http_client, http},
-    middleware::request::X_RARI_CSP_NONCE,
+use crate::{
+    error::RariError,
+    server::{
+        host::utils::{client::get_http_client, http},
+        middleware::request::X_RARI_CSP_NONCE,
+    },
 };
 
 #[derive(Clone, Debug)]

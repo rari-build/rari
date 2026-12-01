@@ -10,9 +10,10 @@ use deno_core::{
     error::{CoreError, CoreErrorKind},
     serde_v8, v8,
 };
-use rari_error::RariError;
 use serde_json::Value;
 use tokio::time;
+
+use crate::error::RariError;
 
 #[macro_export]
 macro_rules! with_scope {

@@ -1,4 +1,3 @@
-use rari_error::RariError;
 use serde::{Deserialize, Serialize};
 use tokio::fs;
 
@@ -6,7 +5,7 @@ use super::{
     api_routes::{ApiRouteEntry, ApiRouteManifest},
     app_router::AppRouteManifest,
 };
-use crate::server::og::OgImageEntry;
+use crate::{error::RariError, server::og::OgImageEntry};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]

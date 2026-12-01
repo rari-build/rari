@@ -6,13 +6,13 @@ use std::{
 
 use component_ops::{build_invalidate_script, invalidate_script_name, load_component_code};
 use futures::future::join_all;
-use rari_error::RariError;
 use tokio::time;
 
 use super::{
     super::{component_ops, interface::JsRuntimeInterface},
     JsRuntimePool,
 };
+use crate::error::RariError;
 
 type DynRuntime = Arc<dyn JsRuntimeInterface>;
 

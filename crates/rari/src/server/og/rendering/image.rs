@@ -1,11 +1,13 @@
 use std::{string::String, time::Duration};
 
 use image::{RgbaImage, imageops};
-use rari_error::RariError;
 use reqwest::blocking::Client;
 
 use super::{super::layout::ComputedLayout, border::BorderRadius, renderer::ImageRenderer};
-use crate::utils::{cast, float};
+use crate::{
+    error::RariError,
+    utils::{cast, float},
+};
 
 impl ImageRenderer {
     pub(super) fn render_image(

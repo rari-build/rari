@@ -1,5 +1,6 @@
-use rari_error::RariError;
 use serde_json::Value;
+
+use crate::error::RariError;
 
 pub const CHANNEL_CAPACITY: usize = 32;
 pub const RUNTIME_RESTART_DELAY_MS: u64 = 1000;

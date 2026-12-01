@@ -1,6 +1,5 @@
 use image::{Rgba, RgbaImage};
 use parley::FontContext as ParleyFontContext;
-use rari_error::RariError;
 use rustc_hash::FxHashMap;
 use zeno::Scratch;
 
@@ -8,7 +7,7 @@ use super::{
     super::{layout::ComputedLayout, resources::fonts::FontContext, types::JsxChild},
     mask::MaskMemory,
 };
-use crate::utils::cast;
+use crate::{error::RariError, utils::cast};
 
 pub struct ImageRenderer {
     pub(super) width: u32,

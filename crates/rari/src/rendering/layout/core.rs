@@ -3,7 +3,6 @@
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use bytes::Bytes;
-use rari_error::RariError;
 use serde_json::Value;
 use tokio::{
     sync::{mpsc, oneshot},
@@ -18,6 +17,7 @@ use super::{
 };
 use crate::{
     RscHtmlRenderer,
+    error::RariError,
     rendering::{
         base::RenderPipelines,
         html_shell::inject_css_links,

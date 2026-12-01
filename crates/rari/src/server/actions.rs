@@ -18,11 +18,11 @@ use axum::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use cow_utils::CowUtils;
-use rari_error::RariError;
 use rustc_hash::FxHashMap;
 use serde_json::Value;
 
 use crate::{
+    error::RariError,
     rendering::{
         base::constants::{ACTION_FLIGHT_ENCODE_SCRIPT, ACTION_HANDLER_SCRIPT},
         layout::{LayoutRenderer, create_layout_context},

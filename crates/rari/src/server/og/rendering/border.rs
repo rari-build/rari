@@ -1,5 +1,4 @@
 use image::RgbaImage;
-use rari_error::RariError;
 use zeno::Fill;
 
 use super::{
@@ -7,7 +6,10 @@ use super::{
     mask::{MaskMemory, build_rounded_rect_path, mask_index},
     renderer::ImageRenderer,
 };
-use crate::utils::{cast, float};
+use crate::{
+    error::RariError,
+    utils::{cast, float},
+};
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct BorderWidth {

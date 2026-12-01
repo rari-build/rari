@@ -5,12 +5,14 @@ use std::{
 };
 
 use dashmap::DashMap;
-use rari_error::RariError;
 use serde_json::Value;
 
-use crate::server::{
-    cache::{CacheHandlerRegistry, MemoryCacheHandler, MemoryConfig, handler::CacheHandler},
-    config::CacheLayerConfig,
+use crate::{
+    error::RariError,
+    server::{
+        cache::{CacheHandlerRegistry, MemoryCacheHandler, MemoryConfig, handler::CacheHandler},
+        config::CacheLayerConfig,
+    },
 };
 
 pub struct ModuleCaching {

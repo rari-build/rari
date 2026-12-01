@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use rari_error::RariError;
 use serde_json::Value;
 use tokio::{
     sync::OwnedMutexGuard,
@@ -8,7 +7,7 @@ use tokio::{
 };
 
 use super::{super::interface::JsRuntimeInterface, JsRuntimePool};
-use crate::server::middleware::request_context::RequestContext;
+use crate::{error::RariError, server::middleware::request_context::RequestContext};
 
 /// Holds a pool slot lease with request context installed for multi-step work.
 ///
