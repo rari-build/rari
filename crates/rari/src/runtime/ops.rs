@@ -311,6 +311,12 @@ pub fn static_html_slot_key(request_id: &str) -> String {
     format!("static-html:{request_id}")
 }
 
+#[op2]
+#[string]
+pub fn op_rari_take_route_data(state: &OpState, #[string] request_id: &str) -> Option<String> {
+    resolve_request_context(state, Some(request_id))?.take_route_data()
+}
+
 #[op2(fast)]
 pub fn op_rari_put_static_html(
     state: &OpState,
@@ -508,6 +514,7 @@ pub fn get_streaming_ops() -> Vec<OpDecl> {
         op_rari_has_node_modules_dir(),
         op_rari_put_rsc_binary(),
         op_rari_put_static_html(),
+        op_rari_take_route_data(),
         op_main_module(),
         op_ppid(),
         op_send_chunk_to_rust(),

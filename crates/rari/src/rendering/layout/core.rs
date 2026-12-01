@@ -104,6 +104,29 @@ const FIZZ_CHUNK_PUMP_HELPER: &str = r"
                         }
 ";
 
+const ROUTE_DATA_FROM_REQUEST: &str = "JSON.parse(Deno.core.ops.op_rari_take_route_data(globalThis['~rari']?.currentRequestId?.() ?? '') ?? 'null')";
+
+pub struct ComposedRoute {
+    body: String,
+    data: String,
+}
+
+impl ComposedRoute {
+    pub fn inline(&self) -> String {
+        format!("((__rariRoute) => ({}))({})", self.body, self.data)
+    }
+
+    pub fn for_request(&self, request_context: Option<&RequestContext>) -> String {
+        match request_context {
+            Some(ctx) => {
+                ctx.set_route_data(self.data.clone());
+                format!("((__rariRoute) => ({}))({ROUTE_DATA_FROM_REQUEST})", self.body)
+            }
+            None => self.inline(),
+        }
+    }
+}
+
 enum RscNavPayload {
     Binary(Vec<u8>),
     Text(String),
@@ -632,7 +655,8 @@ impl LayoutRenderer {
             false,
             true,
             Some(rsc_binary.key()),
-        )?;
+        )?
+        .for_request(request_context.as_deref());
 
         let runtime = self.rsc_runtime().await?;
 
@@ -686,15 +710,15 @@ impl LayoutRenderer {
             None
         };
 
-        let composition_script = Self::compose_route_script_with_stream(
+        let composition_script = Self::compose_route(
             route_match,
             context,
             loading_component_id.as_deref(),
             false,
             true,
             false,
-            true,
-        )?;
+        )?
+        .for_request(Some(&request_context));
 
         let set_search_script = format!(
             "globalThis['~rari'] = globalThis['~rari'] || {{}}; globalThis['~rari'].isActionRefreshCompose = true; globalThis['~rari'].actionRefreshSearch = {};",
@@ -803,15 +827,15 @@ impl LayoutRenderer {
                     mpsc::channel::<Result<Vec<u8>, RariError>>(128);
 
                 let stream_id = Uuid::new_v4().to_string();
-                let composition_script = Self::compose_route_script_with_stream(
+                let composition_script = Self::compose_route(
                     route_match,
                     context,
                     loading_component_id.as_deref(),
                     true,
                     true,
                     true,
-                    true,
-                )?;
+                )?
+                .for_request(request_context.as_deref());
 
                 let pump_script = format!(
                     r"(async function() {{
@@ -960,16 +984,15 @@ impl LayoutRenderer {
                         let _ = meta_tx.send(metadata_to_json(fallback_metadata));
                     }
 
-                    let composition_script = match Self::compose_route_script_with_stream(
+                    let composition_script = match Self::compose_route(
                         &route_match,
                         &context,
                         loading_component_id.as_deref(),
                         true,
                         true,
                         true,
-                        true,
                     ) {
-                        Ok(script) => script,
+                        Ok(composed) => composed.for_request(request_context_for_stream.as_deref()),
                         Err(e) => {
                             tracing::error!("Fizz streaming composition error: {e}");
                             runtime_ops::cancel_streaming_page_metadata(&stream_id);
@@ -1092,13 +1115,15 @@ impl LayoutRenderer {
             }
 
             let html = {
-                let composition_script = Self::compose_route_script(
+                let composition_script = Self::compose_route(
                     route_match,
                     context,
                     loading_component_id.as_deref(),
                     loading_component_id.is_some(),
                     true,
-                )?;
+                    false,
+                )?
+                .for_request(request_context.as_deref());
 
                 let route_match = route_match.clone();
                 let config = config.clone();
@@ -1434,6 +1459,26 @@ impl LayoutRenderer {
         )
     }
 
+    pub fn compose_route(
+        route_match: &AppRouteMatch,
+        context: &LayoutRenderContext,
+        loading_component_id: Option<&str>,
+        use_suspense: bool,
+        defer_rsc: bool,
+        capture_stream: bool,
+    ) -> Result<ComposedRoute, RariError> {
+        Self::compose_route_script_inner(
+            route_match,
+            context,
+            loading_component_id,
+            use_suspense,
+            defer_rsc,
+            capture_stream,
+            true,
+            None,
+        )
+    }
+
     #[expect(clippy::fn_params_excessive_bools)]
     pub fn compose_route_script_with_stream(
         route_match: &AppRouteMatch,
@@ -1454,6 +1499,7 @@ impl LayoutRenderer {
             expand_root_layout,
             None,
         )
+        .map(|composed| composed.inline())
     }
 
     #[expect(clippy::too_many_lines, clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
@@ -1466,7 +1512,7 @@ impl LayoutRenderer {
         capture_stream: bool,
         expand_root_layout: bool,
         rsc_binary_key: Option<&str>,
-    ) -> Result<String, RariError> {
+    ) -> Result<ComposedRoute, RariError> {
         let page_props = utils::create_page_props(route_match, context).map_err(|e| {
             tracing::error!(
                 "Failed to create page props for route '{}': {}",
@@ -1479,7 +1525,7 @@ impl LayoutRenderer {
             ))
         })?;
 
-        let page_props_json = serde_json::to_string(&page_props).map_err(|e| {
+        let page_props_value = serde_json::to_value(&page_props).map_err(|e| {
             tracing::error!(
                 "Failed to serialize page props for route '{}': {}",
                 route_match.route.path,
@@ -1497,9 +1543,8 @@ impl LayoutRenderer {
             utils::create_component_id(&route_match.route.file_path)
         };
 
-        let pathname_json =
-            serde_json::to_string(&context.pathname).unwrap_or_else(|_| "\"/\"".to_string());
-        let template_key_json = utils::template_key_json(context);
+        let template_key: Value =
+            serde_json::from_str(&utils::template_key_json(context)).unwrap_or(Value::Null);
 
         let page_render_script = if route_match.not_found.is_some() {
             let page_component_id_json =
@@ -1509,7 +1554,7 @@ impl LayoutRenderer {
                 const pageElement = globalThis['~rari'].createPageElement({{
                     pageComponentId: {page_component_id_json},
                     pageProps: {{}},
-                    pageKey: {template_key_json},
+                    pageKey: __rariRoute.templateKey,
                 }});
                 timings.pageRender = performance.now() - startPageRender;
                 "
@@ -1530,8 +1575,8 @@ impl LayoutRenderer {
                 r"
                 const pageElement = globalThis['~rari'].createPageElement({{
                     pageComponentId: {page_component_id_json},
-                    pageProps: {page_props_json},
-                    pageKey: {template_key_json},
+                    pageProps: __rariRoute.pageProps,
+                    pageKey: __rariRoute.templateKey,
                     loadingComponentId: {loading_id_json},
                     useSuspense: {use_suspense_js},
                     routeFilePath: {route_file_json},
@@ -1547,8 +1592,8 @@ impl LayoutRenderer {
                 r"
                 const pageElement = globalThis['~rari'].createPageElement({{
                     pageComponentId: {page_component_id_json},
-                    pageProps: {page_props_json},
-                    pageKey: {template_key_json},
+                    pageProps: __rariRoute.pageProps,
+                    pageKey: __rariRoute.templateKey,
                 }});
                 timings.pageRender = performance.now() - startPageRender;
                 "
@@ -1556,8 +1601,6 @@ impl LayoutRenderer {
         };
         let action_post_url =
             utils::format_action_post_url(&context.pathname, &context.search_params);
-        let action_post_url_json =
-            serde_json::to_string(&action_post_url).unwrap_or_else(|_| "\"/\"".to_string());
 
         let layouts: Vec<LayoutInfo> = route_match
             .layouts
@@ -1584,36 +1627,46 @@ impl LayoutRenderer {
             ErrorBoundaryInfo { component_id, file_path: error.file_path.clone() }
         });
 
-        let metadata_json = context
+        let metadata = context
             .metadata
             .as_ref()
             .and_then(|m| {
-                serde_json::to_string(m)
+                serde_json::to_value(m)
                     .map_err(|e| {
                         tracing::debug!("Failed to serialize metadata: {}", e);
                         e
                     })
                     .ok()
             })
-            .unwrap_or_else(|| "{}".to_string());
+            .unwrap_or_else(|| serde_json::json!({}));
 
-        let script = RouteComposer::format_compose_route_with_binary_key(
+        let body = RouteComposer::format_compose_route_with_binary_key(
             &page_render_script,
             &layouts,
             &templates,
-            &pathname_json,
-            &template_key_json,
+            "__rariRoute.pathname",
+            "__rariRoute.templateKey",
             error_boundary.as_ref(),
-            &metadata_json,
+            "__rariRoute.metadata",
             defer_rsc,
-            &action_post_url_json,
+            "__rariRoute.actionPostUrl",
             capture_stream,
             expand_root_layout,
-            &context.reuse_layout_paths,
-            rsc_binary_key,
+            "__rariRoute.reuseLayoutPaths",
+            "__rariRoute.rscBinaryKey",
         );
 
-        Ok(script)
+        let data = serde_json::json!({
+            "pageProps": page_props_value,
+            "pathname": context.pathname,
+            "templateKey": template_key,
+            "metadata": metadata,
+            "actionPostUrl": action_post_url,
+            "reuseLayoutPaths": context.reuse_layout_paths,
+            "rscBinaryKey": rsc_binary_key,
+        });
+
+        Ok(ComposedRoute { body, data: data.to_string() })
     }
 }
 

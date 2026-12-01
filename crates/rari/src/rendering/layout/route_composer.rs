@@ -92,8 +92,8 @@ impl RouteComposer {
             action_post_url_json,
             capture_stream,
             expand_root_layout,
-            reuse_layout_paths,
-            None,
+            &serde_json::to_string(reuse_layout_paths).unwrap_or_else(|_| "[]".to_string()),
+            "null",
         )
     }
 
@@ -110,21 +110,15 @@ impl RouteComposer {
         action_post_url_json: &str,
         capture_stream: bool,
         expand_root_layout: bool,
-        reuse_layout_paths: &[String],
-        rsc_binary_key: Option<&str>,
+        reuse_layout_paths_js: &str,
+        rsc_binary_key_js: &str,
     ) -> String {
         let layouts_json = Self::layouts_json(layouts);
         let templates_json = Self::templates_json(templates);
         let error_component_id_json =
             serde_json::to_string(error_boundary.map(|b| b.component_id.as_str()).unwrap_or(""))
                 .unwrap_or_else(|_| "\"\"".to_string());
-        let reuse_paths_json =
-            serde_json::to_string(reuse_layout_paths).unwrap_or_else(|_| "[]".to_string());
         let capture_stream_id_json = if capture_stream { "__RARI_STREAM_ID__" } else { "null" };
-        let rsc_binary_key_json = match rsc_binary_key {
-            Some(key) => serde_json::to_string(key).unwrap_or_else(|_| "null".to_string()),
-            None => "null".to_string(),
-        };
         let defer_rsc_js = if defer_rsc { "true" } else { "false" };
         let expand_root_js = if expand_root_layout { "true" } else { "false" };
 
@@ -157,9 +151,9 @@ impl RouteComposer {
                         deferRsc: {defer_rsc_js},
                         captureStreamId: {capture_stream_id_json},
                         expandRootLayout: {expand_root_js},
-                        reuseLayoutPaths: {reuse_paths_json},
+                        reuseLayoutPaths: {reuse_layout_paths_js},
                         actionPostUrl: {action_post_url_json},
-                        rscBinaryKey: {rsc_binary_key_json},
+                        rscBinaryKey: {rsc_binary_key_js},
                         timings,
                         startTotal,
                     }});
@@ -643,8 +637,8 @@ mod tests {
             "\"/\"",
             false,
             true,
-            &[],
-            Some("nav-key"),
+            "[]",
+            "\"nav-key\"",
         );
         assert!(with.contains("rscBinaryKey: \"nav-key\""));
     }
