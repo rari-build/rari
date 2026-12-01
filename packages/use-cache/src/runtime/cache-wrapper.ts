@@ -1,4 +1,5 @@
 import type { TestStorageBackend } from './storage/test'
+import type { CacheStorage, CacheStorageEntry } from './storage/types'
 import { createHash } from 'node:crypto'
 import { cacheLife, cacheTag, revalidatePath, revalidateTag, updateTag } from './api/cache-api'
 import { connection } from './api/connection'
@@ -90,11 +91,19 @@ export function $$cache__<Args extends unknown[]>(
       if (inflight) return inflight
     }
 
-    const storage =
+    const storage: CacheStorage =
       dynamic && (kind === 'default' || kind === 'remote') ? nullCacheStorage : getStorage(kind)
 
     const entryPromise = runWithCacheContext(async () => {
-      const cached = await storage.read(key)
+      let writeToken: string | undefined
+      let cached: CacheStorageEntry | null
+      if (storage.readForWrite) {
+        const result = await storage.readForWrite(key)
+        cached = result.entry
+        writeToken = result.writeToken
+      } else {
+        cached = await storage.read(key)
+      }
       if (cached !== null) return cached.value
 
       const value = await fn(...args)
@@ -102,6 +111,7 @@ export function $$cache__<Args extends unknown[]>(
       await storage.write(key, value, {
         ttlMs: cacheLifeToTtlMs(ctx.life),
         tags: ctx.tags,
+        writeToken,
       })
       registerPageCacheTags(...ctx.tags)
       return value

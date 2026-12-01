@@ -496,6 +496,9 @@ pub fn get_streaming_ops() -> Vec<OpDecl> {
         op_set_cookie(),
         op_delete_cookie(),
     ]
+    .into_iter()
+    .chain(super::shared_use_cache::ops())
+    .collect()
 }
 
 /// Sync try-send for Fizz chunks. Returns: `0` sent, `1` full (use async op), `2` disconnected.

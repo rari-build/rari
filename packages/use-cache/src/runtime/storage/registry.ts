@@ -1,9 +1,22 @@
 import type { CacheStorage } from './types'
+import { createHash } from 'node:crypto'
+import { hasSharedUseCacheOps } from '@/runtime/shared/deno-ops'
 import { MemoryCacheStorage } from './memory'
 import { createRedbCacheStorage, hasRedbOps } from './redb'
 import { createRedisCacheStorage, hasRedisOps } from './redis'
 import { getConfiguredRemoteHandler, getPrivateCachePartitionKey } from './remote-ops'
+import { SharedMemoryCacheStorage } from './shared-memory'
 import { getTestStorageBackend, TestCacheStorage } from './test'
+
+function createMemoryStorage(valuePrefix = ''): CacheStorage {
+  return hasSharedUseCacheOps()
+    ? new SharedMemoryCacheStorage(valuePrefix)
+    : new MemoryCacheStorage()
+}
+
+function privateValuePrefix(partition: string): string {
+  return `private:${createHash('sha256').update(partition, 'utf8').digest('hex')}:`
+}
 
 let memoryStorage: CacheStorage | undefined
 let redbStorage: CacheStorage | undefined
@@ -14,12 +27,12 @@ const backends = {
   test: (): CacheStorage => new TestCacheStorage(),
   redb: (): CacheStorage => (redbStorage ??= createRedbCacheStorage()),
   redis: (): CacheStorage => (redisStorage ??= createRedisCacheStorage()),
-  memory: (): CacheStorage => (memoryStorage ??= new MemoryCacheStorage()),
+  memory: (): CacheStorage => (memoryStorage ??= createMemoryStorage()),
   private: (): CacheStorage => {
     const partition = getPrivateCachePartitionKey()
     let storage = privateStorageByPartition.get(partition)
     if (!storage) {
-      storage = new MemoryCacheStorage()
+      storage = createMemoryStorage(privateValuePrefix(partition))
       privateStorageByPartition.set(partition, storage)
     }
 

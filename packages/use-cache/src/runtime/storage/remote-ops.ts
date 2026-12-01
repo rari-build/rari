@@ -1,25 +1,7 @@
 import type { CacheStorage, CacheWriteOptions } from './types'
 import { registerUseCacheEntryTags } from '@/runtime/invalidation/cache-tag-registry'
+import { getDenoCoreOp } from '@/runtime/shared/deno-ops'
 import { getRariGlobal } from '@/runtime/shared/rari-global'
-
-type CacheOpFn = ((...args: readonly unknown[]) => unknown) | undefined
-
-function getDenoCoreOp(name: string): CacheOpFn {
-  const deno: unknown = Reflect.get(globalThis, 'Deno')
-  if (typeof deno !== 'object' || deno === null) return undefined
-
-  const core: unknown = Reflect.get(deno, 'core')
-  if (typeof core !== 'object' || core === null) return undefined
-
-  const ops: unknown = Reflect.get(core, 'ops')
-  if (typeof ops !== 'object' || ops === null) return undefined
-
-  const fn: unknown = Reflect.get(ops, name)
-  if (typeof fn !== 'function') return undefined
-
-  const cacheOp: CacheOpFn = (...args: readonly unknown[]) => Reflect.apply(fn, undefined, args)
-  return cacheOp
-}
 
 export interface RemoteCacheOps {
   readonly get: string

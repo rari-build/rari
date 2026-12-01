@@ -153,6 +153,10 @@ impl LayoutHtmlCache {
     }
 
     pub async fn get(&self, key: u64) -> Option<String> {
+        self.get_with_tags(key).await.map(|(html, _)| html)
+    }
+
+    pub async fn get_with_tags(&self, key: u64) -> Option<(String, Vec<String>)> {
         let ns_key = Self::namespaced(key);
         let bytes = match self.handler.get(&ns_key).await {
             Ok(Some(b)) => b,
@@ -162,8 +166,10 @@ impl LayoutHtmlCache {
                 return None;
             }
         };
-        match String::from_utf8(bytes) {
-            Ok(s) => Some(s),
+        let newline = bytes.iter().position(|&b| b == b'\n')?;
+        let tags: Vec<String> = serde_json::from_slice(&bytes[..newline]).ok()?;
+        match String::from_utf8(bytes[newline + 1..].to_vec()) {
+            Ok(html) => Some((html, tags)),
             Err(e) => {
                 tracing::debug!(key = %ns_key, error = %e, "layout cache value not valid utf-8");
                 None
@@ -193,9 +199,10 @@ impl LayoutHtmlCache {
             // max-age=0: the entry would be born expired; skip the write.
             return Ok(());
         }
-        self.handler
-            .set_with_tags(&Self::namespaced(key), html.into_bytes(), ttl_secs, tags)
-            .await?;
+        let mut value = serde_json::to_vec(tags).unwrap_or_else(|_| b"[]".to_vec());
+        value.push(b'\n');
+        value.extend_from_slice(html.as_bytes());
+        self.handler.set_with_tags(&Self::namespaced(key), value, ttl_secs, tags).await?;
         Ok(())
     }
 
@@ -592,6 +599,7 @@ impl LayoutRenderer {
 
         let runtime = self.rsc_runtime().await?;
 
+        let recorder = request_context.clone();
         let result = if let Some(ctx) = request_context {
             runtime
                 .with_request_context(ctx, move |rt| async move {
@@ -608,7 +616,19 @@ impl LayoutRenderer {
             }
         };
         let binary = rsc_binary.take();
-        Self::nav_payload_from_result(result?, binary)
+        let result = result?;
+        if let Some(ctx) = recorder.as_deref() {
+            let is_dynamic = result.get("is_dynamic").and_then(Value::as_bool).unwrap_or(true);
+            let cache_tags = result
+                .get("page_cache_tags")
+                .and_then(Value::as_array)
+                .map(|tags| {
+                    tags.iter().filter_map(|tag| tag.as_str().map(str::to_string)).collect()
+                })
+                .unwrap_or_default();
+            ctx.record_render(is_dynamic, cache_tags);
+        }
+        Self::nav_payload_from_result(result, binary)
     }
 
     pub async fn compose_route_for_action_refresh(
@@ -717,8 +737,11 @@ impl LayoutRenderer {
 
         if layout_cache_enabled
             && !return_rsc_on_fallback
-            && let Some(cached_html) = self.html_cache.get(cache_key).await
+            && let Some((cached_html, cache_tags)) = self.html_cache.get_with_tags(cache_key).await
         {
+            if let Some(ctx) = request_context.as_deref() {
+                ctx.record_render(false, cache_tags);
+            }
             return Ok(RenderResult::Static(cached_html));
         }
 
@@ -1234,6 +1257,9 @@ impl LayoutRenderer {
             };
 
             let (html, is_dynamic_render, page_cache_tags) = html;
+            if let Some(ctx) = request_context.as_deref() {
+                ctx.record_render(is_dynamic_render, page_cache_tags.clone());
+            }
 
             if layout_cache_enabled && route_match.not_found.is_none() && !is_dynamic_render {
                 let mut layout_cache_tags = page_cache_tags;
@@ -1595,6 +1621,25 @@ mod tests {
         // No max-age keeps the layer default.
         cache.insert_with_tags(3, "default".to_string(), &[], None).await.expect("insert");
         assert!(cache.get(3).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn test_layout_cache_keeps_tags_and_skips_old_entries() {
+        let handler = Arc::new(MemoryCacheHandler::default());
+        let cache = LayoutHtmlCache::with_ttl(Arc::clone(&handler) as Arc<_>, 3600);
+
+        let tags = vec!["posts".to_string(), "/blog".to_string()];
+        cache
+            .insert_with_tags(1, "<html>\nx</html>".to_string(), &tags, None)
+            .await
+            .expect("insert");
+        assert_eq!(cache.get_with_tags(1).await, Some(("<html>\nx</html>".to_string(), tags)));
+
+        handler
+            .set(&LayoutHtmlCache::namespaced(2), b"<!DOCTYPE html><html></html>".to_vec(), 60)
+            .await
+            .expect("set");
+        assert!(cache.get(2).await.is_none(), "an entry without tags is a miss");
     }
 
     #[tokio::test]

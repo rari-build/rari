@@ -5,13 +5,13 @@ pub mod warmup;
 
 pub use handler::*;
 
-use crate::server::ServerState;
+use crate::server::middleware::request_context::RequestContext;
 
-pub(crate) async fn merge_page_cache_tags(
-    state: &ServerState,
+pub(crate) fn merge_page_cache_tags(
     base_tags: Vec<String>,
+    request_context: &RequestContext,
 ) -> Vec<String> {
     let page_cache_tags =
-        { state.pipelines.runtime().collect_page_cache_tags().await.unwrap_or_default() };
+        request_context.render_cache_info().map(|info| info.cache_tags).unwrap_or_default();
     response::RouteCachePolicy::merge_cache_tags(base_tags, &page_cache_tags)
 }
