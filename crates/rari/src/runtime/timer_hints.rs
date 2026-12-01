@@ -182,7 +182,7 @@ mod tests {
     fn long_delays_and_excess_hints_are_left_to_tokio() {
         let hints = TimerHints { shared: Arc::new(Shared::default()), active: true };
         hints.hint(Duration::from_secs(5));
-        assert!(hints.shared.lock().deadlines.is_empty());
+        assert_eq!(hints.shared.lock().deadlines.len(), 0);
 
         for _ in 0..MAX_PENDING_HINTS + 10 {
             hints.hint(MAX_HINTED_DELAY);
@@ -194,7 +194,7 @@ mod tests {
     fn an_inactive_queue_ignores_hints() {
         let hints = TimerHints { shared: Arc::new(Shared::default()), active: false };
         hints.hint(Duration::from_millis(1));
-        assert!(hints.shared.lock().deadlines.is_empty());
+        assert_eq!(hints.shared.lock().deadlines.len(), 0);
     }
 
     #[test]

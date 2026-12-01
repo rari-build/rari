@@ -312,6 +312,12 @@ impl RariRuntime {
                                         }
                                     }
                                     () = time::sleep_until(time::Instant::from_std(deadline)) => {
+                                        if let Err(e) = pump_once(&mut js_runtime, "deadline pump").await {
+                                            eprintln!("[rari] Event loop error: {e}");
+                                            if is_runtime_restart_needed(&e) {
+                                                break;
+                                            }
+                                        }
                                         event_loop_busy = true;
                                     }
                                 }
