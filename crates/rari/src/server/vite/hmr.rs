@@ -13,6 +13,7 @@ use serde_json::Value;
 use tokio::{fs, time};
 
 use crate::{
+    error::RariError,
     rendering::base::run_with_renderer_result,
     rsc::extract_dependencies,
     server::{
@@ -498,9 +499,7 @@ async fn handle_reload_component(
                 Err(e) => {
                     tracing::error!("Failed to register component {}: {}", component_id, e);
                     registry.remove_component(&component_id);
-                    Err(rari_error::RariError::internal(format!(
-                        "Failed to register component: {e}"
-                    )))
+                    Err(RariError::internal(format!("Failed to register component: {e}")))
                 }
             }
         })

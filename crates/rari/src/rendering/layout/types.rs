@@ -1,9 +1,8 @@
 use bytes::Bytes;
-use rari_error::RariError;
 use rustc_hash::FxHashMap;
 use tokio::sync::mpsc::Receiver;
 
-use crate::server::routing::types::ParamValue;
+use crate::{error::RariError, server::routing::types::ParamValue};
 
 #[derive(Debug, Clone)]
 #[non_exhaustive]

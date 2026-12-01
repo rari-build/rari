@@ -8,7 +8,6 @@ use axum::{
     response::Response,
 };
 use bytes::Bytes;
-use rari_error::RariError;
 use tokio::{
     fs,
     sync::{
@@ -20,6 +19,7 @@ use tokio::{
 
 use super::cache::rsc_vary_header;
 use crate::{
+    error::RariError,
     rendering::{
         html_shell::RscHtmlRenderer,
         layout::{

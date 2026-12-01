@@ -13,7 +13,6 @@ use std::{
 use cow_utils::CowUtils;
 use futures::stream::{self, StreamExt};
 use image::{DynamicImage, imageops::FilterType};
-use rari_error::RariError;
 use reqwest::{Client, header::LOCATION, redirect::Policy};
 use tokio::{fs, io::AsyncReadExt, sync::Semaphore, task};
 use url::Url;
@@ -28,6 +27,7 @@ use super::{
     },
 };
 use crate::{
+    error::RariError,
     server::host::utils::path_validation::validate_safe_path,
     utils::{cast, float},
 };

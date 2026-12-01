@@ -17,7 +17,6 @@ use axum::{
     response::Response,
 };
 use futures_util::future::BoxFuture;
-use rari_error::RariError;
 use regex::Regex;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
@@ -25,6 +24,7 @@ use tokio::fs;
 use tower::{Layer, Service};
 
 use crate::{
+    error::RariError,
     runtime::JsExecutionRuntime,
     server::{config::Config, host::types::ServerState},
     utils::path::path_to_file_url,

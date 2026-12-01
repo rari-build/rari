@@ -9,7 +9,6 @@ use std::{
 };
 
 use parking_lot::RwLock;
-use rari_error::RariError;
 use serde_json::{Value, json};
 use tokio::{
     sync::{Mutex as AsyncMutex, Notify, mpsc},
@@ -19,7 +18,7 @@ use tokio::{
 
 use super::*;
 use crate::{
-    runtime::factory::interface::QueueStreamingScriptFuture,
+    error::RariError, runtime::factory::interface::QueueStreamingScriptFuture,
     server::middleware::request_context::RequestContext,
 };
 

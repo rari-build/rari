@@ -6,6 +6,7 @@ use std::{
 
 use clap::{Arg, ArgAction, Command};
 use rari::{
+    error::RariError,
     server::{
         Server,
         config::{Config, Mode},
@@ -13,7 +14,6 @@ use rari::{
     },
     telemetry,
 };
-use rari_error::RariError;
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
 use tokio::fs;
 use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};

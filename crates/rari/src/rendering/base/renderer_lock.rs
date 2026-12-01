@@ -7,10 +7,9 @@
 
 use std::{future::Future, sync::Arc};
 
-use rari_error::RariError;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
-use crate::RscRenderer;
+use crate::{RscRenderer, error::RariError};
 
 /// Run `f` with exclusive access to the renderer on a spawned task.
 ///

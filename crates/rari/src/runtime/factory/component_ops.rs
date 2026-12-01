@@ -1,10 +1,10 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cow_utils::CowUtils;
-use rari_error::RariError;
 use serde_json::Value;
 
 use super::interface::JsRuntimeInterface;
+use crate::error::RariError;
 
 fn escape_js_string(s: &str) -> String {
     s.cow_replace('\\', "\\\\")

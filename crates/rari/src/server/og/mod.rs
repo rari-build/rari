@@ -18,10 +18,12 @@ use axum::{
 };
 pub use cache::OgImageCache;
 pub use generator::{GeneratedOgImage, OgImageGenerator};
-use rari_error::RariError;
 pub use types::{OgImageEntry, OgImageParams, OgImageResult};
 
-use crate::server::{ServerState, config::Config, error_response};
+use crate::{
+    error::RariError,
+    server::{ServerState, config::Config, error_response},
+};
 
 pub async fn og_image_handler(
     State(state): State<ServerState>,

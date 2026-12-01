@@ -12,7 +12,7 @@ Please read and follow our [Code of Conduct](./CODE_OF_CONDUCT.md) to ensure a w
 
 rari is a monorepo that consists of:
 
-- **Rust crates** (`crates/`) - runtime engine and native addons (`rari`, `rari_error`, `rari_use_cache`)
+- **Rust crates** (`crates/`) - runtime engine and native addons (`rari`, `rari_use_cache`)
 - **TypeScript/JavaScript packages** (`packages/`) - framework, CLI, lint, deploy, use-cache, platform binaries
 - **Tests** (`test/`) - Vitest unit/integration fixtures and Playwright e2e
 - **Examples** (`examples/`) - sample applications
@@ -25,7 +25,7 @@ Keep Rust and JS names aligned in meaning, but follow each ecosystem’s casing:
 
 | Layer                                                          | Convention                      | Examples                                                       |
 | -------------------------------------------------------------- | ------------------------------- | -------------------------------------------------------------- |
-| **Rust crates / modules / paths**                              | `snake_case`                    | `rari_use_cache`, `rari_error`                                 |
+| **Rust crates / modules / paths**                              | `snake_case`                    | `rari_use_cache`, `rari_ast`                                   |
 | **Tools under `tools/`**                                       | `kebab-case`                    | `tools/prepare-binaries`, `tools/release`                      |
 | **JS/TS packages / npm names / directories under `packages/`** | `kebab-case`                    | `@rari/use-cache`, `create-rari-app`, `use-cache-darwin-arm64` |
 | **Paired crate ↔ package**                                     | Same words, different separator | crate `rari_use_cache` ↔ package `@rari/use-cache`             |
@@ -90,7 +90,6 @@ rari/
 ├── .github/                 # Workflows, actions, PR/release templates
 ├── crates/                  # Rust crates
 │   ├── rari/                # Main runtime
-│   ├── rari_error/          # Shared error types
 │   └── rari_use_cache/      # Native 'use cache' transform addon
 ├── packages/                # JS/TS packages
 │   ├── rari/                # Main framework package
@@ -440,7 +439,7 @@ Prefer a concrete subsystem over a vague umbrella:
 - **ci** / **release** / **release-notes** / **dependencies**
 - **docs** / **examples** / **web**
 
-Use the package or crate name when it helps (`use-cache`, `rari_error`), still matching that ecosystem’s casing in prose if you mention paths.
+Use the package or crate name when it helps (`use-cache`, `rari_use_cache`), still matching that ecosystem’s casing in prose if you mention paths.
 
 ### Examples
 

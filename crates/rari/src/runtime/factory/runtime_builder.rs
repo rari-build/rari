@@ -6,11 +6,11 @@ use std::{
 
 use cow_utils::CowUtils;
 use deno_core::{Extension, JsRuntime, RuntimeOptions};
-use rari_error::RariError;
 use rari_runtime::BootstrapOptions;
 use rustc_hash::FxHashMap;
 
 use crate::{
+    error::RariError,
     runtime::{
         ext,
         factory::{

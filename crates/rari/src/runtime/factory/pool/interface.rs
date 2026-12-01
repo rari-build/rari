@@ -4,7 +4,6 @@ use std::{
 };
 
 use futures::future::join_all;
-use rari_error::RariError;
 use serde_json::Value;
 use tokio::{
     sync::mpsc::{UnboundedReceiver, unbounded_channel},
@@ -12,6 +11,7 @@ use tokio::{
 };
 
 use super::JsRuntimePool;
+use crate::error::RariError;
 
 fn pool_unavailable_error() -> RariError {
     RariError::js_runtime("No healthy JS runtime available in pool".to_string())

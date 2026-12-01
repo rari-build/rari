@@ -4,8 +4,9 @@ use axum::{
     body::Body,
     http::{Response, StatusCode},
 };
-use rari_error::RariError;
 use serde::{Deserialize, Serialize};
+
+use crate::error::RariError;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]

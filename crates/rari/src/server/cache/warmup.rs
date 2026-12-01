@@ -8,11 +8,11 @@ use std::{
 
 use axum::http::HeaderMap;
 use futures::stream::{self, StreamExt};
-use rari_error::RariError;
 use rustc_hash::FxHashMap;
 use tokio::sync::{Mutex, OnceCell};
 
 use crate::{
+    error::RariError,
     rendering::layout::{
         ChunkedContentType, LayoutRenderContext, LayoutRenderer, drain_chunked_stream,
         types::RenderResult,

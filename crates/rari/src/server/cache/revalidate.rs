@@ -1,8 +1,7 @@
 use std::sync::Arc;
 
-use rari_error::RariError;
-
 use crate::{
+    error::RariError,
     rendering::base::RenderPipelines,
     runtime::factory::JsRuntimeInterface,
     server::{ServerState, cache::response},

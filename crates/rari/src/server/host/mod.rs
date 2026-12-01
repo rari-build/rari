@@ -18,7 +18,6 @@ use axum::{
     serve::ListenerExt,
 };
 use colored::Colorize;
-use rari_error::RariError;
 use tokio::{fs, net::TcpListener, sync::Mutex};
 use tower_http::{
     compression::{CompressionLayer, Predicate},
@@ -28,6 +27,7 @@ use types::{FallbackHtmlCache, ServerState};
 
 use crate::{
     RscHtmlRenderer, RscRenderer,
+    error::RariError,
     rendering::{base::ResourceLimits, layout::LayoutRenderer},
     runtime::JsExecutionRuntime,
     server::{

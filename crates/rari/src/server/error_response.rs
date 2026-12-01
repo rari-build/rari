@@ -8,7 +8,8 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use rari_error::RariError;
+
+use crate::error::RariError;
 
 /// Map a [`RariError`] to an Axum [`StatusCode`].
 #[must_use]

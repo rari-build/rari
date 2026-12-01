@@ -8,11 +8,12 @@ use std::{
 
 use cow_utils::CowUtils;
 use parking_lot::Mutex;
-use rari_error::RariError;
 use regex::Regex;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
+
+use crate::error::RariError;
 
 pub type DependencyList = SmallVec<[String; 4]>;
 

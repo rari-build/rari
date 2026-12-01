@@ -4,9 +4,10 @@ use std::{
 };
 
 use cow_utils::CowUtils;
-use rari_error::RariError;
 use tokio::fs;
 use url::Url;
+
+use crate::error::RariError;
 
 fn is_safe_single_path_component(component: &str) -> bool {
     !component.is_empty()
