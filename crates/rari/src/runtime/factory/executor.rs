@@ -13,8 +13,8 @@ use crate::{
                 create_already_evaluated_response, create_already_loaded_response,
             },
             v8::{
-                is_promise, run_event_loop_until_settled, run_event_loop_with_error_handling,
-                v8_to_json,
+                self as v8_utils, is_promise, run_event_loop_until_settled,
+                run_event_loop_with_error_handling, v8_to_json,
             },
         },
         module_loader::RariModuleLoader,
@@ -100,6 +100,7 @@ pub fn start_streaming_script(
     script_name: &str,
     script_code: &str,
     stream_id: &str,
+    request_id: Option<&str>,
     chunk_sender: mpsc::Sender<Result<Vec<u8>, RariError>>,
 ) -> Result<String, RariError> {
     {
@@ -123,6 +124,11 @@ pub fn start_streaming_script(
             let _ = stream_state.take_sender(stream_id);
         }
     };
+
+    if let Err(e) = v8_utils::set_stream_id_globals(runtime, stream_id, request_id) {
+        cleanup_sender(runtime);
+        return Err(e);
+    }
 
     let v8_val = match runtime.execute_script(script_name.to_string(), script_code.to_string()) {
         Ok(val) => val,
@@ -151,38 +157,10 @@ pub fn start_streaming_script(
         return Err(e);
     }
 
-    let setup = format!(
-        r"(function() {{
-            if (!globalThis['~rari_concurrent']) globalThis['~rari_concurrent'] = {{}};
-            const val = globalThis['{slot_key}'];
-            const settle = function(ok, error) {{
-                Deno.core.ops.op_stream_promise_settled('{stream_id}', ok, error);
-            }};
-            if (val && typeof val.then === 'function') {{
-                globalThis['~rari_concurrent']['{slot_key}'] = {{ done: false, result: null, error: null }};
-                val.then(function(r) {{
-                    globalThis['~rari_concurrent']['{slot_key}'] = {{ done: true, result: r, error: null }};
-                    settle(true, '');
-                }}).catch(function(e) {{
-                    globalThis['~rari_concurrent']['{slot_key}'] = {{ done: true, result: null, error: String(e) }};
-                    settle(false, String(e));
-                }});
-            }} else {{
-                globalThis['~rari_concurrent']['{slot_key}'] = {{ done: true, result: val, error: null }};
-                settle(true, '');
-            }}
-        }})()"
-    );
-
-    if let Err(e) = runtime.execute_script(format!("setup_stream_{slot_key}"), setup) {
-        let cleanup = format!(
-            "delete globalThis['{slot_key}']; delete globalThis['~rari_concurrent']['{slot_key}']"
-        );
-        let _ = runtime.execute_script(format!("cleanup_stream_setup_{slot_key}"), cleanup);
+    if let Err(e) = v8_utils::setup_stream_slot(runtime, &slot_key, stream_id) {
+        v8_utils::cleanup_stream_slot(runtime, &slot_key);
         cleanup_sender(runtime);
-        return Err(RariError::internal(format!(
-            "Failed to setup streaming concurrent tracking: {e}"
-        )));
+        return Err(e);
     }
 
     Ok(slot_key)

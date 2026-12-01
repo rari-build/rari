@@ -20,14 +20,45 @@ internals.__nodeBootstrapArgs = {
 }
 
 const rari = (g['~rari'] ??= {})
-const requestStorage = (rari.requestStorage ??= new AsyncLocalStorage<{
+
+interface RariRequestStore {
   requestId: string
   streamId?: string
   capturedElement?: unknown
-}>())
-rari.currentRequestId = () => {
-  const store = requestStorage.getStore()
-  if (store && typeof store === 'object' && store.requestId != null) return store.requestId
-
-  return ''
+  state?: Record<string, unknown>
 }
+
+const requestStorage = new AsyncLocalStorage<RariRequestStore>()
+rari.requestStorage = requestStorage
+rari.currentRequestId = () => requestStorage.getStore()?.requestId ?? ''
+
+const REQUEST_SCOPED_KEYS = [
+  'capturedElement',
+  'blockingHeadScriptsHtml',
+  'useCacheDynamicDepth',
+  'pageCacheTags',
+  'actionPostUrl',
+  'isActionRefreshCompose',
+  'actionRefreshElement',
+  'actionRefreshSearch',
+] as const
+
+for (const key of REQUEST_SCOPED_KEYS) {
+  let shared: unknown = Reflect.get(rari, key)
+  Object.defineProperty(rari, key, {
+    configurable: false,
+    enumerable: true,
+    get() {
+      const state = requestStorage.getStore()?.state
+      return state ? state[key] : shared
+    },
+    set(value: unknown) {
+      const state = requestStorage.getStore()?.state
+      if (state) state[key] = value
+      else shared = value
+    },
+  })
+}
+
+rari.runInRequest = (requestId: string, run: () => unknown) =>
+  requestStorage.run({ requestId, state: {} }, run)

@@ -307,6 +307,27 @@ pub fn op_rari_put_rsc_binary(#[string] key: &str, #[buffer] bytes: &[u8]) {
     put_rsc_binary(key, bytes);
 }
 
+pub fn static_html_slot_key(request_id: &str) -> String {
+    format!("static-html:{request_id}")
+}
+
+#[op2]
+#[string]
+pub fn op_rari_take_route_data(state: &OpState, #[string] request_id: &str) -> Option<String> {
+    resolve_request_context(state, Some(request_id))?.take_route_data()
+}
+
+#[op2(fast)]
+pub fn op_rari_put_static_html(
+    state: &OpState,
+    #[string] request_id: &str,
+    #[buffer] bytes: &[u8],
+) {
+    if let Some(ctx) = resolve_request_context(state, Some(request_id)) {
+        put_rsc_binary(&static_html_slot_key(ctx.request_id()), bytes);
+    }
+}
+
 /// The slot a composition stores its binary RSC payload in. Dropping the slot
 /// removes any stored bytes, so a request that is cancelled mid-render (its
 /// future dropped) leaves nothing behind.
@@ -316,7 +337,10 @@ pub struct RscBinarySlot {
 
 impl RscBinarySlot {
     pub fn new() -> Self {
-        let key = uuid::Uuid::new_v4().to_string();
+        Self::with_key(uuid::Uuid::new_v4().to_string())
+    }
+
+    pub fn with_key(key: String) -> Self {
         RSC_BINARY_LIVE_SLOTS.insert(key.clone());
         Self { key }
     }
@@ -365,6 +389,15 @@ mod rsc_binary_tests {
         slot.put_for_test(&[1, 2, 3]);
         assert_eq!(slot.take(), Some(vec![1, 2, 3]));
         assert!(slot.take().is_none());
+    }
+
+    #[test]
+    fn static_html_slot_receives_bytes_stored_under_its_request() {
+        let slot = RscBinarySlot::with_key(static_html_slot_key("request-a"));
+        put_rsc_binary(&static_html_slot_key("request-b"), &[2]);
+        assert!(slot.take().is_none());
+        put_rsc_binary(&static_html_slot_key("request-a"), &[1]);
+        assert_eq!(slot.take(), Some(vec![1]));
     }
 
     #[test]
@@ -480,6 +513,8 @@ pub fn get_streaming_ops() -> Vec<OpDecl> {
     vec![
         op_rari_has_node_modules_dir(),
         op_rari_put_rsc_binary(),
+        op_rari_put_static_html(),
+        op_rari_take_route_data(),
         op_main_module(),
         op_ppid(),
         op_send_chunk_to_rust(),
@@ -498,6 +533,7 @@ pub fn get_streaming_ops() -> Vec<OpDecl> {
     ]
     .into_iter()
     .chain(super::shared_use_cache::ops())
+    .chain([super::timer_hints::op_rari_timer_hint()])
     .collect()
 }
 

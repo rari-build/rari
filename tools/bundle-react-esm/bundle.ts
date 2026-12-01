@@ -56,6 +56,32 @@ interface BundleEntry {
   readonly patchCjsSource?: (source: string) => string
 }
 
+const NODE_BUILTINS_SHIM = 'ext:rari/react/vendor/react-dom-server-node-builtins.js'
+
+function createNodeBuiltinsShimSource(): string {
+  return `import { core } from 'ext:core/mod.js';
+
+const loadAsyncHooks = core.createLazyLoader('node:async_hooks');
+const loadCrypto = core.createLazyLoader('node:crypto');
+const loadStream = core.createLazyLoader('node:stream');
+
+export const TextEncoder = globalThis.TextEncoder;
+
+export const AsyncLocalStorage =
+  globalThis['~rari']?.requestStorage?.constructor ?? loadAsyncHooks().AsyncLocalStorage;
+
+export function createHash(...args) {
+  return loadCrypto().createHash(...args);
+}
+
+export class Readable {
+  constructor(...args) {
+    return new (loadStream().Readable)(...args);
+  }
+}
+`
+}
+
 function createReactDomShimSource(): string {
   // Must match react-dom.production.js Internals so Flight Hint (`H`) rows and
   // react-dom-server can share one `.d` dispatcher.
@@ -306,6 +332,24 @@ const entries: BundleEntry[] = [
     },
   },
   {
+    name: 'react-dom-server-node',
+    cjsFile: resolveReactCjs('react-dom', 'react-dom-server.node'),
+    namedExports: ['renderToPipeableStream', 'renderToReadableStream', 'version'],
+    externals: {
+      'react': 'ext:rari/react/vendor/react.js',
+      'react-dom': 'ext:rari/react/vendor/react-dom.js',
+      'util': NODE_BUILTINS_SHIM,
+      'crypto': NODE_BUILTINS_SHIM,
+      'async_hooks': NODE_BUILTINS_SHIM,
+      'stream': NODE_BUILTINS_SHIM,
+    },
+  },
+  {
+    name: 'react-dom-server-node-builtins',
+    source: createNodeBuiltinsShimSource(),
+    shimDescription: 'Lazy Node built-ins for the react-dom-server Node build',
+  },
+  {
     name: 'react-dom',
     source: createReactDomShimSource(),
     shimDescription: 'SSR shim for bare react-dom imports from client components',
@@ -341,9 +385,11 @@ globalThis.__rari_rsc_require__.u = function(chunkId) {
   },
   {
     name: 'react-server-dom-webpack-server',
-    cjsFile: resolveReactCjs('react-server-dom-webpack', 'react-server-dom-webpack-server.browser'),
+    cjsFile: resolveReactCjs('react-server-dom-webpack', 'react-server-dom-webpack-server.node'),
     namedExports: [
+      'renderToPipeableStream',
       'renderToReadableStream',
+      'createTemporaryReferenceSet',
       'decodeReply',
       'decodeAction',
       'decodeFormState',
@@ -362,9 +408,12 @@ globalThis.__rari_rsc_require__ = function(id) {
   return ssrModules[id] || {};
 };
 `,
-    // Use react-server build for Flight server (it needs the react-server export condition)
     externals: {
       react: 'ext:rari/react/vendor/react-server.js',
+      util: NODE_BUILTINS_SHIM,
+      crypto: NODE_BUILTINS_SHIM,
+      async_hooks: NODE_BUILTINS_SHIM,
+      stream: NODE_BUILTINS_SHIM,
     },
   },
 ]

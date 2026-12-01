@@ -202,6 +202,7 @@ pub struct RenderCacheInfo {
 
 pub struct RequestContext {
     render_cache_info: Mutex<Option<RenderCacheInfo>>,
+    route_data: Mutex<Option<String>>,
     fetch_cache: Arc<GlobalFetchCache>,
     in_flight_fetches: InFlightFetches,
     request_id: String,
@@ -220,6 +221,7 @@ impl RequestContext {
     pub fn new(route_path: String) -> Self {
         Self {
             render_cache_info: Mutex::new(None),
+            route_data: Mutex::new(None),
             fetch_cache: global_fetch_cache(),
             in_flight_fetches: global_in_flight_fetches(),
             request_id: Uuid::new_v4().to_string(),
@@ -269,6 +271,14 @@ impl RequestContext {
 
     pub fn record_render(&self, is_dynamic: bool, cache_tags: Vec<String>) {
         *self.render_cache_info.lock() = Some(RenderCacheInfo { is_dynamic, cache_tags });
+    }
+
+    pub fn set_route_data(&self, data: String) {
+        *self.route_data.lock() = Some(data);
+    }
+
+    pub fn take_route_data(&self) -> Option<String> {
+        self.route_data.lock().take()
     }
 
     pub fn render_cache_info(&self) -> Option<RenderCacheInfo> {

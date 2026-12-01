@@ -1,10 +1,13 @@
 #![expect(clippy::missing_errors_doc)]
 
-use std::{future::Future, pin::Pin, sync::Arc};
+use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use bytes::Bytes;
 use serde_json::Value;
-use tokio::sync::{mpsc, oneshot};
+use tokio::{
+    sync::{mpsc, oneshot},
+    time,
+};
 use uuid::Uuid;
 
 use super::{
@@ -25,7 +28,7 @@ use crate::{
     },
     runtime::{
         JsExecutionRuntime,
-        factory::{JsRuntimeInterface, StreamingSlotGuard},
+        factory::{JsRuntimeInterface, PooledRuntime, StreamingSlotGuard},
         ops::{self as runtime_ops},
     },
     server::{
@@ -43,13 +46,7 @@ use crate::{
 };
 
 const LAYOUT_KEY_PREFIX: &str = "layout:";
-
-fn take_string(result: &mut Value, key: &str) -> Option<String> {
-    match result.get_mut(key).map(Value::take) {
-        Some(Value::String(value)) => Some(value),
-        _ => None,
-    }
-}
+const COMPOSITION_TIMEOUT_GRACE: Duration = Duration::from_secs(1);
 
 #[must_use]
 pub fn is_rari_page_not_found(err: &RariError) -> bool {
@@ -106,6 +103,29 @@ const FIZZ_CHUNK_PUMP_HELPER: &str = r"
                             }
                         }
 ";
+
+const ROUTE_DATA_FROM_REQUEST: &str = "JSON.parse(Deno.core.ops.op_rari_take_route_data(globalThis['~rari']?.currentRequestId?.() ?? '') ?? 'null')";
+
+pub struct ComposedRoute {
+    body: String,
+    data: String,
+}
+
+impl ComposedRoute {
+    pub fn inline(&self) -> String {
+        format!("((__rariRoute) => ({}))({})", self.body, self.data)
+    }
+
+    pub fn for_request(&self, request_context: Option<&RequestContext>) -> String {
+        match request_context {
+            Some(ctx) => {
+                ctx.set_route_data(self.data.clone());
+                format!("((__rariRoute) => ({}))({ROUTE_DATA_FROM_REQUEST})", self.body)
+            }
+            None => self.inline(),
+        }
+    }
+}
 
 enum RscNavPayload {
     Binary(Vec<u8>),
@@ -216,24 +236,32 @@ impl LayoutHtmlCache {
     }
 }
 
-fn wrap_streaming_script(request_id: Option<&str>, stream_id: &str, script: &str) -> String {
-    let request_id_json = serde_json::to_string(request_id.unwrap_or(stream_id))
-        .unwrap_or_else(|_| "\"\"".to_string());
-    let stream_id_json = serde_json::to_string(stream_id).unwrap_or_else(|_| "\"\"".to_string());
+fn wrap_streaming_script(script: &str) -> String {
     format!(
         r"(async function() {{
-            const __RARI_REQUEST_ID__ = {request_id_json};
-            const __RARI_STREAM_ID__ = {stream_id_json};
+            const __RARI_STREAM_ID__ = globalThis['~rari_stream_id'];
+            const __RARI_REQUEST_ID__ = globalThis['~rari_stream_request_id'];
+            delete globalThis['~rari_stream_id'];
+            delete globalThis['~rari_stream_request_id'];
             const storage = globalThis['~rari']?.requestStorage;
             const body = async () => await ({script});
             if (storage && typeof storage.run === 'function') {{
                 return await storage.run(
-                    {{ requestId: __RARI_REQUEST_ID__, streamId: __RARI_STREAM_ID__ }},
+                    {{ ...storage.getStore(), requestId: __RARI_REQUEST_ID__, streamId: __RARI_STREAM_ID__ }},
                     body,
                 );
             }}
             return await body();
         }})()"
+    )
+}
+
+fn wrap_streaming_script_with_ids(stream_id: &str, script: &str) -> String {
+    let stream_id_json = serde_json::to_string(stream_id).unwrap_or_else(|_| "\"\"".to_string());
+    format!(
+        "(globalThis['~rari_stream_id'] = {stream_id_json}, \
+         globalThis['~rari_stream_request_id'] = {stream_id_json}, {})",
+        wrap_streaming_script(script)
     )
 }
 
@@ -288,7 +316,7 @@ async fn queue_streaming_script(
         return Err(e);
     }
 
-    let wrapped = wrap_streaming_script(request_id.as_deref(), &stream_id, &script);
+    let wrapped = wrap_streaming_script(&script);
     let completion = match handle
         .queue_script_for_streaming(
             stream_id,
@@ -320,6 +348,37 @@ async fn queue_streaming_script(
         completion
     };
     Ok((completion, stream_lease))
+}
+
+async fn run_stream_composition(
+    runtime: &JsExecutionRuntime,
+    handle: &PooledRuntime,
+    request_context: Option<&Arc<RequestContext>>,
+    check_name: String,
+    stream_id: &str,
+    check_script: &str,
+) -> Result<Value, RariError> {
+    let Some(context) = request_context else {
+        return handle
+            .execute_script(check_name, wrap_streaming_script_with_ids(stream_id, check_script))
+            .await;
+    };
+    let timeout = Duration::from_millis(handle.timeout_ms());
+    let composition = handle.runtime().execute_script_in_request(
+        Arc::clone(context),
+        check_name,
+        wrap_streaming_script(check_script),
+        Some(stream_id.to_string()),
+        timeout,
+    );
+    if let Ok(result) = time::timeout(timeout + COMPOSITION_TIMEOUT_GRACE, composition).await {
+        return result;
+    }
+    runtime.quarantine_if_runtime_matches(handle.idx(), handle.runtime());
+    Err(RariError::timeout(format!(
+        "Stream composition timed out after {} ms",
+        timeout.as_millis()
+    )))
 }
 
 /// Compose on the isolate before queueing the pump (RSC soft-nav needs notFound
@@ -355,13 +414,18 @@ async fn compose_then_queue_streaming_script(
         return Err(e);
     }
 
-    let check = wrap_streaming_script(
-        request_id.as_deref(),
-        &stream_id,
-        &stream_composition_check_script(&composition_script),
-    );
+    let check_script = stream_composition_check_script(&composition_script);
     let check_name = format!("{script_name}_compose");
-    let check_result = match handle.execute_script(check_name, check).await {
+    let check_run = run_stream_composition(
+        runtime,
+        &handle,
+        request_context.as_ref(),
+        check_name,
+        &stream_id,
+        &check_script,
+    )
+    .await;
+    let check_result = match check_run {
         Ok(result) => result,
         Err(e) => {
             if let Some(request_id) = request_id.as_deref() {
@@ -386,7 +450,7 @@ async fn compose_then_queue_streaming_script(
         return Err(err);
     }
 
-    let wrapped = wrap_streaming_script(request_id.as_deref(), &stream_id, &pump_script);
+    let wrapped = wrap_streaming_script(&pump_script);
     let completion = match handle
         .queue_script_for_streaming(
             stream_id,
@@ -592,10 +656,11 @@ impl LayoutRenderer {
             loading_component_id,
             loading_component_id.is_some(),
             false,
-            None,
+            false,
             true,
             Some(rsc_binary.key()),
-        )?;
+        )?
+        .for_request(request_context.as_deref());
 
         let runtime = self.rsc_runtime().await?;
 
@@ -649,15 +714,15 @@ impl LayoutRenderer {
             None
         };
 
-        let composition_script = Self::compose_route_script_with_stream(
+        let composition_script = Self::compose_route(
             route_match,
             context,
             loading_component_id.as_deref(),
             false,
             true,
-            None,
-            true,
-        )?;
+            false,
+        )?
+        .for_request(Some(&request_context));
 
         let set_search_script = format!(
             "globalThis['~rari'] = globalThis['~rari'] || {{}}; globalThis['~rari'].isActionRefreshCompose = true; globalThis['~rari'].actionRefreshSearch = {};",
@@ -698,7 +763,7 @@ impl LayoutRenderer {
             loading_component_id.as_deref(),
             false,
             true,
-            None,
+            false,
             true,
         )?;
 
@@ -766,15 +831,15 @@ impl LayoutRenderer {
                     mpsc::channel::<Result<Vec<u8>, RariError>>(128);
 
                 let stream_id = Uuid::new_v4().to_string();
-                let composition_script = Self::compose_route_script_with_stream(
+                let composition_script = Self::compose_route(
                     route_match,
                     context,
                     loading_component_id.as_deref(),
                     true,
                     true,
-                    Some(&stream_id),
                     true,
-                )?;
+                )?
+                .for_request(request_context.as_deref());
 
                 let pump_script = format!(
                     r"(async function() {{
@@ -923,16 +988,15 @@ impl LayoutRenderer {
                         let _ = meta_tx.send(metadata_to_json(fallback_metadata));
                     }
 
-                    let composition_script = match Self::compose_route_script_with_stream(
+                    let composition_script = match Self::compose_route(
                         &route_match,
                         &context,
                         loading_component_id.as_deref(),
                         true,
                         true,
-                        Some(&stream_id),
                         true,
                     ) {
-                        Ok(script) => script,
+                        Ok(composed) => composed.for_request(request_context_for_stream.as_deref()),
                         Err(e) => {
                             tracing::error!("Fizz streaming composition error: {e}");
                             runtime_ops::cancel_streaming_page_metadata(&stream_id);
@@ -1055,17 +1119,21 @@ impl LayoutRenderer {
             }
 
             let html = {
-                let composition_script = Self::compose_route_script(
+                let composition_script = Self::compose_route(
                     route_match,
                     context,
                     loading_component_id.as_deref(),
                     loading_component_id.is_some(),
                     true,
-                )?;
+                    false,
+                )?
+                .for_request(request_context.as_deref());
 
                 let route_match = route_match.clone();
                 let config = config.clone();
                 let request_context = request_context.clone();
+
+                let request_id = request_context.as_deref().map(|ctx| ctx.request_id().to_string());
 
                 let prepared = {
                     let composition_script = composition_script.clone();
@@ -1090,6 +1158,26 @@ impl LayoutRenderer {
 
                         let head_content_json = serde_json::to_string(&head_content)
                             .unwrap_or_else(|_| "\"\"".to_string());
+
+                        let (html_slot, put_html) = match request_id {
+                            Some(request_id) => (
+                                runtime_ops::RscBinarySlot::with_key(
+                                    runtime_ops::static_html_slot_key(&request_id),
+                                ),
+                                "Deno.core.ops.op_rari_put_static_html(globalThis['~rari'].currentRequestId(), html)"
+                                    .to_string(),
+                            ),
+                            None => {
+                                let slot = runtime_ops::RscBinarySlot::new();
+                                let key = serde_json::to_string(slot.key())
+                                    .unwrap_or_else(|_| "\"\"".to_string());
+                                let put = format!(
+                                    "Deno.core.ops.op_rari_put_rsc_binary({key}, html)"
+                                );
+                                (slot, put)
+                            }
+                        };
+                        let html_slot = Arc::new(html_slot);
 
                         let script = format!(
                             r"(async function() {{
@@ -1133,6 +1221,8 @@ impl LayoutRenderer {
                                 return {{ ok: false, notFound: true }};
                             }}
 
+                            {put_html};
+
                             const isDynamic = (globalThis['~rari']?.useCacheDynamicDepth ?? 0) > 0;
                             let pageCacheTags = [];
                             if (!isDynamic) {{
@@ -1145,7 +1235,7 @@ impl LayoutRenderer {
                                 pageCacheTags = [...tags];
                             }}
 
-                            return {{ ok: true, html, isDynamic, pageCacheTags }};
+                            return {{ ok: true, isDynamic, pageCacheTags }};
                         }} catch(e) {{
                             if (isNotFoundError(e) || caughtErrors.some(isNotFoundError)) {{
                                 return {{ ok: false, notFound: true }};
@@ -1160,6 +1250,7 @@ impl LayoutRenderer {
                             html_renderer,
                             css_links,
                             script,
+                            html_slot,
                             cache_template,
                             is_dev_mode,
                             vite_host,
@@ -1174,27 +1265,23 @@ impl LayoutRenderer {
                     html_renderer,
                     css_links,
                     script,
+                    html_slot,
                     cache_template,
                     is_dev_mode,
                     vite_host,
                     vite_port,
                 ) = prepared;
 
-                let render_static = {
-                    let script = script.clone();
+                let finish_static = {
                     let html_renderer = Arc::clone(&html_renderer);
                     let css_links = css_links.clone();
                     let vite_host = vite_host.clone();
-                    move |rt: Arc<dyn JsRuntimeInterface>| {
-                        let script = script.clone();
+                    move |result: Value| {
+                        let html_slot = Arc::clone(&html_slot);
                         let html_renderer = Arc::clone(&html_renderer);
                         let css_links = css_links.clone();
                         let vite_host = vite_host.clone();
                         async move {
-                            let mut result = rt
-                                .execute_script("static_document_render".to_string(), script)
-                                .await?;
-
                             if result.get("notFound").and_then(Value::as_bool).unwrap_or(false) {
                                 return Err(RariError::not_found("RARI_NOT_FOUND"));
                             }
@@ -1210,7 +1297,18 @@ impl LayoutRenderer {
                                 )));
                             }
 
-                            let html = take_string(&mut result, "html").unwrap_or_default();
+                            let html = html_slot
+                                .take()
+                                .map(|bytes| {
+                                    String::from_utf8(bytes).unwrap_or_else(|error| {
+                                        String::from_utf8_lossy(error.as_bytes()).into_owned()
+                                    })
+                                })
+                                .ok_or_else(|| {
+                                    RariError::internal(
+                                        "Static document render returned no HTML".to_string(),
+                                    )
+                                })?;
 
                             let assembled = html_renderer
                                 .assemble_document(
@@ -1248,12 +1346,28 @@ impl LayoutRenderer {
                     }
                 };
 
-                if let Some(ctx) = request_context {
-                    runtime.with_request_context(ctx, render_static).await?
-                } else {
-                    let handle = runtime.pick_runtime().await?;
-                    render_static(Arc::clone(handle.runtime())).await?
-                }
+                let script_name = "static_document_render".to_string();
+                let result = match request_context {
+                    Some(ctx) if ctx.action_form_state.is_none() => {
+                        runtime.execute_script_in_request(ctx, script_name, script).await?
+                    }
+                    Some(ctx) => {
+                        runtime
+                            .with_request_context(
+                                ctx,
+                                |rt: Arc<dyn JsRuntimeInterface>| async move {
+                                    rt.execute_script(script_name, script).await
+                                },
+                            )
+                            .await?
+                    }
+                    None => {
+                        let handle = runtime.pick_runtime().await?;
+                        handle.runtime().execute_script(script_name, script).await?
+                    }
+                };
+
+                finish_static(result).await?
             };
 
             let (html, is_dynamic_render, page_cache_tags) = html;
@@ -1344,18 +1458,39 @@ impl LayoutRenderer {
             loading_component_id,
             use_suspense,
             defer_rsc,
-            None,
+            false,
             true,
         )
     }
 
+    pub fn compose_route(
+        route_match: &AppRouteMatch,
+        context: &LayoutRenderContext,
+        loading_component_id: Option<&str>,
+        use_suspense: bool,
+        defer_rsc: bool,
+        capture_stream: bool,
+    ) -> Result<ComposedRoute, RariError> {
+        Self::compose_route_script_inner(
+            route_match,
+            context,
+            loading_component_id,
+            use_suspense,
+            defer_rsc,
+            capture_stream,
+            true,
+            None,
+        )
+    }
+
+    #[expect(clippy::fn_params_excessive_bools)]
     pub fn compose_route_script_with_stream(
         route_match: &AppRouteMatch,
         context: &LayoutRenderContext,
         loading_component_id: Option<&str>,
         use_suspense: bool,
         defer_rsc: bool,
-        capture_stream_id: Option<&str>,
+        capture_stream: bool,
         expand_root_layout: bool,
     ) -> Result<String, RariError> {
         Self::compose_route_script_inner(
@@ -1364,23 +1499,24 @@ impl LayoutRenderer {
             loading_component_id,
             use_suspense,
             defer_rsc,
-            capture_stream_id,
+            capture_stream,
             expand_root_layout,
             None,
         )
+        .map(|composed| composed.inline())
     }
 
-    #[expect(clippy::too_many_lines, clippy::too_many_arguments)]
+    #[expect(clippy::too_many_lines, clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
     fn compose_route_script_inner(
         route_match: &AppRouteMatch,
         context: &LayoutRenderContext,
         loading_component_id: Option<&str>,
         use_suspense: bool,
         defer_rsc: bool,
-        capture_stream_id: Option<&str>,
+        capture_stream: bool,
         expand_root_layout: bool,
         rsc_binary_key: Option<&str>,
-    ) -> Result<String, RariError> {
+    ) -> Result<ComposedRoute, RariError> {
         let page_props = utils::create_page_props(route_match, context).map_err(|e| {
             tracing::error!(
                 "Failed to create page props for route '{}': {}",
@@ -1393,7 +1529,7 @@ impl LayoutRenderer {
             ))
         })?;
 
-        let page_props_json = serde_json::to_string(&page_props).map_err(|e| {
+        let page_props_value = serde_json::to_value(&page_props).map_err(|e| {
             tracing::error!(
                 "Failed to serialize page props for route '{}': {}",
                 route_match.route.path,
@@ -1411,9 +1547,8 @@ impl LayoutRenderer {
             utils::create_component_id(&route_match.route.file_path)
         };
 
-        let pathname_json =
-            serde_json::to_string(&context.pathname).unwrap_or_else(|_| "\"/\"".to_string());
-        let template_key_json = utils::template_key_json(context);
+        let template_key: Value =
+            serde_json::from_str(&utils::template_key_json(context)).unwrap_or(Value::Null);
 
         let page_render_script = if route_match.not_found.is_some() {
             let page_component_id_json =
@@ -1423,7 +1558,7 @@ impl LayoutRenderer {
                 const pageElement = globalThis['~rari'].createPageElement({{
                     pageComponentId: {page_component_id_json},
                     pageProps: {{}},
-                    pageKey: {template_key_json},
+                    pageKey: __rariRoute.templateKey,
                 }});
                 timings.pageRender = performance.now() - startPageRender;
                 "
@@ -1444,8 +1579,8 @@ impl LayoutRenderer {
                 r"
                 const pageElement = globalThis['~rari'].createPageElement({{
                     pageComponentId: {page_component_id_json},
-                    pageProps: {page_props_json},
-                    pageKey: {template_key_json},
+                    pageProps: __rariRoute.pageProps,
+                    pageKey: __rariRoute.templateKey,
                     loadingComponentId: {loading_id_json},
                     useSuspense: {use_suspense_js},
                     routeFilePath: {route_file_json},
@@ -1461,8 +1596,8 @@ impl LayoutRenderer {
                 r"
                 const pageElement = globalThis['~rari'].createPageElement({{
                     pageComponentId: {page_component_id_json},
-                    pageProps: {page_props_json},
-                    pageKey: {template_key_json},
+                    pageProps: __rariRoute.pageProps,
+                    pageKey: __rariRoute.templateKey,
                 }});
                 timings.pageRender = performance.now() - startPageRender;
                 "
@@ -1470,8 +1605,6 @@ impl LayoutRenderer {
         };
         let action_post_url =
             utils::format_action_post_url(&context.pathname, &context.search_params);
-        let action_post_url_json =
-            serde_json::to_string(&action_post_url).unwrap_or_else(|_| "\"/\"".to_string());
 
         let layouts: Vec<LayoutInfo> = route_match
             .layouts
@@ -1498,36 +1631,46 @@ impl LayoutRenderer {
             ErrorBoundaryInfo { component_id, file_path: error.file_path.clone() }
         });
 
-        let metadata_json = context
+        let metadata = context
             .metadata
             .as_ref()
             .and_then(|m| {
-                serde_json::to_string(m)
+                serde_json::to_value(m)
                     .map_err(|e| {
                         tracing::debug!("Failed to serialize metadata: {}", e);
                         e
                     })
                     .ok()
             })
-            .unwrap_or_else(|| "{}".to_string());
+            .unwrap_or_else(|| serde_json::json!({}));
 
-        let script = RouteComposer::format_compose_route_with_binary_key(
+        let body = RouteComposer::format_compose_route_with_binary_key(
             &page_render_script,
             &layouts,
             &templates,
-            &pathname_json,
-            &template_key_json,
+            "__rariRoute.pathname",
+            "__rariRoute.templateKey",
             error_boundary.as_ref(),
-            &metadata_json,
+            "__rariRoute.metadata",
             defer_rsc,
-            &action_post_url_json,
-            capture_stream_id,
+            "__rariRoute.actionPostUrl",
+            capture_stream,
             expand_root_layout,
-            &context.reuse_layout_paths,
-            rsc_binary_key,
+            "__rariRoute.reuseLayoutPaths",
+            "__rariRoute.rscBinaryKey",
         );
 
-        Ok(script)
+        let data = serde_json::json!({
+            "pageProps": page_props_value,
+            "pathname": context.pathname,
+            "templateKey": template_key,
+            "metadata": metadata,
+            "actionPostUrl": action_post_url,
+            "reuseLayoutPaths": context.reuse_layout_paths,
+            "rscBinaryKey": rsc_binary_key,
+        });
+
+        Ok(ComposedRoute { body, data: data.to_string() })
     }
 }
 

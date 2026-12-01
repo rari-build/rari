@@ -259,6 +259,24 @@ async fn pool_size_one_picks_always_index_zero() -> Result<(), RariError> {
 }
 
 #[tokio::test]
+async fn quarantine_only_touches_the_slot_still_holding_that_runtime() -> Result<(), RariError> {
+    let (pool, _counters) = build_pool_with_counters(2);
+    let installed =
+        pool.runtime_at(0).ok_or_else(|| RariError::internal("slot 0 missing".to_string()))?;
+    let replaced: Arc<dyn JsRuntimeInterface> =
+        Arc::new(CountingRuntime::new(Arc::new(AtomicUsize::new(0))));
+
+    pool.quarantine_if_runtime_matches(1, &replaced);
+    assert!(pool.is_healthy(1));
+    assert!(!pool.needs_rebuild(1));
+
+    pool.quarantine_if_runtime_matches(0, &installed);
+    assert!(!pool.is_healthy(0));
+    assert!(pool.needs_rebuild(0));
+    Ok(())
+}
+
+#[tokio::test]
 async fn mark_unhealthy_changes_round_robin_distribution() -> Result<(), RariError> {
     let (pool, counters) = build_pool_with_counters(3);
 

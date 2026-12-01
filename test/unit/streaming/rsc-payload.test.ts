@@ -19,17 +19,17 @@ const source = ['stream_utils.ts', 'rsc_renderer.ts']
   .join('\n')
 
 function renderer(payload: Uint8Array): (element: unknown) => Promise<RscPayload> {
-  const sandbox: Record<string, unknown> = { TextDecoder, console }
+  const sandbox: Record<string, unknown> = { TextDecoder, TextEncoder, console }
   sandbox.g = sandbox
   sandbox['~reactServerRenderer'] = {
-    renderToReadableStream: () =>
-      new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(payload.subarray(0, 3))
-          controller.enqueue(payload.subarray(3))
-          controller.close()
-        },
-      }),
+    renderToPipeableStream: () => ({
+      pipe(destination: Readonly<{ write: (chunk: Uint8Array) => boolean; end: () => void }>) {
+        destination.write(payload.subarray(0, 3))
+        destination.write(payload.subarray(3))
+        destination.end()
+      },
+      abort() {},
+    }),
   }
   vm.runInNewContext(source, sandbox)
 

@@ -1,6 +1,6 @@
-async function readStreamToLastRscBinary(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+async function readStreamToLastRscBinary(source: Readonly<RariChunkSource>): Promise<Uint8Array> {
   const rari = (g['~rari'] ??= {})
-  const bytes = await readStreamToUint8Array(stream)
+  const bytes = await readChunksToUint8Array(source)
   rari.lastRscBinary = bytes
   return bytes
 }
@@ -10,19 +10,6 @@ async function encodeActionFlightResponse(
   refreshElement?: unknown,
   renderedSearch?: string,
 ): Promise<Uint8Array> {
-  const flightServer = g['~reactServerRenderer'] as
-    | {
-        renderToReadableStream?: (
-          element: unknown,
-          bundlerConfig: unknown,
-          options?: Readonly<{ onError?: (error: unknown) => void }>,
-        ) => Promise<ReadableStream<Uint8Array>>
-      }
-    | undefined
-
-  if (!flightServer?.renderToReadableStream)
-    throw new TypeError('Flight server renderer not loaded')
-
   const bundlerConfig = g['~rari']?.clientReferenceManifest ?? {}
   const refreshPayload =
     refreshElement != null && refreshElement !== ''
@@ -37,13 +24,13 @@ async function encodeActionFlightResponse(
     i: false,
   }
 
-  const stream = await flightServer.renderToReadableStream(payload, bundlerConfig, {
+  const source = rariRenderFlightChunks(payload, bundlerConfig, {
     onError(error: unknown) {
       console.error('[rari] Action flight encode error:', error)
     },
   })
 
-  return readStreamToLastRscBinary(stream)
+  return readStreamToLastRscBinary(source)
 }
 
 function withSkipRefreshMarker(result: unknown): unknown {

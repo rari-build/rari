@@ -19,6 +19,7 @@ use crate::{
         },
         module_loader::RariModuleLoader,
         ops::{self, StreamOpState},
+        timer_hints::TimerHints,
     },
     telemetry,
 };
@@ -68,6 +69,7 @@ pub fn build_js_runtime(
         op_state_fn: Some(Box::new(|state| {
             state.put(StreamOpState::default());
             state.put(ops::RequestContextStore::default());
+            state.put(TimerHints::new());
             state.put(ops::rari_main_module());
             let feature_checker = deno_features::FeatureChecker::default();
             state.put(Arc::new(feature_checker));

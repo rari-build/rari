@@ -11,6 +11,7 @@ pub mod factory;
 pub mod module_loader;
 pub mod ops;
 pub mod shared_use_cache;
+pub mod timer_hints;
 pub mod transpile;
 
 use factory::{JsRuntimePool, PooledRuntime};
@@ -97,6 +98,23 @@ impl JsExecutionRuntime {
         &self,
     ) -> Result<(PooledRuntime, factory::StreamingSlotGuard), RariError> {
         self.pool.pick_runtime_for_streaming().await
+    }
+
+    pub fn quarantine_if_runtime_matches(
+        &self,
+        idx: usize,
+        expected: &Arc<dyn factory::JsRuntimeInterface>,
+    ) {
+        self.pool.quarantine_if_runtime_matches(idx, expected);
+    }
+
+    pub async fn execute_script_in_request(
+        &self,
+        request_context: Arc<RequestContext>,
+        script_name: String,
+        script_code: String,
+    ) -> Result<Value, RariError> {
+        self.pool.execute_script_in_request(request_context, script_name, script_code).await
     }
 
     pub fn stream_load_at(&self, idx: usize) -> usize {
@@ -342,6 +360,69 @@ mod tests {
         }
         let per_call = start.elapsed() / CALLS;
         assert!(per_call < Duration::from_millis(5), "each call took {per_call:?}");
+    }
+
+    #[tokio::test]
+    async fn request_scoped_render_state_survives_delete() {
+        let runtime = JsExecutionRuntime::with_pool_size(None, 1);
+        let result = runtime
+            .execute_script(
+                "request_scoped_state".into(),
+                r"(() => {
+                    const rari = globalThis['~rari'];
+                    delete rari.capturedElement;
+                    rari.capturedElement = 'shared';
+                    const inA = rari.runInRequest('a', () => {
+                        rari.capturedElement = 'a';
+                        return rari.capturedElement;
+                    });
+                    const inB = rari.runInRequest('b', () => rari.capturedElement ?? null);
+                    const shared = rari.capturedElement;
+                    rari.capturedElement = undefined;
+                    return { inA, inB, shared };
+                })()"
+                    .into(),
+            )
+            .await
+            .expect("script should run");
+
+        assert_eq!(result, serde_json::json!({ "inA": "a", "inB": null, "shared": "shared" }));
+    }
+
+    #[tokio::test]
+    async fn action_state_set_outside_a_request_stays_out_of_it() {
+        let runtime = JsExecutionRuntime::with_pool_size(None, 1);
+        let result = runtime
+            .execute_script(
+                "request_scoped_action_state".into(),
+                r"(() => {
+                    const rari = globalThis['~rari'];
+                    rari.isActionRefreshCompose = true;
+                    const inRequest = rari.runInRequest('a', () => {
+                        rari.actionPostUrl = '/a';
+                        return {
+                            refresh: rari.isActionRefreshCompose ?? null,
+                            postUrl: rari.actionPostUrl,
+                        };
+                    });
+                    const other = rari.runInRequest('b', () => rari.actionPostUrl ?? null);
+                    const shared = rari.isActionRefreshCompose;
+                    rari.isActionRefreshCompose = undefined;
+                    return { inRequest, other, shared };
+                })()"
+                    .into(),
+            )
+            .await
+            .expect("script should run");
+
+        assert_eq!(
+            result,
+            serde_json::json!({
+                "inRequest": { "refresh": null, "postUrl": "/a" },
+                "other": null,
+                "shared": true,
+            })
+        );
     }
 
     #[tokio::test]

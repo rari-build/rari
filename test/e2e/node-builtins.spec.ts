@@ -13,6 +13,18 @@ function isFailedProbe(value: unknown): value is { name: string; ok: false; erro
 }
 
 test.describe('Node builtins', () => {
+  test('provides Node globals for setImmediate and Buffer', async ({ request }) => {
+    const response = await request.get('/api/node-globals')
+    expect(response.status()).toBe(200)
+    expect(await response.json()).toEqual({
+      immediate: 'ran',
+      cancelled: true,
+      byteLength: 8,
+      base64: 'cmFyaQ==',
+      isBuffer: true,
+    })
+  })
+
   test('lists the deno_node builtin inventory', async ({ request }) => {
     const response = await request.get('/api/node-builtins')
     expect(response.status()).toBe(200)

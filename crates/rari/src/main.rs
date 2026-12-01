@@ -42,6 +42,8 @@ async fn main() -> Result<(), Box<dyn error::Error + Send + Sync>> {
 
     let config = load_configuration(&matches)?;
 
+    apply_v8_flags_from_env();
+
     telemetry::init();
 
     let server = Server::new(config).await.map_err(|e| {
@@ -396,5 +398,17 @@ async fn setup_shutdown_signal_tokio() {
     tokio::select! {
         _ = sigterm.recv() => {}
         _ = sigint.recv() => {}
+    }
+}
+
+fn apply_v8_flags_from_env() {
+    let Ok(flags) = env::var("RARI_V8_FLAGS") else {
+        return;
+    };
+    let mut args = vec![String::new()];
+    args.extend(flags.split_whitespace().map(str::to_string));
+    let unrecognized = deno_core::v8_set_flags(args);
+    if unrecognized.len() > 1 {
+        tracing::warn!("Unrecognized V8 flags in RARI_V8_FLAGS: {:?}", &unrecognized[1..]);
     }
 }

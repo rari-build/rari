@@ -77,6 +77,8 @@ declare global {
         function op_internal_log(message: string): void
         function op_get_csp_nonce(requestId: string): string
         function op_rari_put_rsc_binary(key: string, bytes: Uint8Array): void
+        function op_rari_put_static_html(requestId: string, bytes: Uint8Array): void
+        function op_rari_take_route_data(requestId: string): string | null
       }
     }
   }

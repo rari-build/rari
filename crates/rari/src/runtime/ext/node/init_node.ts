@@ -174,100 +174,20 @@ if (!g.process) {
 }
 delegateProcessEvents(g.process)
 
-// @ts-expect-error - Minimal Buffer shim with incompatible signatures
-g.Buffer ??= class Buffer extends Uint8Array {
-  toString(encoding = 'utf8') {
-    if (encoding === 'utf8' || encoding === 'utf-8') {
-      return new TextDecoder().decode(this)
-    }
-    if (encoding === 'hex') {
-      return Array.from(this)
-        .map(b => b.toString(16).padStart(2, '0'))
-        .join('')
-    }
-    if (encoding === 'base64') {
-      return btoa(String.fromCharCode(...this))
-    }
+const loadNodeBuffer = core.createLazyLoader<{ Buffer: unknown }>('node:buffer')
 
-    return new TextDecoder().decode(this)
-  }
-
-  toJSON() {
-    return { type: 'Buffer', data: Array.from(this) }
-  }
-
-  static from(
-    arg: string | ArrayLike<number> | ArrayBuffer | SharedArrayBuffer,
-    encoding = 'utf8',
-  ) {
-    if (typeof arg === 'string') {
-      let bytes
-
-      const enc = encoding.toLowerCase().replace(/[-_]/g, '')
-
-      switch (enc) {
-        case 'base64': {
-          const binaryString = atob(arg)
-          bytes = new Uint8Array(binaryString.length)
-          for (let i = 0; i < binaryString.length; i++) {
-            bytes[i] = binaryString.charCodeAt(i)
-          }
-          break
-        }
-        case 'hex': {
-          const hexStr = arg.replace(/\s/g, '')
-          if (hexStr.length % 2 !== 0) throw new Error('Invalid hex string')
-          bytes = new Uint8Array(hexStr.length / 2)
-          for (let i = 0; i < hexStr.length; i += 2) {
-            bytes[i / 2] = Number.parseInt(hexStr.slice(i, i + 2), 16)
-          }
-          break
-        }
-        case 'utf8':
-        case 'utf-8':
-        default: {
-          bytes = new TextEncoder().encode(arg)
-          break
-        }
-      }
-
-      const buffer = new Uint8Array(bytes)
-      Object.setPrototypeOf(buffer, Buffer.prototype)
-      return buffer
-    }
-
-    if (arg instanceof Uint8Array || Array.isArray(arg)) {
-      const buffer = new Uint8Array(arg)
-      Object.setPrototypeOf(buffer, Buffer.prototype)
-      return buffer
-    }
-
-    if (arg instanceof ArrayBuffer) {
-      const buffer = new Uint8Array(arg)
-      Object.setPrototypeOf(buffer, Buffer.prototype)
-      return buffer
-    }
-
-    if (arg instanceof SharedArrayBuffer) {
-      const buffer = new Uint8Array(arg)
-      Object.setPrototypeOf(buffer, Buffer.prototype)
-      return buffer
-    }
-
-    const buffer = new Uint8Array(arg)
-    Object.setPrototypeOf(buffer, Buffer.prototype)
-    return buffer
-  }
-
-  static alloc(size: number) {
-    const buffer = new Uint8Array(size)
-    Object.setPrototypeOf(buffer, Buffer.prototype)
-    return buffer
-  }
-
-  static isBuffer(obj: unknown): obj is Buffer {
-    return obj instanceof Buffer
-  }
+if (!Object.hasOwn(g, 'Buffer')) {
+  Object.defineProperty(g, 'Buffer', {
+    get() {
+      const { Buffer } = loadNodeBuffer()
+      Object.defineProperty(g, 'Buffer', { value: Buffer, writable: true, configurable: true })
+      return Buffer
+    },
+    set(value: unknown) {
+      Object.defineProperty(g, 'Buffer', { value, writable: true, configurable: true })
+    },
+    configurable: true,
+  })
 }
 
 g.global ??= globalThis

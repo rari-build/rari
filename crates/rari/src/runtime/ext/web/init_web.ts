@@ -1,3 +1,4 @@
+import { core } from 'ext:core/mod.js'
 import {
   applyToDeno,
   applyToGlobal,
@@ -22,6 +23,13 @@ import {
   lazyUrl,
 } from './shared_loaders.ts'
 import './init_errors.ts'
+
+const lazyNodeTimers = core.createLazyLoader<{
+  default: {
+    setImmediate: (...args: readonly unknown[]) => unknown
+    clearImmediate: (immediate: unknown) => void
+  }
+}>('node:timers')
 
 applyToDeno({
   refTimer: propWritableLazyLoaded(t => t.refTimer, lazyTimers),
@@ -102,9 +110,24 @@ applyToGlobal({
     configurable: true,
   },
   refTimer: propWritableLazyLoaded(t => t.refTimer, lazyTimers),
-  setImmediate: propWritableLazyLoaded(t => t.setImmediate, lazyTimers),
+  setImmediate: propWritableLazyLoaded(t => t.default.setImmediate, lazyNodeTimers),
+  clearImmediate: propWritableLazyLoaded(t => t.default.clearImmediate, lazyNodeTimers),
   setInterval: propWritableLazyLoaded(t => t.setInterval, lazyTimers),
-  setTimeout: propWritableLazyLoaded(t => t.setTimeout, lazyTimers),
+  setTimeout: {
+    value(callback: unknown, delay?: unknown, ...rest: readonly unknown[]) {
+      const ms = Number(delay)
+      const handle: unknown = Reflect.apply(lazyTimers().setTimeout, undefined, [
+        callback,
+        ms,
+        ...rest,
+      ])
+      core.ops.op_rari_timer_hint(ms)
+      return handle
+    },
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  },
   unrefTimer: propWritableLazyLoaded(t => t.unrefTimer, lazyTimers),
   structuredClone: propWritableLazyLoaded(m => m.structuredClone, lazyMessagePort),
   ImageData: propNonEnumerableLazyLoaded(m => m.ImageData, lazyImageData),

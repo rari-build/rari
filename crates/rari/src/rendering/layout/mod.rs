@@ -24,9 +24,12 @@ mod tests {
     use rustc_hash::FxHashMap;
 
     use super::*;
-    use crate::server::routing::{
-        app_router::{AppRouteEntry, AppRouteMatch, LayoutEntry},
-        types::ParamValue,
+    use crate::server::{
+        middleware::request_context::RequestContext,
+        routing::{
+            app_router::{AppRouteEntry, AppRouteMatch, LayoutEntry},
+            types::ParamValue,
+        },
     };
 
     #[test]
@@ -139,7 +142,8 @@ mod tests {
         assert!(script.contains("createPageElement"));
         assert!(script.contains("useSuspense: true"));
         assert!(script.contains("loadingComponentId:"));
-        assert!(script.contains("pageKey: \"/test\""));
+        assert!(script.contains("pageKey: __rariRoute.templateKey"));
+        assert!(script.contains("\"templateKey\":\"/test\""));
         assert!(!script.contains("AsyncFunction"));
         assert!(
             !script.contains("React.ViewTransition"),
@@ -493,7 +497,68 @@ mod tests {
             LayoutRenderer::compose_route_script(&route_match, &context, None, true, false)
                 .unwrap();
 
-        assert!(script.contains("pageKey: \"/about:7\""));
-        assert!(script.contains("templateKey: \"/about:7\""));
+        assert!(script.contains("pageKey: __rariRoute.templateKey"));
+        assert!(script.contains("templateKey: __rariRoute.templateKey"));
+        assert!(script.contains("\"templateKey\":\"/about:7\""));
+    }
+
+    #[test]
+    fn test_composed_route_keeps_request_data_out_of_the_script() {
+        let route_match = AppRouteMatch {
+            route: AppRouteEntry {
+                path: "/posts/[id]".to_string(),
+                file_path: "app/posts/[id]/page.tsx".to_string(),
+                component_id: None,
+                css: vec![],
+                segments: vec![],
+                params: vec![],
+                is_dynamic: true,
+                static_params: None,
+            },
+            params: FxHashMap::default(),
+            layouts: vec![],
+            loading: None,
+            error: None,
+            not_found: None,
+            templates: vec![],
+            pathname: "/posts/1".to_string(),
+        };
+        let context_for = |pathname: &str| LayoutRenderContext {
+            params: FxHashMap::default(),
+            search_params: FxHashMap::default(),
+            headers: FxHashMap::default(),
+            pathname: pathname.to_string(),
+            template_navigation_id: None,
+            metadata: None,
+            reuse_layout_paths: Vec::new(),
+        };
+
+        let first_request = RequestContext::new("/posts/[id]".to_string());
+        let second_request = RequestContext::new("/posts/[id]".to_string());
+        let first = LayoutRenderer::compose_route(
+            &route_match,
+            &context_for("/posts/1"),
+            None,
+            false,
+            true,
+            false,
+        )
+        .unwrap()
+        .for_request(Some(&first_request));
+        let second = LayoutRenderer::compose_route(
+            &route_match,
+            &context_for("/posts/2"),
+            None,
+            false,
+            true,
+            false,
+        )
+        .unwrap()
+        .for_request(Some(&second_request));
+
+        assert_eq!(first, second);
+        assert!(!first.contains("/posts/1"));
+        assert!(first_request.take_route_data().unwrap().contains("\"pathname\":\"/posts/1\""));
+        assert!(second_request.take_route_data().unwrap().contains("\"pathname\":\"/posts/2\""));
     }
 }

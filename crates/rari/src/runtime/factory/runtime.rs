@@ -26,6 +26,10 @@ use crate::{
             component_ops::pending_component_id,
             executor::{self, execute_script},
             interface::{AsyncBatchResult, JsRuntimeInterface, QueueStreamingScriptFuture},
+            request_scripts::{
+                PendingRequestScript, check_pending_request_scripts, fail_pending_request_scripts,
+                pump_until_idle_or_settled, start_request_script,
+            },
             runtime_builder::build_js_runtime,
             utils::{
                 self,
@@ -158,6 +162,14 @@ enum JsRequest {
         request_context: Arc<RequestContext>,
         result_tx: oneshot::Sender<Result<(), RariError>>,
     },
+    ExecuteScriptInRequest {
+        script_name: String,
+        script_code: String,
+        request_context: Arc<RequestContext>,
+        stream_id: Option<String>,
+        timeout: Duration,
+        result_tx: oneshot::Sender<Result<Value, RariError>>,
+    },
     UnregisterRequestContext {
         request_id: String,
         result_tx: oneshot::Sender<Result<(), RariError>>,
@@ -180,9 +192,11 @@ fn is_priority_js_request(req: &JsRequest) -> bool {
     }
 }
 
-/// After this many consecutive priority receives while streams/batches are pending,
-/// force an event-loop pump so timers/chunk ops are not starved.
-const PRIORITY_FAIRNESS_QUOTA: u32 = 8;
+/// After this many consecutive request receives while work is pending, force an
+/// event-loop pump so timers, chunk ops and in-flight renders are not starved.
+const INTAKE_FAIRNESS_QUOTA: u32 = 8;
+
+const IDLE_RECHECK: Duration = Duration::from_millis(50);
 
 /// Poll the event loop exactly once: run the microtask checkpoint, dispatch
 /// completed ops and timers, and return without waiting for anything that is
@@ -248,22 +262,67 @@ impl RariRuntime {
                     let mut continue_processing = true;
                     let mut pending_batches: Vec<PendingBatch> = Vec::new();
                     let mut pending_streams: Vec<PendingStream> = Vec::new();
+                    let mut pending_scripts: Vec<PendingRequestScript> = Vec::new();
                     let mut batch_id_counter: u64 = 0;
-                    let mut priority_streak: u32 = 0;
+                    let mut intake_streak: u32 = 0;
                     // Whether the event loop had work outstanding the last time it was
                     // polled. Every pump updates it; the no-pending branch drives the
                     // loop while waiting for requests whenever it is set.
                     let mut event_loop_busy = false;
 
                     while continue_processing {
-                        let has_pending =
-                            !pending_batches.is_empty() || !pending_streams.is_empty();
+                        let has_pending = !pending_batches.is_empty()
+                            || !pending_streams.is_empty()
+                            || !pending_scripts.is_empty();
                         if has_pending {
                             // Short polls keep Suspense timers and chunk ops progressing under load.
                             // Longer polls delay timer wakeups and stretch stream latency.
                             let pump_budget_ms = if pending_streams.is_empty() { 50 } else { 2 };
-                            if priority_streak >= PRIORITY_FAIRNESS_QUOTA {
-                                priority_streak = 0;
+                            if !event_loop_busy {
+                                let deadline = earliest_pending_deadline(
+                                    &pending_batches,
+                                    &pending_streams,
+                                    &pending_scripts,
+                                );
+                                tokio::select! {
+                                    biased;
+                                    request = recv_js_request(&mut priority_receiver, &mut request_receiver) => {
+                                        match request {
+                                            Some(req) => {
+                                                intake_streak = intake_streak.saturating_add(1);
+                                                let result = handle_js_request(
+                                                    req,
+                                                    &mut js_runtime,
+                                                    &module_loader,
+                                                    &mut continue_processing,
+                                                    &mut pending_batches,
+                                                    &mut pending_streams,
+                                                    &mut pending_scripts,
+                                                    &mut batch_id_counter,
+                                                ).await;
+                                                if let Err(e) = result {
+                                                    eprintln!("[rari] Error processing request: {e}");
+                                                    break;
+                                                }
+                                                event_loop_busy = true;
+                                            }
+                                            None => {
+                                                continue_processing = false;
+                                            }
+                                        }
+                                    }
+                                    () = time::sleep_until(time::Instant::from_std(deadline)) => {
+                                        if let Err(e) = pump_once(&mut js_runtime, "deadline pump").await {
+                                            eprintln!("[rari] Event loop error: {e}");
+                                            if is_runtime_restart_needed(&e) {
+                                                break;
+                                            }
+                                        }
+                                        event_loop_busy = true;
+                                    }
+                                }
+                            } else if intake_streak >= INTAKE_FAIRNESS_QUOTA {
+                                intake_streak = 0;
                                 // One tick lets in-flight renders progress between
                                 // intakes without parking on a budget: with any
                                 // long-lived pending op (an open fetch, an interval)
@@ -285,12 +344,7 @@ impl RariRuntime {
                                     request = recv_js_request(&mut priority_receiver, &mut request_receiver) => {
                                         match request {
                                             Some(req) => {
-                                                if is_priority_js_request(&req) {
-                                                    priority_streak =
-                                                        priority_streak.saturating_add(1);
-                                                } else {
-                                                    priority_streak = 0;
-                                                }
+                                                intake_streak = intake_streak.saturating_add(1);
                                                 let result = handle_js_request(
                                                     req,
                                                     &mut js_runtime,
@@ -298,6 +352,7 @@ impl RariRuntime {
                                                     &mut continue_processing,
                                                     &mut pending_batches,
                                                     &mut pending_streams,
+                                                    &mut pending_scripts,
                                                     &mut batch_id_counter,
                                                 ).await;
                                                 if let Err(e) = result {
@@ -315,12 +370,13 @@ impl RariRuntime {
                                     }
                                     event_loop_result = time::timeout(
                                         Duration::from_millis(pump_budget_ms),
-                                        utils::v8::run_event_loop_with_error_handling(
-                                            &mut js_runtime, "concurrent pending"
+                                        pump_until_idle_or_settled(
+                                            &mut js_runtime, &pending_scripts, "concurrent pending"
                                         ),
                                     ) => {
+                                        intake_streak = 0;
                                         match event_loop_result {
-                                            Ok(Ok(())) => event_loop_busy = false,
+                                            Ok(Ok(idle)) => event_loop_busy = !idle,
                                             Ok(Err(e)) => {
                                                 eprintln!("[rari] Event loop error: {e}");
                                                 if is_runtime_restart_needed(&e) {
@@ -337,10 +393,14 @@ impl RariRuntime {
                             pending_batches.retain(|b| b.remaining > 0 && b.start.elapsed() < b.timeout);
                             check_pending_streams(&mut js_runtime, &mut pending_streams);
                             pending_streams.retain(|s| !s.done);
+                            check_pending_request_scripts(&mut js_runtime, &mut pending_scripts);
                             prune_orphaned_settled(&js_runtime, &pending_streams);
                             // Last tracked task may leave untracked timers/ops; refresh
                             // busy so the idle branch drains them instead of parking.
-                            if pending_batches.is_empty() && pending_streams.is_empty() {
+                            if pending_batches.is_empty()
+                                && pending_streams.is_empty()
+                                && pending_scripts.is_empty()
+                            {
                                 match pump_once(&mut js_runtime, "pending to idle").await {
                                     Ok(busy) => event_loop_busy = busy,
                                     Err(e) => {
@@ -353,7 +413,7 @@ impl RariRuntime {
                                 }
                             }
                         } else {
-                            priority_streak = 0;
+                            intake_streak = 0;
                             // Nothing is tracked in pending_streams / pending_batches,
                             // but the event loop itself may still have work (a timer or
                             // op scheduled by a plain ExecuteScript). Drive it while
@@ -364,11 +424,11 @@ impl RariRuntime {
                                 tokio::select! {
                                     biased;
                                     req = recv_js_request(&mut priority_receiver, &mut request_receiver) => Some(req),
-                                    result = utils::v8::run_event_loop_with_error_handling(
-                                        &mut js_runtime, "idle drain"
+                                    result = pump_until_idle_or_settled(
+                                        &mut js_runtime, &[], "idle drain"
                                     ) => {
                                         match result {
-                                            Ok(()) => event_loop_busy = false,
+                                            Ok(_) => event_loop_busy = false,
                                             Err(e) => {
                                                 eprintln!("[rari] Event loop error: {e}");
                                                 if is_runtime_restart_needed(&e) {
@@ -393,6 +453,7 @@ impl RariRuntime {
                                             &mut continue_processing,
                                             &mut pending_batches,
                                             &mut pending_streams,
+                                            &mut pending_scripts,
                                             &mut batch_id_counter,
                                         ).await;
                                         if let Err(e) = result {
@@ -429,6 +490,7 @@ impl RariRuntime {
                             let _ = sender.send(Err(create_graceful_error()));
                         }
                     }
+                    fail_pending_request_scripts(&js_runtime, &mut pending_scripts);
                     for mut stream in pending_streams.drain(..) {
                         fail_pending_stream(
                             &mut js_runtime,
@@ -599,7 +661,7 @@ async fn handle_get_module_namespace(
     Ok::<(), RariError>(())
 }
 
-#[expect(clippy::too_many_lines)]
+#[expect(clippy::too_many_lines, clippy::too_many_arguments)]
 async fn handle_js_request(
     request: JsRequest,
     js_runtime: &mut deno_core::JsRuntime,
@@ -607,9 +669,30 @@ async fn handle_js_request(
     continue_processing: &mut bool,
     pending_batches: &mut Vec<PendingBatch>,
     pending_streams: &mut Vec<PendingStream>,
+    pending_scripts: &mut Vec<PendingRequestScript>,
     batch_id_counter: &mut u64,
 ) -> Result<(), RariError> {
     match request {
+        JsRequest::ExecuteScriptInRequest {
+            script_name,
+            script_code,
+            request_context,
+            stream_id,
+            timeout,
+            result_tx,
+        } => {
+            if let Some(pending) = start_request_script(
+                js_runtime,
+                &script_name,
+                &script_code,
+                request_context,
+                stream_id.as_deref(),
+                timeout,
+                result_tx,
+            )? {
+                pending_scripts.push(pending);
+            }
+        }
         JsRequest::ExecuteScript { script_name, script_code, result_tx } => {
             let result =
                 execute_script(js_runtime, module_loader, &script_name, &script_code).await;
@@ -733,6 +816,7 @@ async fn handle_js_request(
                     &script_name,
                     &script_code,
                     &stream_id,
+                    Some(&request_id),
                     chunk_sender,
                 ) {
                     Ok(slot_key) => {
@@ -761,6 +845,7 @@ async fn handle_js_request(
                     &script_name,
                     &script_code,
                     &stream_id,
+                    None,
                     chunk_sender,
                 ) {
                     Ok(slot_key) => {
@@ -1091,6 +1176,21 @@ fn check_pending_batches(
     }
 }
 
+fn earliest_pending_deadline(
+    batches: &[PendingBatch],
+    streams: &[PendingStream],
+    scripts: &[PendingRequestScript],
+) -> Instant {
+    batches
+        .iter()
+        .map(|batch| batch.start + batch.timeout)
+        .chain(streams.iter().map(|stream| stream.start + stream.timeout))
+        .chain(scripts.iter().map(PendingRequestScript::deadline))
+        .chain([Instant::now() + IDLE_RECHECK])
+        .min()
+        .unwrap_or_else(Instant::now)
+}
+
 fn take_stream_sender(
     js_runtime: &deno_core::JsRuntime,
     stream_id: &str,
@@ -1125,18 +1225,7 @@ fn fail_pending_stream(
     stream: &mut PendingStream,
     err: RariError,
 ) {
-    let slot_key = &stream.slot_key;
-    let cleanup = format!(
-        r"(function() {{
-            if (globalThis['~rari_concurrent'] && globalThis['~rari_concurrent']['{slot_key}']) {{
-                delete globalThis['~rari_concurrent']['{slot_key}'];
-            }}
-            if (globalThis['{slot_key}']) {{
-                delete globalThis['{slot_key}'];
-            }}
-        }})()"
-    );
-    let _ = js_runtime.execute_script(format!("cleanup_stream_fail_{slot_key}"), cleanup);
+    utils::v8::cleanup_stream_slot(js_runtime, &stream.slot_key);
 
     if let Some(sender) = take_stream_sender(js_runtime, &stream.stream_id) {
         let _ = sender.try_send(Err(err.clone()));
@@ -1183,18 +1272,7 @@ fn check_pending_streams(
             continue;
         };
 
-        let slot_key = &stream.slot_key;
-        let cleanup = format!(
-            r"(function() {{
-                if (globalThis['~rari_concurrent'] && globalThis['~rari_concurrent']['{slot_key}']) {{
-                    delete globalThis['~rari_concurrent']['{slot_key}'];
-                }}
-                if (globalThis['{slot_key}']) {{
-                    delete globalThis['{slot_key}'];
-                }}
-            }})()"
-        );
-        let _ = js_runtime.execute_script(format!("cleanup_stream_{slot_key}"), cleanup);
+        utils::v8::cleanup_stream_slot(js_runtime, &stream.slot_key);
 
         let result = settled.map_err(RariError::js_execution);
 
@@ -1586,6 +1664,39 @@ impl JsRuntimeInterface for RariRuntime {
                     })?
                 });
             Ok(completion)
+        })
+    }
+
+    fn execute_script_in_request(
+        &self,
+        request_context: Arc<RequestContext>,
+        script_name: String,
+        script_code: String,
+        stream_id: Option<String>,
+        timeout: Duration,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, RariError>> + Send>> {
+        let runtime = Self {
+            request_sender: self.request_sender.clone(),
+            priority_sender: self.priority_sender.clone(),
+        };
+
+        Box::pin(async move {
+            let (response_sender, response_receiver) = oneshot::channel();
+            runtime
+                .send_js_request(JsRequest::ExecuteScriptInRequest {
+                    script_name,
+                    script_code,
+                    request_context,
+                    stream_id,
+                    timeout,
+                    result_tx: response_sender,
+                })
+                .await?;
+            response_receiver.await.map_err(|_| {
+                RariError::js_runtime(
+                    "JS executor failed to respond (execute_script_in_request)".to_string(),
+                )
+            })?
         })
     }
 
