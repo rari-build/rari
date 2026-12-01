@@ -1,6 +1,5 @@
 use cow_utils::CowUtils;
 use image::{Rgba, RgbaImage};
-use rari_error::RariError;
 use resvg::{
     tiny_skia::{Pixmap, Transform},
     usvg::{Options, Size, Tree},
@@ -13,7 +12,10 @@ use super::{
     },
     renderer::ImageRenderer,
 };
-use crate::utils::{cast, float};
+use crate::{
+    error::RariError,
+    utils::{cast, float},
+};
 
 const SVG_ELEMENTS: &[&str] = &[
     "svg",

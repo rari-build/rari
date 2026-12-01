@@ -1,12 +1,11 @@
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use deno_core::ModuleId;
-use rari_error::RariError;
 use serde_json::Value;
 use tokio::{sync::mpsc::Sender, time};
 
 use super::super::interface::{AsyncBatchResult, JsRuntimeInterface};
-use crate::server::middleware::request_context::RequestContext;
+use crate::{error::RariError, server::middleware::request_context::RequestContext};
 
 macro_rules! forward_async_to_runtime_with_timeout {
     ($(

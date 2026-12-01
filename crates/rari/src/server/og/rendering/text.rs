@@ -6,7 +6,6 @@ use parley::{
     PositionedLayoutItem::{GlyphRun, InlineBox},
     style::FontWeight,
 };
-use rari_error::RariError;
 use swash::{
     FontRef,
     scale::{ScaleContext, StrikeWith, image::Image, outline::Outline},
@@ -17,7 +16,10 @@ use super::{
     super::{layout::ComputedLayout, types::JsxChild},
     renderer::ImageRenderer,
 };
-use crate::utils::{cast, float};
+use crate::{
+    error::RariError,
+    utils::{cast, float},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TextDecoration {

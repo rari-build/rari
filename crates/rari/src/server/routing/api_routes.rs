@@ -11,13 +11,13 @@ use axum::{
 };
 use cow_utils::CowUtils;
 use dashmap::DashMap;
-use rari_error::RariError;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::fs;
 
 use crate::{
+    error::RariError,
     rendering::layout::{component_dist_path, create_component_id},
     runtime::JsExecutionRuntime,
     server::{

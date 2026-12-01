@@ -1,8 +1,9 @@
 use std::time::Duration;
 
 use parley::style::FontWeight;
-use rari_error::RariError;
 use reqwest::blocking::Client;
+
+use crate::error::RariError;
 
 pub mod style;
 

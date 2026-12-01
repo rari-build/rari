@@ -8,16 +8,18 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use rari_error::RariError;
 use tokio::fs;
 
-use crate::server::{
-    ServerState,
-    config::Config,
-    error_response::HttpError,
-    host::utils::{
-        http::{CORS_ALLOW_HEADERS, get_content_type},
-        path_validation::validate_safe_path,
+use crate::{
+    error::RariError,
+    server::{
+        ServerState,
+        config::Config,
+        error_response::HttpError,
+        host::utils::{
+            http::{CORS_ALLOW_HEADERS, get_content_type},
+            path_validation::validate_safe_path,
+        },
     },
 };
 

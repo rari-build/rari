@@ -16,14 +16,16 @@ pub use cache::ImageCache;
 pub use config::{ImageConfig, ImageVariant, LocalPattern, RemotePattern};
 pub use optimizer::{ImageOptimizer, PreloadImage};
 pub use prewarm::{extract_optimize_params_from_html, schedule_image_prewarm};
-use rari_error::RariError;
 pub use scanner::{ImageUsageManifest, ScanError, scan_for_image_usage};
 pub use types::{
     BLUR_PLACEHOLDER_QUALITY, BLUR_PLACEHOLDER_WIDTH, DEFAULT_IMAGE_QUALITY, ImageFormat,
     OptimizeParams, OptimizedImage,
 };
 
-use crate::server::{config::Config, error_response};
+use crate::{
+    error::RariError,
+    server::{config::Config, error_response},
+};
 
 #[derive(Clone)]
 #[non_exhaustive]

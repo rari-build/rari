@@ -6,7 +6,6 @@
 use std::{path::PathBuf, string::ToString, sync::Arc, vec::Vec};
 
 use cow_utils::CowUtils;
-use rari_error::RariError;
 use rustc_hash::FxHashMap;
 use serde_json::{Map, Value};
 use tokio::{fs, sync::RwLock, task};
@@ -20,6 +19,7 @@ use super::{
     types::{JsxChild, JsxElement, OgImageEntry},
 };
 use crate::{
+    error::RariError,
     runtime::JsExecutionRuntime,
     server::{
         cache::handler::CacheError,

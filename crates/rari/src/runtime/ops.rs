@@ -11,13 +11,13 @@ use axum::http::HeaderMap;
 use dashmap::{DashMap, DashSet};
 use deno_core::{ModuleSpecifier, OpDecl, OpState, op2};
 use deno_error::JsErrorBox;
-use rari_error::RariError;
 use rari_runtime::BootstrapOptions;
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::{
+    error::RariError,
     rendering::base,
     server::{
         actions,

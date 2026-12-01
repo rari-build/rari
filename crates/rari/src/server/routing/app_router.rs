@@ -1,14 +1,16 @@
 use std::sync::Arc;
 
 use cow_utils::CowUtils;
-use rari_error::RariError;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use tokio::fs;
 
-use crate::server::routing::{
-    match_path::match_route_pattern,
-    types::{ParamValue, RouteSegment},
+use crate::{
+    error::RariError,
+    server::routing::{
+        match_path::match_route_pattern,
+        types::{ParamValue, RouteSegment},
+    },
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

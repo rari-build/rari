@@ -7406,7 +7406,6 @@ dependencies = [
  "parking_lot 0.13.0",
  "parley",
  "rari_ast",
- "rari_error",
  "rari_runtime",
  "redb",
  "redis",
@@ -7499,19 +7498,6 @@ dependencies = [
  "thiserror 2.0.21",
  "unicode-width",
  "url",
-]
-
-[[package]]
-name = "rari_error"
-version = "0.0.0"
-dependencies = [
- "deno_core",
- "deno_error",
- "rustc-hash 2.1.3",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
 ]
 
 [[package]]

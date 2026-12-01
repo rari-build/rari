@@ -13,7 +13,6 @@ use std::{
 use cow_utils::CowUtils;
 use dashmap::DashMap;
 use parking_lot::Mutex;
-use rari_error::RariError;
 use rustc_hash::FxHashSet;
 use serde_json::Value;
 use tokio::{fs, time};
@@ -29,6 +28,7 @@ use super::{
     utils::transform_imports_for_hmr,
 };
 use crate::{
+    error::RariError,
     rendering::base::loader::{RscJsLoader, RscModuleOperation},
     rsc::{self, ComponentRegistry},
     runtime::{JsExecutionRuntime, factory::JsRuntimeInterface},

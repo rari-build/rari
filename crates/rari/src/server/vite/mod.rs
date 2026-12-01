@@ -16,12 +16,14 @@ use axum::{
 use futures::StreamExt as FuturesStreamExt;
 use futures_util::SinkExt;
 use http::uri::PathAndQuery;
-use rari_error::RariError;
 use reqwest::Client;
 use tokio_tungstenite::tungstenite::Message;
 use tungstenite::{client::IntoClientRequest, http::Request as HttpRequest};
 
-use crate::server::{config::Config, error_response};
+use crate::{
+    error::RariError,
+    server::{config::Config, error_response},
+};
 
 const VITE_WS_PROTOCOL: &str = "vite-hmr";
 

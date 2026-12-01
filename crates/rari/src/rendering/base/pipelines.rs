@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use rari_error::RariError;
 use tokio::sync::OnceCell;
 
 use super::constants::{
@@ -10,7 +9,7 @@ use super::constants::{
     ROUTE_COMPOSER_SCRIPT, RSC_RENDERER_SCRIPT, STREAMING_FIZZ_SCRIPT,
     STREAMING_PIPELINE_READY_CHECK,
 };
-use crate::runtime::JsExecutionRuntime;
+use crate::{error::RariError, runtime::JsExecutionRuntime};
 
 #[derive(Clone, Copy)]
 enum PipelineScripts {

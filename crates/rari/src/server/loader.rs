@@ -2,11 +2,11 @@
 use std::{future::Future, path::Path, pin::Pin, sync::Arc};
 
 use cow_utils::CowUtils;
-use rari_error::RariError;
 use serde_json::Value;
 use tokio::fs;
 
 use crate::{
+    error::RariError,
     rendering::base::RscRenderer,
     rsc::extract_dependencies,
     runtime::JsExecutionRuntime,

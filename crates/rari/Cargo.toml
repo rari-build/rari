@@ -17,7 +17,6 @@ crate-type = ["rlib"]
 [dependencies]
 # === rari Crates ===
 rari_ast = { workspace = true, features = ["transpiling", "cjs"] }
-rari_error = { workspace = true }
 rari_runtime = { workspace = true }
 
 # === Core Runtime Dependencies ===
