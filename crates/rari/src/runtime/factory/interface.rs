@@ -98,9 +98,10 @@ pub trait JsRuntimeInterface: Send + Sync {
         request_context: Arc<RequestContext>,
         script_name: String,
         script_code: String,
+        stream_id: Option<String>,
         timeout: Duration,
     ) -> Pin<Box<dyn Future<Output = Result<Value, RariError>> + Send>> {
-        let _ = (request_context, script_name, script_code, timeout);
+        let _ = (request_context, script_name, script_code, stream_id, timeout);
         Box::pin(async {
             Err(RariError::js_runtime(
                 "This runtime cannot run scripts for a request concurrently".to_string(),

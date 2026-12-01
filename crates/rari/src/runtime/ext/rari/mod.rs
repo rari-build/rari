@@ -30,6 +30,8 @@ extension!(
         "react/vendor/react-jsx-runtime.js",
         "react/vendor/react-compiler-runtime.js",
         "react/vendor/react-dom-server.js",
+        "react/vendor/react-dom-server-node.js",
+        "react/vendor/react-dom-server-node-builtins.js",
         "react/vendor/react-dom.js",
         "react/vendor/react-server-dom-webpack-client.js",
         "react/vendor/react-server-dom-webpack-server.js",

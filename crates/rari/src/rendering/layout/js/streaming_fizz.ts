@@ -13,10 +13,7 @@ declare function rariCreateHtmlBoundaryTracker(): {
   const flightStreamPromises = new WeakMap<ReadableStream, Promise<unknown>>()
 
   function rariFlightRenderOptions(onError: (error: unknown) => void) {
-    return {
-      formState: g['~rari']?.actionFormState ?? undefined,
-      onError,
-    }
+    return { onError }
   }
 
   function rariIsNotFoundError(error: unknown): boolean {
@@ -102,19 +99,6 @@ declare function rariCreateHtmlBoundaryTracker(): {
   const RARI_TAG_END = 0x3e
   const RARI_TAG_OPEN = 0x3c
   const RARI_HEAD_CANDIDATE_LIMIT = 8
-
-  async function rariReadStreamBytes(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
-    const reader = stream.getReader()
-    const chunks: Uint8Array[] = []
-
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      chunks.push(value)
-    }
-
-    return rariConcatBytes(chunks)
-  }
 
   function rariConcatBytes(parts: readonly Uint8Array[]): Uint8Array {
     if (parts.length === 1) return parts[0]
@@ -405,8 +389,8 @@ declare function rariCreateHtmlBoundaryTracker(): {
     }
   }
 
-  function rariCreatePullFlightFanout(sourceStream: ReadableStream<Uint8Array>) {
-    const sourceReader = sourceStream.getReader()
+  function rariCreatePullFlightFanout(source: RariChunkSource) {
+    const sourceReader = source.getReader()
     const liveFlight = rariCreateLiveFlightSource()
     let pullCount = 0
     let sourceDone = false
@@ -688,14 +672,14 @@ declare function rariCreateHtmlBoundaryTracker(): {
 
   async function rariPumpLiveMux(
     session: RariFizzSession,
-    fizzStream: ReadableStream<Uint8Array> & { allReady?: Promise<void> },
+    fizzSource: RariChunkSource,
     liveFlight: ReturnType<typeof rariCreateLiveFlightSource>,
     ensureSourceComplete?: () => Promise<void>,
     caughtErrors?: unknown[],
     nonce = '',
     headContent = '',
   ) {
-    const reader = fizzStream.getReader()
+    const reader = fizzSource.getReader()
     const decoder = new TextDecoder()
     let htmlChunkCount = 0
     let flightPumpCount = 0
@@ -880,12 +864,6 @@ declare function rariCreateHtmlBoundaryTracker(): {
       await drainRemainingFlight()
     }
 
-    if (fizzStream.allReady) {
-      void Promise.resolve(fizzStream.allReady).then(() => {
-        rariStreamLog('mux.allReady.resolved')
-      })
-    }
-
     await pumpFizzLoop()
     rariStreamLog('mux.complete', `htmlChunks=${htmlChunkCount} flightRows=${flightPumpCount}`)
   }
@@ -918,19 +896,12 @@ declare function rariCreateHtmlBoundaryTracker(): {
     const nonce = rariGetCurrentNonce()
     const session = rariCreateFizzSession(streamId)
 
-    const ReactServerRenderer = g['~reactServerRenderer']
-    const ReactDOMServer = g['~reactServer']
-
-    if (!ReactServerRenderer?.renderToReadableStream)
-      throw new Error('[rari] RSC renderer not loaded')
-    if (!ReactDOMServer?.renderToReadableStream) throw new Error('[rari] Fizz renderer not loaded')
-
     session.resetHtmlState()
     rariStreamLog('render.start')
 
     const bundlerConfig = g['~rari']?.clientReferenceManifest ?? {}
 
-    const rscStream = await ReactServerRenderer.renderToReadableStream(
+    const rscSource = rariRenderFlightChunks(
       capturedElement,
       bundlerConfig,
       rariFlightRenderOptions((error: unknown) => {
@@ -941,22 +912,20 @@ declare function rariCreateHtmlBoundaryTracker(): {
     rariStreamLog('rsc.stream.ready')
 
     const { flightReadable, liveFlight, ensureSourceComplete } =
-      rariCreatePullFlightFanout(rscStream)
+      rariCreatePullFlightFanout(rscSource)
 
     const fullDoc = rariCreateStreamingRoot(flightReadable)
 
     rariStreamLog('fizz.render.start')
-    const fizzStream = (await ReactDOMServer.renderToReadableStream(fullDoc, {
-      onError(error: unknown) {
-        console.error('[rari] Fizz streaming error:', error)
-        caughtErrors.push(error)
-      },
-    })) as ReadableStream & { allReady?: Promise<void> }
+    const { source: fizzSource } = await rariRenderHtmlChunks(fullDoc, (error: unknown) => {
+      console.error('[rari] Fizz streaming error:', error)
+      caughtErrors.push(error)
+    })
     rariStreamLog('fizz.stream.ready')
 
     await rariPumpLiveMux(
       session,
-      fizzStream,
+      fizzSource,
       liveFlight,
       ensureSourceComplete,
       caughtErrors,
@@ -1048,17 +1017,10 @@ declare function rariCreateHtmlBoundaryTracker(): {
     const { capturedElement, headContent, caughtErrors } = options
 
     const nonce = rariGetCurrentNonce()
-    const ReactServerRenderer = g['~reactServerRenderer']
-    const ReactDOMServer = g['~reactServer']
-
-    if (!ReactServerRenderer?.renderToReadableStream)
-      throw new Error('[rari] RSC renderer not loaded')
-    if (!ReactDOMServer?.renderToReadableStream) throw new Error('[rari] Fizz renderer not loaded')
-
     const bundlerConfig = g['~rari']?.clientReferenceManifest ?? {}
 
     try {
-      const rscStream = await ReactServerRenderer.renderToReadableStream(
+      const rscSource = rariRenderFlightChunks(
         capturedElement,
         bundlerConfig,
         rariFlightRenderOptions((error: unknown) => {
@@ -1068,22 +1030,23 @@ declare function rariCreateHtmlBoundaryTracker(): {
       )
 
       const { flightReadable, liveFlight, ensureSourceComplete } =
-        rariCreatePullFlightFanout(rscStream)
+        rariCreatePullFlightFanout(rscSource)
 
       const fullDoc = rariCreateStreamingRoot(flightReadable)
 
-      const fizzStream = (await ReactDOMServer.renderToReadableStream(fullDoc, {
-        onError(error: unknown) {
+      const { source: fizzSource } = await rariRenderHtmlChunks(
+        fullDoc,
+        (error: unknown) => {
           if (!rariIsNotFoundError(error)) console.error('[rari] Fizz static error:', error)
           caughtErrors.push(error)
         },
-      })) as ReadableStream & { allReady?: Promise<void> }
+        true,
+      )
 
-      await fizzStream.allReady
       await ensureSourceComplete()
       rariThrowIfCaughtNotFound(caughtErrors)
 
-      const fizzBytes = await rariReadStreamBytes(fizzStream)
+      const fizzBytes = await readChunksToUint8Array(fizzSource)
       const flightScripts = await rariCollectFlightEmbedScripts(liveFlight, nonce)
       const bodyInjection = `${flightScripts}\n${rariStreamingCompleteScript(nonce)}`
 
@@ -1109,12 +1072,8 @@ declare function rariCreateHtmlBoundaryTracker(): {
       return ok
     }
 
-    const ReactServerRenderer = g['~reactServerRenderer']
-    if (!ReactServerRenderer?.renderToReadableStream)
-      throw new Error('[rari] RSC renderer not loaded')
-
     const bundlerConfig = g['~rari']?.clientReferenceManifest ?? {}
-    const stream = await ReactServerRenderer.renderToReadableStream(
+    const stream = rariRenderFlightChunks(
       element,
       bundlerConfig,
       rariFlightRenderOptions((error: unknown) => {

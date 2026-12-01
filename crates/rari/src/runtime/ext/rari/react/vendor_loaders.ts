@@ -16,13 +16,6 @@ interface ReactVendorNamespace extends ReactDefaultExport {
   readonly default?: Readonly<ReactDefaultExport>
 }
 
-interface ReactDomServerNamespace {
-  renderToReadableStream: (
-    element: unknown,
-    options?: Readonly<{ onError?: (error: unknown) => void }>,
-  ) => Promise<ReadableStream>
-}
-
 interface FlightClientNamespace {
   createFromReadableStream: (
     stream: ReadableStream,
@@ -31,11 +24,11 @@ interface FlightClientNamespace {
 }
 
 interface FlightServerNamespace {
-  renderToReadableStream: (
+  renderToPipeableStream: (
     element: unknown,
     bundlerConfig: unknown,
-    options?: Readonly<{ onError?: (error: unknown) => void }>,
-  ) => Promise<ReadableStream>
+    options?: Readonly<{ onError?: (error: unknown) => void; temporaryReferences?: unknown }>,
+  ) => { pipe: (destination: unknown) => unknown; abort: (reason?: unknown) => void }
   decodeAction?: (
     body: FormData,
     serverManifest: Readonly<{
@@ -51,8 +44,8 @@ interface FlightServerNamespace {
 }
 
 const lazyReact = lazyExtModule<ReactVendorNamespace>('ext:rari/react/vendor/react.js')
-const lazyReactDomServer = lazyExtModule<ReactDomServerNamespace>(
-  'ext:rari/react/vendor/react-dom-server.js',
+const lazyReactDomServer = lazyExtModule<NonNullable<(typeof g)['~reactServer']>>(
+  'ext:rari/react/vendor/react-dom-server-node.js',
 )
 const lazyFlightClient = lazyExtModule<FlightClientNamespace>(
   'ext:rari/react/vendor/react-server-dom-webpack-client.js',
@@ -82,9 +75,9 @@ export function loadFullReactVendors(): boolean {
 
     return (
       typeof g.React?.createElement === 'function' &&
-      typeof g['~reactServer']?.renderToReadableStream === 'function' &&
+      typeof g['~reactServer']?.renderToPipeableStream === 'function' &&
       typeof g['~flightClient']?.createFromReadableStream === 'function' &&
-      typeof g['~reactServerRenderer']?.renderToReadableStream === 'function'
+      typeof g['~reactServerRenderer']?.renderToPipeableStream === 'function'
     )
   } catch (e: unknown) {
     const message = e instanceof Error ? e.message : String(e)
@@ -103,7 +96,7 @@ export function loadRscReactVendors(): boolean {
 
     return (
       typeof g.React?.createElement === 'function' &&
-      typeof g['~reactServerRenderer']?.renderToReadableStream === 'function'
+      typeof g['~reactServerRenderer']?.renderToPipeableStream === 'function'
     )
   } catch (e: unknown) {
     const message = e instanceof Error ? e.message : String(e)

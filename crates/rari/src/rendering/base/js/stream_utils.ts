@@ -1,5 +1,165 @@
-async function readStreamToUint8Array(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
-  const reader = stream.getReader()
+type RariChunkReadResult = { done: true; value?: undefined } | { done: false; value: Uint8Array }
+
+interface RariChunkReader {
+  read: () => Promise<RariChunkReadResult>
+  cancel: (reason?: unknown) => Promise<void>
+  releaseLock: () => void
+}
+
+interface RariChunkSource {
+  getReader: () => RariChunkReader
+}
+
+interface RariPipeDestination {
+  write: (chunk: Uint8Array | string) => boolean
+  end: () => void
+  destroy: (error?: unknown) => void
+  on: () => RariPipeDestination
+}
+
+function rariCreateChunkPipe(onCancel: (reason: unknown) => void): {
+  destination: RariPipeDestination
+  source: RariChunkSource
+} {
+  const encoder = new TextEncoder()
+  const queue: Uint8Array[] = []
+  let ended = false
+  let failure: { error: unknown } | null = null
+  let waiting: PromiseWithResolvers<RariChunkReadResult> | null = null
+
+  function takeQueued(): Uint8Array | undefined {
+    if (queue.length <= 1) return queue.shift()
+    const parts = queue.splice(0)
+    let length = 0
+    for (const part of parts) length += part.byteLength
+    const joined = new Uint8Array(length)
+    let offset = 0
+    for (const part of parts) {
+      joined.set(part, offset)
+      offset += part.byteLength
+    }
+    return joined
+  }
+
+  function settle(): void {
+    if (!waiting) return
+    const pending = waiting
+    const value = takeQueued()
+    if (value !== undefined) {
+      waiting = null
+      pending.resolve({ done: false, value })
+    } else if (failure) {
+      waiting = null
+      pending.reject(failure.error)
+    } else if (ended) {
+      waiting = null
+      pending.resolve({ done: true })
+    }
+  }
+
+  const destination: RariPipeDestination = {
+    write(chunk) {
+      if (!ended) {
+        queue.push(typeof chunk === 'string' ? encoder.encode(chunk) : chunk)
+        settle()
+      }
+      return true
+    },
+    end() {
+      ended = true
+      settle()
+    },
+    destroy(error) {
+      if (!ended) failure = { error: error ?? new Error('[rari] render stream destroyed') }
+      ended = true
+      settle()
+    },
+    on() {
+      return destination
+    },
+  }
+
+  const reader: RariChunkReader = {
+    async read() {
+      const value = takeQueued()
+      if (value !== undefined) return { done: false, value }
+      if (failure) throw failure.error
+      if (ended) return { done: true }
+      waiting = Promise.withResolvers<RariChunkReadResult>()
+      return waiting.promise
+    },
+    async cancel(reason) {
+      if (!ended) {
+        ended = true
+        queue.length = 0
+        onCancel(reason)
+      }
+      settle()
+      return Promise.resolve()
+    },
+    releaseLock() {},
+  }
+
+  return { destination, source: { getReader: () => reader } }
+}
+
+function rariRenderFlightChunks(
+  element: unknown,
+  bundlerConfig: unknown,
+  options: Readonly<{ onError?: (error: unknown) => void; temporaryReferences?: unknown }>,
+): RariChunkSource {
+  const server = g['~reactServerRenderer']
+  if (!server?.renderToPipeableStream) throw new Error('[rari] RSC renderer not loaded')
+
+  let abort: (reason?: unknown) => void = () => {}
+  const { destination, source } = rariCreateChunkPipe(reason => {
+    abort(reason)
+  })
+  const rendering = server.renderToPipeableStream(element, bundlerConfig, options)
+  abort = rendering.abort
+  rendering.pipe(destination)
+  return source
+}
+
+async function rariRenderHtmlChunks(
+  element: unknown,
+  onError: (error: unknown) => void,
+  waitForAll = false,
+): Promise<{ source: RariChunkSource; allReady: Promise<void> }> {
+  const server = g['~reactServer']
+  if (!server?.renderToPipeableStream) throw new Error('[rari] Fizz renderer not loaded')
+
+  const shell = Promise.withResolvers<{ source: RariChunkSource; allReady: Promise<void> }>()
+  const allReady = Promise.withResolvers<void>()
+  let abort: (reason?: unknown) => void = () => {}
+  const { destination, source } = rariCreateChunkPipe(reason => {
+    abort(reason)
+  })
+  const rendering = server.renderToPipeableStream(element, {
+    onShellReady() {
+      if (waitForAll) return
+      rendering.pipe(destination)
+      shell.resolve({ source, allReady: allReady.promise })
+    },
+    onShellError(error: unknown) {
+      shell.reject(error)
+      allReady.reject(error)
+    },
+    onAllReady() {
+      allReady.resolve()
+      if (!waitForAll) return
+      rendering.pipe(destination)
+      shell.resolve({ source, allReady: allReady.promise })
+    },
+    onError,
+  })
+  abort = rendering.abort
+  allReady.promise.catch(() => {})
+  return shell.promise
+}
+
+async function readChunksToUint8Array(source: Readonly<RariChunkSource>): Promise<Uint8Array> {
+  const reader = source.getReader()
   const chunks: Uint8Array[] = []
   let totalLength = 0
 
@@ -10,6 +170,7 @@ async function readStreamToUint8Array(stream: ReadableStream<Uint8Array>): Promi
     totalLength += value.byteLength
   }
 
+  if (chunks.length === 1) return chunks[0]
   const fullBuffer = new Uint8Array(totalLength)
   let offset = 0
   for (const chunk of chunks) {
@@ -17,25 +178,4 @@ async function readStreamToUint8Array(stream: ReadableStream<Uint8Array>): Promi
     offset += chunk.byteLength
   }
   return fullBuffer
-}
-
-async function readStreamToText(stream: ReadableStream<Uint8Array>): Promise<string> {
-  const reader = stream.getReader()
-  const decoder = new TextDecoder()
-  let text = ''
-
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    text += decoder.decode(value, { stream: true })
-  }
-  text += decoder.decode()
-  return text
-}
-
-{
-  const streamRari = (g['~rari'] ??= {})
-  streamRari.readStreamToUint8Array = readStreamToUint8Array
-  streamRari.readStreamToText = readStreamToText
-  streamRari.readStream = readStreamToText
 }

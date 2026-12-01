@@ -228,6 +228,100 @@ pub fn v8_to_json<'s>(
     deserialize_composition_result(scope, value)
 }
 
+pub fn set_string_globals(
+    runtime: &mut JsRuntime,
+    entries: &[(&str, &str)],
+) -> Result<(), RariError> {
+    let context = runtime.main_context();
+    v8::scope_with_context!(scope, runtime.v8_isolate(), context);
+    let global = scope.get_current_context().global(scope);
+    for (key, value) in entries {
+        let key = v8::String::new(scope, key)
+            .ok_or_else(|| RariError::internal("Failed to create V8 string".to_string()))?;
+        let value = v8::String::new(scope, value)
+            .ok_or_else(|| RariError::internal("Failed to create V8 string".to_string()))?;
+        global.set(scope, key.into(), value.into());
+    }
+    Ok(())
+}
+
+pub const STREAM_ID_GLOBAL: &str = "~rari_stream_id";
+pub const STREAM_REQUEST_ID_GLOBAL: &str = "~rari_stream_request_id";
+
+pub fn set_stream_id_globals(
+    runtime: &mut JsRuntime,
+    stream_id: &str,
+    request_id: Option<&str>,
+) -> Result<(), RariError> {
+    set_string_globals(
+        runtime,
+        &[
+            (STREAM_ID_GLOBAL, stream_id),
+            (STREAM_REQUEST_ID_GLOBAL, request_id.unwrap_or(stream_id)),
+        ],
+    )
+}
+
+const STREAM_SLOT_GLOBAL: &str = "~rari_stream_slot";
+
+const CLEANUP_STREAM_SLOT_SCRIPT: &str = r"(function() {
+    const slotKey = globalThis['~rari_stream_slot'];
+    delete globalThis['~rari_stream_slot'];
+    if (globalThis['~rari_concurrent']) delete globalThis['~rari_concurrent'][slotKey];
+    delete globalThis[slotKey];
+})()";
+
+pub fn cleanup_stream_slot(runtime: &mut JsRuntime, slot_key: &str) {
+    if set_string_globals(runtime, &[(STREAM_SLOT_GLOBAL, slot_key)]).is_ok() {
+        let _ = runtime.execute_script(
+            "cleanup_stream_slot".to_string(),
+            CLEANUP_STREAM_SLOT_SCRIPT.to_string(),
+        );
+    }
+}
+
+const SETUP_STREAM_SLOT_SCRIPT: &str = r"(function() {
+    const slotKey = globalThis['~rari_stream_slot'];
+    const streamId = globalThis['~rari_stream_slot_stream'];
+    delete globalThis['~rari_stream_slot'];
+    delete globalThis['~rari_stream_slot_stream'];
+    if (!globalThis['~rari_concurrent']) globalThis['~rari_concurrent'] = {};
+    const val = globalThis[slotKey];
+    const settle = function(ok, error) {
+        Deno.core.ops.op_stream_promise_settled(streamId, ok, error);
+    };
+    if (val && typeof val.then === 'function') {
+        globalThis['~rari_concurrent'][slotKey] = { done: false, result: null, error: null };
+        val.then(function(r) {
+            globalThis['~rari_concurrent'][slotKey] = { done: true, result: r, error: null };
+            settle(true, '');
+        }).catch(function(e) {
+            globalThis['~rari_concurrent'][slotKey] = { done: true, result: null, error: String(e) };
+            settle(false, String(e));
+        });
+    } else {
+        globalThis['~rari_concurrent'][slotKey] = { done: true, result: val, error: null };
+        settle(true, '');
+    }
+})()";
+
+pub fn setup_stream_slot(
+    runtime: &mut JsRuntime,
+    slot_key: &str,
+    stream_id: &str,
+) -> Result<(), RariError> {
+    set_string_globals(
+        runtime,
+        &[(STREAM_SLOT_GLOBAL, slot_key), ("~rari_stream_slot_stream", stream_id)],
+    )?;
+    runtime
+        .execute_script("setup_stream_slot".to_string(), SETUP_STREAM_SLOT_SCRIPT.to_string())
+        .map(|_| ())
+        .map_err(|e| {
+            RariError::internal(format!("Failed to setup streaming concurrent tracking: {e}"))
+        })
+}
+
 pub fn is_promise(value: v8::Local<v8::Value>) -> bool {
     value.is_promise()
 }

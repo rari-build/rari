@@ -1,3 +1,5 @@
+const RARI_NON_CONTENT_TAGS = new Set(['script', 'style', 'link', 'meta', 'noscript'])
+
 function rariCreateHtmlBoundaryTracker() {
   let htmlState = 'outside'
   let pendingTagText = ''
@@ -5,6 +7,7 @@ function rariCreateHtmlBoundaryTracker() {
   let pendingRawTextClose = ''
   let bodyOpened = false
   let bodyHasContent = false
+  let endedAtTag = false
 
   function reset() {
     htmlState = 'outside'
@@ -13,10 +16,11 @@ function rariCreateHtmlBoundaryTracker() {
     pendingRawTextClose = ''
     bodyOpened = false
     bodyHasContent = false
+    endedAtTag = false
   }
 
   function safeToInjectFlight() {
-    return htmlState === 'outside' && bodyHasContent
+    return htmlState === 'outside' && bodyHasContent && endedAtTag
   }
 
   function prependPending(text: string): string {
@@ -33,17 +37,37 @@ function rariCreateHtmlBoundaryTracker() {
     return text
   }
 
-  function processOutside(work: string, lower: string, start: number): number | boolean {
-    const openAt = lower.indexOf('<', start)
+  function processOutside(work: string, start: number): number | boolean {
+    const openAt = work.indexOf('<', start)
     if (openAt === -1) {
-      if (bodyOpened && work.slice(start).trim() !== '') bodyHasContent = true
+      if (bodyOpened && !bodyHasContent && work.slice(start).trim() !== '') bodyHasContent = true
       return true
     }
-    if (bodyOpened && openAt > start && work.slice(start, openAt).trim() !== '') {
+    if (
+      bodyOpened &&
+      !bodyHasContent &&
+      openAt > start &&
+      work.slice(start, openAt).trim() !== ''
+    ) {
       bodyHasContent = true
     }
     htmlState = 'in_tag'
     return openAt
+  }
+
+  function isWordChar(code: number): boolean {
+    return (
+      (code >= 48 && code <= 57) ||
+      (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122) ||
+      code === 95
+    )
+  }
+
+  function tagNameEnd(work: string, from: number): number {
+    let end = from
+    while (end < work.length && isWordChar(work.charCodeAt(end))) end++
+    return end
   }
 
   function processInTag(work: string, start: number): number | boolean {
@@ -52,24 +76,30 @@ function rariCreateHtmlBoundaryTracker() {
       pendingTagText = work.slice(start)
       return false
     }
-    const openTag = work.slice(start, closeAt + 1)
     pendingTagText = ''
-    if (/^<body\b/i.test(openTag)) bodyOpened = true
-    const rawTextTag = /^<(style|title|textarea|xmp)\b/i.exec(openTag)
-    if (rawTextTag) {
+    const closing = work.charCodeAt(start + 1) === 47
+    const nameStart = closing ? start + 2 : start + 1
+    const nameEnd = Math.min(tagNameEnd(work, nameStart), closeAt)
+    const name = nameEnd - nameStart <= 8 ? work.slice(nameStart, nameEnd).toLowerCase() : ''
+
+    if (!closing && name === 'body') bodyOpened = true
+    if (
+      !closing &&
+      (name === 'style' || name === 'title' || name === 'textarea' || name === 'xmp')
+    ) {
       htmlState = 'in_raw_text'
-      pendingRawTextClose = `</${rawTextTag[1].toLowerCase()}>`
-    } else {
-      const isInlineScript = /^<script/i.test(openTag) && !/\bsrc\s*=/.test(openTag)
-      if (
-        bodyOpened &&
-        !isInlineScript &&
-        !/^<\/?(?:script|style|link|meta|noscript)\b/i.test(openTag)
-      ) {
-        bodyHasContent = true
-      }
-      htmlState = isInlineScript ? 'in_inline_script' : 'outside'
+      pendingRawTextClose = `</${name}>`
+      return closeAt + 1
     }
+
+    const isInlineScript =
+      !closing &&
+      work.slice(nameStart, nameStart + 6).toLowerCase() === 'script' &&
+      !/\bsrc\s*=/.test(work.slice(start, closeAt + 1))
+    if (bodyOpened && !bodyHasContent && !isInlineScript && !RARI_NON_CONTENT_TAGS.has(name)) {
+      bodyHasContent = true
+    }
+    htmlState = isInlineScript ? 'in_inline_script' : 'outside'
     return closeAt + 1
   }
 
@@ -101,22 +131,25 @@ function rariCreateHtmlBoundaryTracker() {
 
   function trackHtmlBoundaries(text: string) {
     const work = prependPending(text)
+    if (work.length > 0) endedAtTag = work.charCodeAt(work.length - 1) === 62
     let i = 0
-    const lower = work.toLowerCase()
+    let lower: string | null = null
 
     while (i < work.length) {
       let next: number | boolean
       switch (htmlState) {
         case 'outside':
-          next = processOutside(work, lower, i)
+          next = processOutside(work, i)
           break
         case 'in_tag':
           next = processInTag(work, i)
           break
         case 'in_raw_text':
+          lower ??= work.toLowerCase()
           next = processRawText(work, lower, i)
           break
         case 'in_inline_script':
+          lower ??= work.toLowerCase()
           next = processInlineScript(work, lower, i)
           break
         default:

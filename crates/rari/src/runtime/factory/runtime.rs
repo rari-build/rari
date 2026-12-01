@@ -166,6 +166,7 @@ enum JsRequest {
         script_name: String,
         script_code: String,
         request_context: Arc<RequestContext>,
+        stream_id: Option<String>,
         timeout: Duration,
         result_tx: oneshot::Sender<Result<Value, RariError>>,
     },
@@ -635,6 +636,7 @@ async fn handle_js_request(
             script_name,
             script_code,
             request_context,
+            stream_id,
             timeout,
             result_tx,
         } => {
@@ -643,6 +645,7 @@ async fn handle_js_request(
                 &script_name,
                 &script_code,
                 request_context,
+                stream_id.as_deref(),
                 timeout,
                 result_tx,
             )? {
@@ -772,6 +775,7 @@ async fn handle_js_request(
                     &script_name,
                     &script_code,
                     &stream_id,
+                    Some(&request_id),
                     chunk_sender,
                 ) {
                     Ok(slot_key) => {
@@ -800,6 +804,7 @@ async fn handle_js_request(
                     &script_name,
                     &script_code,
                     &stream_id,
+                    None,
                     chunk_sender,
                 ) {
                     Ok(slot_key) => {
@@ -1164,18 +1169,7 @@ fn fail_pending_stream(
     stream: &mut PendingStream,
     err: RariError,
 ) {
-    let slot_key = &stream.slot_key;
-    let cleanup = format!(
-        r"(function() {{
-            if (globalThis['~rari_concurrent'] && globalThis['~rari_concurrent']['{slot_key}']) {{
-                delete globalThis['~rari_concurrent']['{slot_key}'];
-            }}
-            if (globalThis['{slot_key}']) {{
-                delete globalThis['{slot_key}'];
-            }}
-        }})()"
-    );
-    let _ = js_runtime.execute_script(format!("cleanup_stream_fail_{slot_key}"), cleanup);
+    utils::v8::cleanup_stream_slot(js_runtime, &stream.slot_key);
 
     if let Some(sender) = take_stream_sender(js_runtime, &stream.stream_id) {
         let _ = sender.try_send(Err(err.clone()));
@@ -1222,18 +1216,7 @@ fn check_pending_streams(
             continue;
         };
 
-        let slot_key = &stream.slot_key;
-        let cleanup = format!(
-            r"(function() {{
-                if (globalThis['~rari_concurrent'] && globalThis['~rari_concurrent']['{slot_key}']) {{
-                    delete globalThis['~rari_concurrent']['{slot_key}'];
-                }}
-                if (globalThis['{slot_key}']) {{
-                    delete globalThis['{slot_key}'];
-                }}
-            }})()"
-        );
-        let _ = js_runtime.execute_script(format!("cleanup_stream_{slot_key}"), cleanup);
+        utils::v8::cleanup_stream_slot(js_runtime, &stream.slot_key);
 
         let result = settled.map_err(RariError::js_execution);
 
@@ -1633,6 +1616,7 @@ impl JsRuntimeInterface for RariRuntime {
         request_context: Arc<RequestContext>,
         script_name: String,
         script_code: String,
+        stream_id: Option<String>,
         timeout: Duration,
     ) -> Pin<Box<dyn Future<Output = Result<Value, RariError>> + Send>> {
         let runtime = Self {
@@ -1647,6 +1631,7 @@ impl JsRuntimeInterface for RariRuntime {
                     script_name,
                     script_code,
                     request_context,
+                    stream_id,
                     timeout,
                     result_tx: response_sender,
                 })

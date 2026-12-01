@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
@@ -10,19 +11,12 @@ interface HtmlBoundaryTracker {
   trackHtmlBoundaries: (text: string) => boolean
   getState: () => string
 }
-function stripTsForVm(source: string): string {
-  return source
-    .replaceAll(': number | boolean', '')
-    .replaceAll(': string', '')
-    .replaceAll(': number', '')
-}
-
 function loadTracker(): () => HtmlBoundaryTracker {
   const sourcePath = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
     '../../../crates/rari/src/rendering/layout/js/html_boundaries.ts',
   )
-  const source = stripTsForVm(fs.readFileSync(sourcePath, 'utf8'))
+  const source = stripTypeScriptTypes(fs.readFileSync(sourcePath, 'utf8'))
   const sandbox: { rariCreateHtmlBoundaryTracker?: () => HtmlBoundaryTracker } = {}
   vm.runInNewContext(
     `${source}\nthis.rariCreateHtmlBoundaryTracker = rariCreateHtmlBoundaryTracker`,
@@ -142,5 +136,17 @@ describe('html boundary tracker (Fizz mux)', () => {
     tracker.reset()
     expect(tracker.safeToInjectFlight()).toBe(false)
     expect(tracker.getState()).toBe('outside')
+  })
+})
+
+describe('html boundary tracker text nodes', () => {
+  it('is not safe to inject in the middle of a text node', () => {
+    const tracker = createTracker()
+    tracker.trackHtmlBoundaries('<html><body><table><tbody><tr><td>1d122469-a9e4-479d-8b9')
+    expect(tracker.getState()).toBe('outside')
+    expect(tracker.safeToInjectFlight()).toBe(false)
+
+    tracker.trackHtmlBoundaries('c1</td></tr>')
+    expect(tracker.safeToInjectFlight()).toBe(true)
   })
 })

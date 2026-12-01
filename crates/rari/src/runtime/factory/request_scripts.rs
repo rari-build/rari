@@ -14,7 +14,7 @@ use crate::{
     runtime::{
         factory::utils::{
             constants::{create_graceful_error, is_runtime_restart_needed},
-            v8::{classify_event_loop_error, v8_to_json},
+            v8::{classify_event_loop_error, set_stream_id_globals, v8_to_json},
         },
         ops::RequestContextStore,
         timer_hints::register_event_loop_waker,
@@ -28,6 +28,7 @@ const REQUEST_ID_GLOBAL: &str = "~rari_script_request_id";
 pub(super) struct PendingRequestScript {
     promise: v8::Global<v8::Value>,
     request_id: String,
+    owns_context: bool,
     result_tx: Option<oneshot::Sender<Result<Value, RariError>>>,
     start: Instant,
     timeout: Duration,
@@ -42,16 +43,20 @@ fn wrap_in_request(script_code: &str) -> String {
     )
 }
 
-fn register_context(js_runtime: &JsRuntime, request_context: Arc<RequestContext>) {
+fn register_context(js_runtime: &JsRuntime, request_context: Arc<RequestContext>) -> bool {
     let op_state = js_runtime.op_state();
     let mut borrowed = op_state.borrow_mut();
     if let Some(store) = borrowed.try_borrow_mut::<RequestContextStore>() {
+        if store.get(request_context.request_id()).is_some() {
+            return false;
+        }
         store.insert(request_context);
     } else {
         let mut store = RequestContextStore::default();
         store.insert(request_context);
         borrowed.put(store);
     }
+    true
 }
 
 fn unregister_context(js_runtime: &JsRuntime, request_id: &str) {
@@ -79,14 +84,24 @@ pub(super) fn start_request_script(
     script_name: &str,
     script_code: &str,
     request_context: Arc<RequestContext>,
+    stream_id: Option<&str>,
     timeout: Duration,
     result_tx: oneshot::Sender<Result<Value, RariError>>,
 ) -> Result<Option<PendingRequestScript>, RariError> {
     let request_id = request_context.request_id().to_string();
-    register_context(js_runtime, request_context);
+    let owns_context = register_context(js_runtime, request_context);
+    let release = |js_runtime: &JsRuntime| {
+        if owns_context {
+            unregister_context(js_runtime, &request_id);
+        }
+    };
 
-    if let Err(e) = set_request_id_global(js_runtime, &request_id) {
-        unregister_context(js_runtime, &request_id);
+    let globals = set_request_id_global(js_runtime, &request_id).and_then(|()| match stream_id {
+        Some(stream_id) => set_stream_id_globals(js_runtime, stream_id, Some(&request_id)),
+        None => Ok(()),
+    });
+    if let Err(e) = globals {
+        release(js_runtime);
         let _ = result_tx.send(Err(e));
         return Ok(None);
     }
@@ -98,7 +113,7 @@ pub(super) fn start_request_script(
     let value = match started {
         Ok(value) => value,
         Err(e) => {
-            unregister_context(js_runtime, &request_id);
+            release(js_runtime);
             if is_runtime_restart_needed(&e) {
                 let _ = result_tx.send(Err(create_graceful_error()));
                 return Err(RariError::internal("Runtime restart needed".to_string()));
@@ -113,6 +128,7 @@ pub(super) fn start_request_script(
         return Ok(Some(PendingRequestScript {
             promise: value,
             request_id,
+            owns_context,
             result_tx: Some(result_tx),
             start: Instant::now(),
             timeout,
@@ -123,7 +139,7 @@ pub(super) fn start_request_script(
         let local = v8::Local::new(scope, &value);
         v8_to_json(scope, local)
     });
-    unregister_context(js_runtime, &request_id);
+    release(js_runtime);
     let _ = result_tx.send(result);
     Ok(None)
 }
@@ -177,7 +193,9 @@ pub(super) fn check_pending_request_scripts(
             ))),
             None => return true,
         };
-        unregister_context(js_runtime, &script.request_id);
+        if script.owns_context {
+            unregister_context(js_runtime, &script.request_id);
+        }
         if let Some(tx) = script.result_tx.take() {
             let _ = tx.send(outcome);
         }
@@ -190,7 +208,9 @@ pub(super) fn fail_pending_request_scripts(
     pending: &mut Vec<PendingRequestScript>,
 ) {
     for mut script in pending.drain(..) {
-        unregister_context(js_runtime, &script.request_id);
+        if script.owns_context {
+            unregister_context(js_runtime, &script.request_id);
+        }
         if let Some(tx) = script.result_tx.take() {
             let _ = tx.send(Err(create_graceful_error()));
         }

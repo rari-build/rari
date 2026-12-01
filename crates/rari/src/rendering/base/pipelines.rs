@@ -113,7 +113,7 @@ impl RenderPipelines {
             .runtime
             .execute_script(
                 "check_react_vendors".to_string(),
-                "typeof globalThis['~reactServer']?.renderToReadableStream === 'function'"
+                "typeof globalThis['~reactServer']?.renderToPipeableStream === 'function'"
                     .to_string(),
             )
             .await

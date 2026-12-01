@@ -56,7 +56,7 @@ impl RouteComposer {
             metadata_json,
             false,
             pathname_json,
-            None,
+            false,
             true,
             &[],
         )
@@ -76,7 +76,7 @@ impl RouteComposer {
         metadata_json: &str,
         defer_rsc: bool,
         action_post_url_json: &str,
-        capture_stream_id: Option<&str>,
+        capture_stream: bool,
         expand_root_layout: bool,
         reuse_layout_paths: &[String],
     ) -> String {
@@ -90,7 +90,7 @@ impl RouteComposer {
             metadata_json,
             defer_rsc,
             action_post_url_json,
-            capture_stream_id,
+            capture_stream,
             expand_root_layout,
             reuse_layout_paths,
             None,
@@ -108,7 +108,7 @@ impl RouteComposer {
         metadata_json: &str,
         defer_rsc: bool,
         action_post_url_json: &str,
-        capture_stream_id: Option<&str>,
+        capture_stream: bool,
         expand_root_layout: bool,
         reuse_layout_paths: &[String],
         rsc_binary_key: Option<&str>,
@@ -120,10 +120,7 @@ impl RouteComposer {
                 .unwrap_or_else(|_| "\"\"".to_string());
         let reuse_paths_json =
             serde_json::to_string(reuse_layout_paths).unwrap_or_else(|_| "[]".to_string());
-        let capture_stream_id_json = match capture_stream_id {
-            Some(id) => serde_json::to_string(id).unwrap_or_else(|_| "null".to_string()),
-            None => "null".to_string(),
-        };
+        let capture_stream_id_json = if capture_stream { "__RARI_STREAM_ID__" } else { "null" };
         let rsc_binary_key_json = match rsc_binary_key {
             Some(key) => serde_json::to_string(key).unwrap_or_else(|_| "null".to_string()),
             None => "null".to_string(),
@@ -296,14 +293,14 @@ mod tests {
             "{}",
             true,
             "\"/\"",
-            Some("stream-1"),
+            true,
             true,
             &[],
         );
 
         assert!(script.contains("expandRootLayout: true"));
         assert!(script.contains("deferRsc: true"));
-        assert!(script.contains("\"stream-1\""));
+        assert!(script.contains("captureStreamId: __RARI_STREAM_ID__"));
         assert!(script.contains("RootLayout"));
     }
 
@@ -354,7 +351,7 @@ mod tests {
             "{}",
             false,
             "\"/\"",
-            None,
+            false,
             true,
             &[],
         );
@@ -380,7 +377,7 @@ mod tests {
             "{}",
             false,
             "\"/about\"",
-            None,
+            false,
             true,
             &[],
         );
@@ -551,7 +548,7 @@ mod tests {
             "{}",
             false,
             "\"/blog/hello\"",
-            None,
+            false,
             true,
             &[],
         );
@@ -574,7 +571,7 @@ mod tests {
             "{}",
             false,
             "\"/about\"",
-            None,
+            false,
             true,
             &[],
         );
@@ -603,7 +600,7 @@ mod tests {
             "{}",
             true,
             "\"/about\"",
-            Some("stream-1"),
+            true,
             true,
             &["/".to_string()],
         );
@@ -644,7 +641,7 @@ mod tests {
             "{}",
             false,
             "\"/\"",
-            None,
+            false,
             true,
             &[],
             Some("nav-key"),

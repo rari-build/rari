@@ -1,6 +1,6 @@
 #![expect(clippy::missing_errors_doc)]
 
-use std::{future::Future, pin::Pin, sync::Arc};
+use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use bytes::Bytes;
 use rari_error::RariError;
@@ -209,24 +209,32 @@ impl LayoutHtmlCache {
     }
 }
 
-fn wrap_streaming_script(request_id: Option<&str>, stream_id: &str, script: &str) -> String {
-    let request_id_json = serde_json::to_string(request_id.unwrap_or(stream_id))
-        .unwrap_or_else(|_| "\"\"".to_string());
-    let stream_id_json = serde_json::to_string(stream_id).unwrap_or_else(|_| "\"\"".to_string());
+fn wrap_streaming_script(script: &str) -> String {
     format!(
         r"(async function() {{
-            const __RARI_REQUEST_ID__ = {request_id_json};
-            const __RARI_STREAM_ID__ = {stream_id_json};
+            const __RARI_STREAM_ID__ = globalThis['~rari_stream_id'];
+            const __RARI_REQUEST_ID__ = globalThis['~rari_stream_request_id'];
+            delete globalThis['~rari_stream_id'];
+            delete globalThis['~rari_stream_request_id'];
             const storage = globalThis['~rari']?.requestStorage;
             const body = async () => await ({script});
             if (storage && typeof storage.run === 'function') {{
                 return await storage.run(
-                    {{ requestId: __RARI_REQUEST_ID__, streamId: __RARI_STREAM_ID__ }},
+                    {{ ...storage.getStore(), requestId: __RARI_REQUEST_ID__, streamId: __RARI_STREAM_ID__ }},
                     body,
                 );
             }}
             return await body();
         }})()"
+    )
+}
+
+fn wrap_streaming_script_with_ids(stream_id: &str, script: &str) -> String {
+    let stream_id_json = serde_json::to_string(stream_id).unwrap_or_else(|_| "\"\"".to_string());
+    format!(
+        "(globalThis['~rari_stream_id'] = {stream_id_json}, \
+         globalThis['~rari_stream_request_id'] = {stream_id_json}, {})",
+        wrap_streaming_script(script)
     )
 }
 
@@ -281,7 +289,7 @@ async fn queue_streaming_script(
         return Err(e);
     }
 
-    let wrapped = wrap_streaming_script(request_id.as_deref(), &stream_id, &script);
+    let wrapped = wrap_streaming_script(&script);
     let completion = match handle
         .queue_script_for_streaming(
             stream_id,
@@ -348,13 +356,31 @@ async fn compose_then_queue_streaming_script(
         return Err(e);
     }
 
-    let check = wrap_streaming_script(
-        request_id.as_deref(),
-        &stream_id,
-        &stream_composition_check_script(&composition_script),
-    );
+    let check_script = stream_composition_check_script(&composition_script);
     let check_name = format!("{script_name}_compose");
-    let check_result = match handle.execute_script(check_name, check).await {
+    let check_run = match request_context.as_ref() {
+        Some(context) => {
+            handle
+                .runtime()
+                .execute_script_in_request(
+                    Arc::clone(context),
+                    check_name,
+                    wrap_streaming_script(&check_script),
+                    Some(stream_id.clone()),
+                    Duration::from_millis(handle.timeout_ms()),
+                )
+                .await
+        }
+        None => {
+            handle
+                .execute_script(
+                    check_name,
+                    wrap_streaming_script_with_ids(&stream_id, &check_script),
+                )
+                .await
+        }
+    };
+    let check_result = match check_run {
         Ok(result) => result,
         Err(e) => {
             if let Some(request_id) = request_id.as_deref() {
@@ -379,7 +405,7 @@ async fn compose_then_queue_streaming_script(
         return Err(err);
     }
 
-    let wrapped = wrap_streaming_script(request_id.as_deref(), &stream_id, &pump_script);
+    let wrapped = wrap_streaming_script(&pump_script);
     let completion = match handle
         .queue_script_for_streaming(
             stream_id,
@@ -585,7 +611,7 @@ impl LayoutRenderer {
             loading_component_id,
             loading_component_id.is_some(),
             false,
-            None,
+            false,
             true,
             Some(rsc_binary.key()),
         )?;
@@ -648,7 +674,7 @@ impl LayoutRenderer {
             loading_component_id.as_deref(),
             false,
             true,
-            None,
+            false,
             true,
         )?;
 
@@ -691,7 +717,7 @@ impl LayoutRenderer {
             loading_component_id.as_deref(),
             false,
             true,
-            None,
+            false,
             true,
         )?;
 
@@ -765,7 +791,7 @@ impl LayoutRenderer {
                     loading_component_id.as_deref(),
                     true,
                     true,
-                    Some(&stream_id),
+                    true,
                     true,
                 )?;
 
@@ -922,7 +948,7 @@ impl LayoutRenderer {
                         loading_component_id.as_deref(),
                         true,
                         true,
-                        Some(&stream_id),
+                        true,
                         true,
                     ) {
                         Ok(script) => script,
@@ -1385,18 +1411,19 @@ impl LayoutRenderer {
             loading_component_id,
             use_suspense,
             defer_rsc,
-            None,
+            false,
             true,
         )
     }
 
+    #[expect(clippy::fn_params_excessive_bools)]
     pub fn compose_route_script_with_stream(
         route_match: &AppRouteMatch,
         context: &LayoutRenderContext,
         loading_component_id: Option<&str>,
         use_suspense: bool,
         defer_rsc: bool,
-        capture_stream_id: Option<&str>,
+        capture_stream: bool,
         expand_root_layout: bool,
     ) -> Result<String, RariError> {
         Self::compose_route_script_inner(
@@ -1405,20 +1432,20 @@ impl LayoutRenderer {
             loading_component_id,
             use_suspense,
             defer_rsc,
-            capture_stream_id,
+            capture_stream,
             expand_root_layout,
             None,
         )
     }
 
-    #[expect(clippy::too_many_lines, clippy::too_many_arguments)]
+    #[expect(clippy::too_many_lines, clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
     fn compose_route_script_inner(
         route_match: &AppRouteMatch,
         context: &LayoutRenderContext,
         loading_component_id: Option<&str>,
         use_suspense: bool,
         defer_rsc: bool,
-        capture_stream_id: Option<&str>,
+        capture_stream: bool,
         expand_root_layout: bool,
         rsc_binary_key: Option<&str>,
     ) -> Result<String, RariError> {
@@ -1562,7 +1589,7 @@ impl LayoutRenderer {
             &metadata_json,
             defer_rsc,
             &action_post_url_json,
-            capture_stream_id,
+            capture_stream,
             expand_root_layout,
             &context.reuse_layout_paths,
             rsc_binary_key,

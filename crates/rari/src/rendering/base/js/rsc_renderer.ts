@@ -6,25 +6,15 @@ interface RscPayload {
 const exactUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 async function renderToRscPayload(element: unknown): Promise<RscPayload> {
-  const ReactServerRenderer = g['~reactServerRenderer']
-
-  if (
-    ReactServerRenderer == null ||
-    typeof ReactServerRenderer.renderToReadableStream !== 'function'
-  )
-    throw new Error('[rari] React Server renderer not loaded')
-
   const bundlerConfig = g['~rari']?.clientReferenceManifest ?? {}
-  const formState = g['~rari']?.actionFormState ?? undefined
 
-  const stream = await ReactServerRenderer.renderToReadableStream(element, bundlerConfig, {
-    formState,
+  const source = rariRenderFlightChunks(element, bundlerConfig, {
     onError(error: unknown) {
       console.error('[rari] RSC render error:', error)
     },
   })
 
-  const fullBuffer = await readStreamToUint8Array(stream)
+  const fullBuffer = await readChunksToUint8Array(source)
 
   const rari = (g['~rari'] ??= {})
   rari.lastRscBinary = fullBuffer

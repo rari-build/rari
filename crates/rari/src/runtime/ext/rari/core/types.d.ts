@@ -17,10 +17,15 @@ declare global {
       currentBoundaryId?: string | null
     }
     '~reactServer'?: {
-      renderToReadableStream: (
+      renderToPipeableStream: (
         element: unknown,
-        options?: Readonly<{ onError?: (error: unknown) => void }>,
-      ) => Promise<ReadableStream<Uint8Array>>
+        options?: Readonly<{
+          onShellReady?: () => void
+          onAllReady?: () => void
+          onShellError?: (error: unknown) => void
+          onError?: (error: unknown) => void
+        }>,
+      ) => { pipe: (destination: unknown) => unknown; abort: (reason?: unknown) => void }
     }
     '~flightClient'?: {
       createFromReadableStream: (
@@ -29,11 +34,11 @@ declare global {
       ) => Promise<unknown>
     }
     '~reactServerRenderer'?: {
-      renderToReadableStream: (
+      renderToPipeableStream: (
         element: unknown,
         bundlerConfig: unknown,
-        options?: Readonly<{ formState?: unknown; onError?: (error: unknown) => void }>,
-      ) => Promise<ReadableStream<Uint8Array>>
+        options?: Readonly<{ onError?: (error: unknown) => void; temporaryReferences?: unknown }>,
+      ) => { pipe: (destination: unknown) => unknown; abort: (reason?: unknown) => void }
       decodeAction?: (
         body: FormData,
         serverManifest: Readonly<{
@@ -177,9 +182,6 @@ declare global {
       apiHandler?: {
         callHandler: (requestData: any, moduleSpecifier: string, methodName: string) => Promise<any>
       }
-      readStream?: (stream: ReadableStream) => Promise<string>
-      readStreamToText?: (stream: ReadableStream) => Promise<string>
-      readStreamToUint8Array?: (stream: ReadableStream) => Promise<Uint8Array>
       ssrModules?: Partial<Record<string, { default?: unknown; [key: string]: unknown }>>
       serverManifest?: Partial<Record<string, { id: string; name?: string; chunks: string[] }>>
       registeredServerFunctions?: Set<string>

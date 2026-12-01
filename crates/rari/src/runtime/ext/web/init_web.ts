@@ -24,6 +24,13 @@ import {
 } from './shared_loaders.ts'
 import './init_errors.ts'
 
+const lazyNodeTimers = core.createLazyLoader<{
+  default: {
+    setImmediate: (...args: readonly unknown[]) => unknown
+    clearImmediate: (immediate: unknown) => void
+  }
+}>('node:timers')
+
 applyToDeno({
   refTimer: propWritableLazyLoaded(t => t.refTimer, lazyTimers),
   unrefTimer: propWritableLazyLoaded(t => t.unrefTimer, lazyTimers),
@@ -103,7 +110,8 @@ applyToGlobal({
     configurable: true,
   },
   refTimer: propWritableLazyLoaded(t => t.refTimer, lazyTimers),
-  setImmediate: propWritableLazyLoaded(t => t.setImmediate, lazyTimers),
+  setImmediate: propWritableLazyLoaded(t => t.default.setImmediate, lazyNodeTimers),
+  clearImmediate: propWritableLazyLoaded(t => t.default.clearImmediate, lazyNodeTimers),
   setInterval: propWritableLazyLoaded(t => t.setInterval, lazyTimers),
   setTimeout: {
     value(...args: readonly unknown[]) {
