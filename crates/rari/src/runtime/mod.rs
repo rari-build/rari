@@ -390,6 +390,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn action_state_set_outside_a_request_stays_out_of_it() {
+        let runtime = JsExecutionRuntime::with_pool_size(None, 1);
+        let result = runtime
+            .execute_script(
+                "request_scoped_action_state".into(),
+                r"(() => {
+                    const rari = globalThis['~rari'];
+                    rari.isActionRefreshCompose = true;
+                    const inRequest = rari.runInRequest('a', () => {
+                        rari.actionPostUrl = '/a';
+                        return {
+                            refresh: rari.isActionRefreshCompose ?? null,
+                            postUrl: rari.actionPostUrl,
+                        };
+                    });
+                    const other = rari.runInRequest('b', () => rari.actionPostUrl ?? null);
+                    const shared = rari.isActionRefreshCompose;
+                    rari.isActionRefreshCompose = undefined;
+                    return { inRequest, other, shared };
+                })()"
+                    .into(),
+            )
+            .await
+            .expect("script should run");
+
+        assert_eq!(
+            result,
+            serde_json::json!({
+                "inRequest": { "refresh": null, "postUrl": "/a" },
+                "other": null,
+                "shared": true,
+            })
+        );
+    }
+
+    #[tokio::test]
     async fn never_settling_script_still_times_out() {
         let runtime = JsExecutionRuntime::with_pool_size(None, 1);
         let error = runtime

@@ -37,6 +37,10 @@ const REQUEST_SCOPED_KEYS = [
   'blockingHeadScriptsHtml',
   'useCacheDynamicDepth',
   'pageCacheTags',
+  'actionPostUrl',
+  'isActionRefreshCompose',
+  'actionRefreshElement',
+  'actionRefreshSearch',
 ] as const
 
 for (const key of REQUEST_SCOPED_KEYS) {

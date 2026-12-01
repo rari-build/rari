@@ -15,9 +15,9 @@
     return { '~actionFlight': true }
   } finally {
     if (g['~rari']) {
-      delete g['~rari'].isActionRefreshCompose
-      delete g['~rari'].actionRefreshElement
-      delete g['~rari'].actionRefreshSearch
+      g['~rari'].isActionRefreshCompose = undefined
+      g['~rari'].actionRefreshElement = undefined
+      g['~rari'].actionRefreshSearch = undefined
       delete g['~rari'].pendingActionResult
       g['~rari'].capturedElement = undefined
     }
