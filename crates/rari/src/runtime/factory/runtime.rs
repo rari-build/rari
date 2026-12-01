@@ -192,9 +192,11 @@ fn is_priority_js_request(req: &JsRequest) -> bool {
     }
 }
 
-/// After this many consecutive priority receives while streams/batches are pending,
-/// force an event-loop pump so timers/chunk ops are not starved.
-const PRIORITY_FAIRNESS_QUOTA: u32 = 8;
+/// After this many consecutive request receives while work is pending, force an
+/// event-loop pump so timers, chunk ops and in-flight renders are not starved.
+const INTAKE_FAIRNESS_QUOTA: u32 = 8;
+
+const IDLE_RECHECK: Duration = Duration::from_millis(50);
 
 /// Poll the event loop exactly once: run the microtask checkpoint, dispatch
 /// completed ops and timers, and return without waiting for anything that is
@@ -262,7 +264,7 @@ impl RariRuntime {
                     let mut pending_streams: Vec<PendingStream> = Vec::new();
                     let mut pending_scripts: Vec<PendingRequestScript> = Vec::new();
                     let mut batch_id_counter: u64 = 0;
-                    let mut priority_streak: u32 = 0;
+                    let mut intake_streak: u32 = 0;
                     // Whether the event loop had work outstanding the last time it was
                     // polled. Every pump updates it; the no-pending branch drives the
                     // loop while waiting for requests whenever it is set.
@@ -276,8 +278,43 @@ impl RariRuntime {
                             // Short polls keep Suspense timers and chunk ops progressing under load.
                             // Longer polls delay timer wakeups and stretch stream latency.
                             let pump_budget_ms = if pending_streams.is_empty() { 50 } else { 2 };
-                            if priority_streak >= PRIORITY_FAIRNESS_QUOTA {
-                                priority_streak = 0;
+                            if !event_loop_busy {
+                                let deadline = earliest_pending_deadline(
+                                    &pending_batches,
+                                    &pending_streams,
+                                    &pending_scripts,
+                                );
+                                tokio::select! {
+                                    biased;
+                                    request = recv_js_request(&mut priority_receiver, &mut request_receiver) => {
+                                        match request {
+                                            Some(req) => {
+                                                intake_streak = intake_streak.saturating_add(1);
+                                                let result = handle_js_request(
+                                                    req,
+                                                    &mut js_runtime,
+                                                    &module_loader,
+                                                    &mut continue_processing,
+                                                    &mut pending_batches,
+                                                    &mut pending_streams,
+                                                    &mut pending_scripts,
+                                                    &mut batch_id_counter,
+                                                ).await;
+                                                if let Err(e) = result {
+                                                    eprintln!("[rari] Error processing request: {e}");
+                                                    break;
+                                                }
+                                                event_loop_busy = true;
+                                            }
+                                            None => {
+                                                continue_processing = false;
+                                            }
+                                        }
+                                    }
+                                    () = time::sleep_until(time::Instant::from_std(deadline)) => {}
+                                }
+                            } else if intake_streak >= INTAKE_FAIRNESS_QUOTA {
+                                intake_streak = 0;
                                 // One tick lets in-flight renders progress between
                                 // intakes without parking on a budget: with any
                                 // long-lived pending op (an open fetch, an interval)
@@ -299,12 +336,7 @@ impl RariRuntime {
                                     request = recv_js_request(&mut priority_receiver, &mut request_receiver) => {
                                         match request {
                                             Some(req) => {
-                                                if is_priority_js_request(&req) {
-                                                    priority_streak =
-                                                        priority_streak.saturating_add(1);
-                                                } else {
-                                                    priority_streak = 0;
-                                                }
+                                                intake_streak = intake_streak.saturating_add(1);
                                                 let result = handle_js_request(
                                                     req,
                                                     &mut js_runtime,
@@ -334,6 +366,7 @@ impl RariRuntime {
                                             &mut js_runtime, &pending_scripts, "concurrent pending"
                                         ),
                                     ) => {
+                                        intake_streak = 0;
                                         match event_loop_result {
                                             Ok(Ok(idle)) => event_loop_busy = !idle,
                                             Ok(Err(e)) => {
@@ -372,7 +405,7 @@ impl RariRuntime {
                                 }
                             }
                         } else {
-                            priority_streak = 0;
+                            intake_streak = 0;
                             // Nothing is tracked in pending_streams / pending_batches,
                             // but the event loop itself may still have work (a timer or
                             // op scheduled by a plain ExecuteScript). Drive it while
@@ -1133,6 +1166,21 @@ fn check_pending_batches(
             }
         }
     }
+}
+
+fn earliest_pending_deadline(
+    batches: &[PendingBatch],
+    streams: &[PendingStream],
+    scripts: &[PendingRequestScript],
+) -> Instant {
+    batches
+        .iter()
+        .map(|batch| batch.start + batch.timeout)
+        .chain(streams.iter().map(|stream| stream.start + stream.timeout))
+        .chain(scripts.iter().map(PendingRequestScript::deadline))
+        .chain([Instant::now() + IDLE_RECHECK])
+        .min()
+        .unwrap_or_else(Instant::now)
 }
 
 fn take_stream_sender(

@@ -726,12 +726,23 @@ impl JsRuntimePool {
         script_code: String,
     ) -> Result<Value, RariError> {
         let (handle, _load) = self.pick_runtime_for_streaming().await?;
+        let idx = handle.idx();
         let runtime = Arc::clone(handle.runtime());
         let timeout = Duration::from_millis(self.timeout_ms);
         let run = runtime.execute_script_in_request(ctx, script_name, script_code, None, timeout);
-        time::timeout(timeout + REQUEST_SCRIPT_TIMEOUT_GRACE, run).await.map_err(|_| {
-            RariError::timeout(format!("Request script timed out after {} ms", self.timeout_ms))
-        })?
+        match time::timeout(timeout + REQUEST_SCRIPT_TIMEOUT_GRACE, run).await {
+            Ok(result) => result,
+            Err(_) => {
+                if self.runtime_still_installed(idx, &runtime) {
+                    self.mark_unhealthy(idx);
+                    self.mark_needs_rebuild(idx);
+                }
+                Err(RariError::timeout(format!(
+                    "Request script timed out after {} ms",
+                    self.timeout_ms
+                )))
+            }
+        }
     }
 
     pub fn stream_load_at(&self, idx: usize) -> usize {

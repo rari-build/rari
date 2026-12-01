@@ -10,6 +10,8 @@ use std::{
 use deno_core::{OpState, op2};
 
 const TIMEOUT_MAX_MS: f64 = 2_147_483_647.0;
+const MAX_HINTED_DELAY: Duration = Duration::from_secs(1);
+const MAX_PENDING_HINTS: usize = 4096;
 
 #[derive(Default)]
 struct State {
@@ -32,6 +34,7 @@ impl Shared {
 
 pub struct TimerHints {
     shared: Arc<Shared>,
+    active: bool,
 }
 
 impl TimerHints {
@@ -40,14 +43,28 @@ impl TimerHints {
         let worker = Arc::clone(&shared);
         let spawned =
             thread::Builder::new().name("rari-timer-hints".to_string()).spawn(move || run(&worker));
-        if let Err(e) = spawned {
-            tracing::warn!("Timer hint thread failed to start, timers use tokio precision: {e}");
-        }
-        Self { shared }
+        let active = match spawned {
+            Ok(_) => true,
+            Err(e) => {
+                tracing::warn!(
+                    "Timer hint thread failed to start, timers use tokio precision: {e}"
+                );
+                false
+            }
+        };
+        Self { shared, active }
     }
 
-    pub fn hint(&self, deadline: Instant) {
-        self.shared.lock().deadlines.push(Reverse(deadline));
+    pub fn hint(&self, delay: Duration) {
+        if !self.active || delay > MAX_HINTED_DELAY {
+            return;
+        }
+        let mut state = self.shared.lock();
+        if state.deadlines.len() >= MAX_PENDING_HINTS {
+            return;
+        }
+        state.deadlines.push(Reverse(Instant::now() + delay));
+        drop(state);
         self.shared.wake.notify_one();
     }
 
@@ -118,7 +135,7 @@ fn timer_delay(delay_ms: f64) -> Duration {
 #[op2(fast)]
 pub fn op_rari_timer_hint(state: &OpState, delay_ms: f64) {
     if let Some(hints) = state.try_borrow::<TimerHints>() {
-        hints.hint(Instant::now() + timer_delay(delay_ms));
+        hints.hint(timer_delay(delay_ms));
     }
 }
 
@@ -162,12 +179,31 @@ mod tests {
     }
 
     #[test]
+    fn long_delays_and_excess_hints_are_left_to_tokio() {
+        let hints = TimerHints::new();
+        hints.hint(Duration::from_secs(5));
+        assert!(hints.shared.lock().deadlines.is_empty());
+
+        for _ in 0..MAX_PENDING_HINTS + 10 {
+            hints.hint(MAX_HINTED_DELAY);
+        }
+        assert_eq!(hints.shared.lock().deadlines.len(), MAX_PENDING_HINTS);
+    }
+
+    #[test]
+    fn an_inactive_queue_ignores_hints() {
+        let hints = TimerHints { shared: Arc::new(Shared::default()), active: false };
+        hints.hint(Duration::from_millis(1));
+        assert!(hints.shared.lock().deadlines.is_empty());
+    }
+
+    #[test]
     fn wakes_the_registered_waker_at_the_deadline() {
         let hints = TimerHints::new();
         let counter = Arc::new(CountingWaker(AtomicUsize::new(0)));
         hints.register_waker(&Waker::from(Arc::clone(&counter)));
         let start = Instant::now();
-        hints.hint(start + Duration::from_millis(5));
+        hints.hint(Duration::from_millis(5));
 
         while counter.0.load(Ordering::SeqCst) == 0 {
             assert!(start.elapsed() < Duration::from_secs(2), "waker never fired");

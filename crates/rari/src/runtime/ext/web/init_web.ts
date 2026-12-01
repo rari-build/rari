@@ -114,9 +114,14 @@ applyToGlobal({
   clearImmediate: propWritableLazyLoaded(t => t.default.clearImmediate, lazyNodeTimers),
   setInterval: propWritableLazyLoaded(t => t.setInterval, lazyTimers),
   setTimeout: {
-    value(...args: readonly unknown[]) {
-      const handle: unknown = Reflect.apply(lazyTimers().setTimeout, undefined, args)
-      core.ops.op_rari_timer_hint(Number(args[1]))
+    value(callback: unknown, delay?: unknown, ...rest: readonly unknown[]) {
+      const ms = Number(delay)
+      const handle: unknown = Reflect.apply(lazyTimers().setTimeout, undefined, [
+        callback,
+        ms,
+        ...rest,
+      ])
+      core.ops.op_rari_timer_hint(ms)
       return handle
     },
     writable: true,

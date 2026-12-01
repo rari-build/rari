@@ -34,6 +34,12 @@ pub(super) struct PendingRequestScript {
     timeout: Duration,
 }
 
+impl PendingRequestScript {
+    pub(super) fn deadline(&self) -> Instant {
+        self.start + self.timeout
+    }
+}
+
 fn wrap_in_request(script_code: &str) -> String {
     format!(
         "(() => {{ const rari = globalThis['~rari']; \
