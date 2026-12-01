@@ -205,9 +205,7 @@ describe('shared use cache storage', () => {
 
     await worker.write('k', 'computed after', { ttlMs: 60_000, writeToken: after.writeToken })
     await worker.write('k', 'computed before', { ttlMs: 60_000, writeToken: before.writeToken })
-    expect(await worker.read('k')).toBeNull()
 
-    await worker.write('k', 'computed after', { ttlMs: 60_000, writeToken: after.writeToken })
     expect(await worker.read('k')).toEqual({ value: 'computed after' })
   })
 

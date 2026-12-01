@@ -99,7 +99,9 @@ export class SharedMemoryCacheStorage implements CacheStorage {
   }
 
   async write(key: string, value: unknown, options: CacheWriteOptions): Promise<void> {
-    const generation = options.writeToken ?? this.generation(key)
+    const generation = this.generation(key)
+    if (options.writeToken !== undefined && options.writeToken !== generation)
+      return Promise.resolve()
 
     const json = isPlainData(value) ? JSON.stringify(value) : undefined
     if (json === undefined) {

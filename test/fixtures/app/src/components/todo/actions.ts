@@ -48,8 +48,15 @@ function isTodoList(value: unknown): value is Todo[] {
 
 const sessionStore = {
   get(id: string): Todo[] | undefined {
+    let text: string
     try {
-      const todos: unknown = JSON.parse(fs.readFileSync(sessionFile(id), 'utf8'))
+      text = fs.readFileSync(sessionFile(id), 'utf8')
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined
+      throw error
+    }
+    try {
+      const todos: unknown = JSON.parse(text)
       return isTodoList(todos) ? todos : undefined
     } catch {
       return undefined
