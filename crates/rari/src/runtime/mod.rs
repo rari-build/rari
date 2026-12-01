@@ -411,6 +411,16 @@ mod tests {
 
         assert_eq!(first, serde_json::json!({ "got": { "n": 1, "s": "a\"b" }, "left": null }));
         assert_eq!(second, serde_json::json!({ "got": [2], "left": null }));
+
+        let failed = runtime
+            .execute_script_with_args("args_syntax_error".into(), "(", r#"{"secret":1}"#.into())
+            .await;
+        assert!(failed.is_err());
+        let leftover = runtime
+            .execute_script("args_left".into(), "globalThis['~rari_script_args'] ?? null".into())
+            .await
+            .expect("leftover check");
+        assert_eq!(leftover, serde_json::Value::Null);
     }
 
     #[tokio::test]

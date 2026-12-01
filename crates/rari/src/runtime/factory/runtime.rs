@@ -708,6 +708,9 @@ async fn handle_js_request(
                 }
                 Err(e) => Err(e),
             };
+            if args.is_some() {
+                utils::v8::delete_global(js_runtime, interface::SCRIPT_ARGS_GLOBAL);
+            }
             if let Err(e) = &result
                 && is_runtime_restart_needed(e)
             {
