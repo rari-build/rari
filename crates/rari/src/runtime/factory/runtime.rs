@@ -311,7 +311,9 @@ impl RariRuntime {
                                             }
                                         }
                                     }
-                                    () = time::sleep_until(time::Instant::from_std(deadline)) => {}
+                                    () = time::sleep_until(time::Instant::from_std(deadline)) => {
+                                        event_loop_busy = true;
+                                    }
                                 }
                             } else if intake_streak >= INTAKE_FAIRNESS_QUOTA {
                                 intake_streak = 0;

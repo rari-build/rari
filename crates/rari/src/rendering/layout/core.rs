@@ -5,7 +5,10 @@ use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 use bytes::Bytes;
 use rari_error::RariError;
 use serde_json::Value;
-use tokio::sync::{mpsc, oneshot};
+use tokio::{
+    sync::{mpsc, oneshot},
+    time,
+};
 use uuid::Uuid;
 
 use super::{
@@ -25,7 +28,7 @@ use crate::{
     },
     runtime::{
         JsExecutionRuntime,
-        factory::{JsRuntimeInterface, StreamingSlotGuard},
+        factory::{JsRuntimeInterface, PooledRuntime, StreamingSlotGuard},
         ops::{self as runtime_ops},
     },
     server::{
@@ -43,6 +46,7 @@ use crate::{
 };
 
 const LAYOUT_KEY_PREFIX: &str = "layout:";
+const COMPOSITION_TIMEOUT_GRACE: Duration = Duration::from_secs(1);
 
 #[must_use]
 pub fn is_rari_page_not_found(err: &RariError) -> bool {
@@ -323,6 +327,34 @@ async fn queue_streaming_script(
     Ok((completion, stream_lease))
 }
 
+async fn run_stream_composition(
+    handle: &PooledRuntime,
+    request_context: Option<&Arc<RequestContext>>,
+    check_name: String,
+    stream_id: &str,
+    check_script: &str,
+) -> Result<Value, RariError> {
+    let Some(context) = request_context else {
+        return handle
+            .execute_script(check_name, wrap_streaming_script_with_ids(stream_id, check_script))
+            .await;
+    };
+    let timeout = Duration::from_millis(handle.timeout_ms());
+    let composition = handle.runtime().execute_script_in_request(
+        Arc::clone(context),
+        check_name,
+        wrap_streaming_script(check_script),
+        Some(stream_id.to_string()),
+        timeout,
+    );
+    time::timeout(timeout + COMPOSITION_TIMEOUT_GRACE, composition).await.unwrap_or_else(|_| {
+        Err(RariError::timeout(format!(
+            "Stream composition timed out after {} ms",
+            timeout.as_millis()
+        )))
+    })
+}
+
 /// Compose on the isolate before queueing the pump (RSC soft-nav needs notFound
 /// before headers). HTML hard-nav prefers [`queue_streaming_script`] with compose
 /// inlined in the pump so Suspense timers start without a Rust round-trip.
@@ -358,28 +390,14 @@ async fn compose_then_queue_streaming_script(
 
     let check_script = stream_composition_check_script(&composition_script);
     let check_name = format!("{script_name}_compose");
-    let check_run = match request_context.as_ref() {
-        Some(context) => {
-            handle
-                .runtime()
-                .execute_script_in_request(
-                    Arc::clone(context),
-                    check_name,
-                    wrap_streaming_script(&check_script),
-                    Some(stream_id.clone()),
-                    Duration::from_millis(handle.timeout_ms()),
-                )
-                .await
-        }
-        None => {
-            handle
-                .execute_script(
-                    check_name,
-                    wrap_streaming_script_with_ids(&stream_id, &check_script),
-                )
-                .await
-        }
-    };
+    let check_run = run_stream_composition(
+        &handle,
+        request_context.as_ref(),
+        check_name,
+        &stream_id,
+        &check_script,
+    )
+    .await;
     let check_result = match check_run {
         Ok(result) => result,
         Err(e) => {

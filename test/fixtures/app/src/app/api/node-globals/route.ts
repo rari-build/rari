@@ -2,15 +2,15 @@ export async function GET() {
   const immediate = await new Promise<string>(resolve => {
     setImmediate(resolve, 'ran')
   })
-  const cancelled = await new Promise<boolean>(resolve => {
-    const handle = setImmediate(() => {
-      resolve(false)
-    })
-    clearImmediate(handle)
-    setTimeout(() => {
-      resolve(true)
-    }, 5)
+  let cancelledRan = false
+  const handle = setImmediate(() => {
+    cancelledRan = true
   })
+  clearImmediate(handle)
+  await new Promise<void>(resolve => {
+    setImmediate(resolve)
+  })
+  const cancelled = !cancelledRan
 
   return Response.json({
     immediate,

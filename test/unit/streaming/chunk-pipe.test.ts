@@ -137,6 +137,36 @@ describe('rariCreateChunkPipe', () => {
     expect(await readAll(chunks.getReader())).toEqual(['héllo →'])
   })
 
+  it('settles overlapping reads in order and ends all of them', async () => {
+    const { createPipe } = load()
+    const { destination, source: chunks } = createPipe(() => {})
+    const reader = chunks.getReader()
+    const first = reader.read()
+    const second = reader.read()
+    const third = reader.read()
+    destination.write(encoder.encode('a'))
+    destination.write(encoder.encode('b'))
+    destination.end()
+
+    const decode = (result: Readonly<ReadResult>) =>
+      result.done ? null : new TextDecoder().decode(result.value)
+    expect(decode(await first)).toBe('a')
+    expect(decode(await second)).toBe('b')
+    expect(await third).toEqual({ done: true })
+  })
+
+  it('rejects every pending read when the render is destroyed', async () => {
+    const { createPipe } = load()
+    const { destination, source: chunks } = createPipe(() => {})
+    const reader = chunks.getReader()
+    const first = reader.read()
+    const second = reader.read()
+    destination.destroy(new Error('boom'))
+
+    await expect(first).rejects.toThrow('boom')
+    await expect(second).rejects.toThrow('boom')
+  })
+
   it('rejects a pending read when the render is destroyed', async () => {
     const { createPipe } = load()
     const { destination, source: chunks } = createPipe(() => {})

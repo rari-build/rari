@@ -180,7 +180,7 @@ mod tests {
 
     #[test]
     fn long_delays_and_excess_hints_are_left_to_tokio() {
-        let hints = TimerHints::new();
+        let hints = TimerHints { shared: Arc::new(Shared::default()), active: true };
         hints.hint(Duration::from_secs(5));
         assert!(hints.shared.lock().deadlines.is_empty());
 

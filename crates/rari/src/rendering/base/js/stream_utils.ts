@@ -25,7 +25,7 @@ function rariCreateChunkPipe(onCancel: (reason: unknown) => void): {
   const queue: Uint8Array[] = []
   let ended = false
   let failure: { error: unknown } | null = null
-  let waiting: PromiseWithResolvers<RariChunkReadResult> | null = null
+  const waiting: PromiseWithResolvers<RariChunkReadResult>[] = []
 
   function takeQueued(): Uint8Array | undefined {
     if (queue.length <= 1) return queue.shift()
@@ -42,18 +42,12 @@ function rariCreateChunkPipe(onCancel: (reason: unknown) => void): {
   }
 
   function settle(): void {
-    if (!waiting) return
-    const pending = waiting
-    const value = takeQueued()
-    if (value !== undefined) {
-      waiting = null
-      pending.resolve({ done: false, value })
-    } else if (failure) {
-      waiting = null
-      pending.reject(failure.error)
-    } else if (ended) {
-      waiting = null
-      pending.resolve({ done: true })
+    while (waiting.length > 0) {
+      const value = takeQueued()
+      if (value !== undefined) waiting.shift()?.resolve({ done: false, value })
+      else if (failure) waiting.shift()?.reject(failure.error)
+      else if (ended) waiting.shift()?.resolve({ done: true })
+      else return
     }
   }
 
@@ -81,12 +75,15 @@ function rariCreateChunkPipe(onCancel: (reason: unknown) => void): {
 
   const reader: RariChunkReader = {
     async read() {
-      const value = takeQueued()
-      if (value !== undefined) return { done: false, value }
-      if (failure) throw failure.error
-      if (ended) return { done: true }
-      waiting = Promise.withResolvers<RariChunkReadResult>()
-      return waiting.promise
+      if (waiting.length === 0) {
+        const value = takeQueued()
+        if (value !== undefined) return { done: false, value }
+        if (failure) throw failure.error
+        if (ended) return { done: true }
+      }
+      const pending = Promise.withResolvers<RariChunkReadResult>()
+      waiting.push(pending)
+      return pending.promise
     },
     async cancel(reason) {
       if (!ended) {
