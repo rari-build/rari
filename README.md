@@ -8,7 +8,7 @@
 
 > Runtime Accelerated Rendering Infrastructure
 
-[![npm version](https://img.shields.io/npm/v/rari.svg)](https://www.npmjs.com/package/rari)
+[![npm version](https://npmx.dev/api/registry/badge/version/rari)](https://npmx.dev/package/rari)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Discord](https://img.shields.io/badge/chat-discord-blue?style=flat&logo=discord)](https://discord.gg/GSh2Ak3b8Q)
 [![CodSpeed](https://img.shields.io/endpoint?url=https://codspeed.io/badge.json)](https://app.codspeed.io/rari-build/rari?utm_source=badge)
