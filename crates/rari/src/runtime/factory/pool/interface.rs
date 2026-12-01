@@ -11,7 +11,7 @@ use tokio::{
 };
 
 use super::JsRuntimePool;
-use crate::error::RariError;
+use crate::{error::RariError, runtime::factory::script_with_inline_args};
 
 fn pool_unavailable_error() -> RariError {
     RariError::js_runtime("No healthy JS runtime available in pool".to_string())
@@ -92,6 +92,24 @@ impl JsRuntimePool {
             })
             .await
         }
+    }
+
+    pub async fn execute_script_with_args(
+        &self,
+        script_name: String,
+        body: &str,
+        args_json: String,
+    ) -> Result<Value, RariError> {
+        if self.setup_mode.load(Ordering::Acquire) {
+            return self
+                .execute_script(script_name, script_with_inline_args(body, &args_json))
+                .await;
+        }
+        self.probe_and_heal().await;
+        self.execute_on_admitted_healthy_slot("execute_script", |runtime| {
+            runtime.execute_script_with_args(script_name.clone(), body, args_json.clone())
+        })
+        .await
     }
 
     pub async fn execute_script_batch(

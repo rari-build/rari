@@ -38,6 +38,9 @@ pub fn merge_metadata_list(items: &[Value]) -> Value {
     merged
 }
 
+const COLLECT_METADATA_SCRIPT: &str = "globalThis['~rari'].metadataCollector.collectDetailed(\
+    __rariArgs.layoutPaths, __rariArgs.pagePath, __rariArgs.params, __rariArgs.searchParams)";
+
 pub struct JsExecutionRuntime {
     pool: Arc<JsRuntimePool>,
 }
@@ -129,6 +132,15 @@ impl JsExecutionRuntime {
         self.pool.execute_script(script_name, script_code).await
     }
 
+    pub async fn execute_script_with_args(
+        &self,
+        script_name: String,
+        body: &str,
+        args_json: String,
+    ) -> Result<Value, RariError> {
+        self.pool.execute_script_with_args(script_name, body, args_json).await
+    }
+
     pub async fn execute_script_batch(
         self: &Arc<Self>,
         scripts: Vec<(String, String)>,
@@ -177,19 +189,13 @@ impl JsExecutionRuntime {
         let data_json =
             serde_json::to_string(&data).map_err(|e| RariError::serialization(e.to_string()))?;
 
-        let script = format!(
-            r"(function() {{
-                const data = {data_json};
-                return globalThis['~rari'].metadataCollector.collectDetailed(
-                    data.layoutPaths,
-                    data.pagePath,
-                    data.params,
-                    data.searchParams
-                );
-            }})()"
-        );
-
-        let collected = self.execute_script("collect_metadata".to_string(), script).await?;
+        let collected = self
+            .execute_script_with_args(
+                "collect_metadata".to_string(),
+                COLLECT_METADATA_SCRIPT,
+                data_json,
+            )
+            .await?;
 
         let metadata_array =
             collected.get("metadata").and_then(Value::as_array).ok_or_else(|| {
@@ -385,6 +391,34 @@ mod tests {
             .expect("script should run");
 
         assert_eq!(result, serde_json::json!({ "inA": "a", "inB": null, "shared": "shared" }));
+    }
+
+    #[tokio::test]
+    async fn script_args_reach_a_constant_script_and_are_cleared() {
+        let runtime = JsExecutionRuntime::with_pool_size(None, 1);
+        let body =
+            "(async () => ({ got: __rariArgs, left: globalThis['~rari_script_args'] ?? null }))()";
+        let first = runtime
+            .execute_script_with_args("args_test".into(), body, r#"{"n":1,"s":"a\"b"}"#.into())
+            .await
+            .expect("first call");
+        let second = runtime
+            .execute_script_with_args("args_test".into(), body, "[2]".into())
+            .await
+            .expect("second call");
+
+        assert_eq!(first, serde_json::json!({ "got": { "n": 1, "s": "a\"b" }, "left": null }));
+        assert_eq!(second, serde_json::json!({ "got": [2], "left": null }));
+
+        let failed = runtime
+            .execute_script_with_args("args_syntax_error".into(), "(", r#"{"secret":1}"#.into())
+            .await;
+        assert!(failed.is_err());
+        let leftover = runtime
+            .execute_script("args_left".into(), "globalThis['~rari_script_args'] ?? null".into())
+            .await
+            .expect("leftover check");
+        assert_eq!(leftover, serde_json::Value::Null);
     }
 
     #[tokio::test]

@@ -104,6 +104,36 @@ const FIZZ_CHUNK_PUMP_HELPER: &str = r"
                         }
 ";
 
+const CHECK_NOT_FOUND_SCRIPT: &str = r"(async () => {
+    const isNotFoundError = (error) =>
+        error?.digest === 'RARI_NOT_FOUND' || error?.message === 'RARI_NOT_FOUND';
+    try {
+        const module = await import(__rariArgs.pagePath);
+        if (typeof module.getData !== 'function') {
+            return { notFound: false, hasGetData: false };
+        }
+        try {
+            const result = await module.getData(__rariArgs.pageProps);
+            return { notFound: result?.notFound === true };
+        } catch (error) {
+            if (isNotFoundError(error)) {
+                return { notFound: true };
+            }
+            throw error;
+        }
+    } catch (error) {
+        console.error('[check_page_not_found] Error:', error);
+        return { notFound: false };
+    }
+})()";
+
+const SET_ACTION_REFRESH_SEARCH_SCRIPT: &str = "(() => {
+    const rari = (globalThis['~rari'] ??= {});
+    rari.isActionRefreshCompose = true;
+    rari.actionRefreshSearch = __rariArgs;
+    return null;
+})()";
+
 const ROUTE_DATA_FROM_REQUEST: &str = "JSON.parse(Deno.core.ops.op_rari_take_route_data(globalThis['~rari']?.currentRequestId?.() ?? '') ?? 'null')";
 
 pub struct ComposedRoute {
@@ -114,6 +144,15 @@ pub struct ComposedRoute {
 impl ComposedRoute {
     pub fn inline(&self) -> String {
         format!("((__rariRoute) => ({}))({})", self.body, self.data)
+    }
+
+    pub async fn execute_on(
+        &self,
+        runtime: &Arc<dyn JsRuntimeInterface>,
+        script_name: String,
+    ) -> Result<Value, RariError> {
+        let body = format!("((__rariRoute) => ({}))(__rariArgs)", self.body);
+        runtime.execute_script_with_args(script_name, &body, self.data.clone()).await
     }
 
     pub fn for_request(&self, request_context: Option<&RequestContext>) -> String {
@@ -544,7 +583,6 @@ impl LayoutRenderer {
         }
 
         let page_props = utils::create_page_props(route_match, context)?;
-        let page_props_json = serde_json::to_string(&page_props)?;
 
         let page_file_path = match route_exports::built_module_path(&route_match.route.file_path)
             .await
@@ -559,43 +597,25 @@ impl LayoutRenderer {
 
         let page_path = path_to_file_url(&page_file_path);
 
-        let check_script = format!(
-            r#"
-            (async () => {{
-                const isNotFoundError = (error) =>
-                    error?.digest === 'RARI_NOT_FOUND' || error?.message === 'RARI_NOT_FOUND';
-
-                try {{
-                    const module = await import("{page_path}");
-
-                    if (typeof module.getData !== 'function') {{
-                        return {{ notFound: false, hasGetData: false }};
-                    }}
-
-                    const pageProps = {page_props_json};
-                    try {{
-                        const result = await module.getData(pageProps);
-                        return {{ notFound: result?.notFound === true }};
-                    }} catch (error) {{
-                        if (isNotFoundError(error)) {{
-                            return {{ notFound: true }};
-                        }}
-                        throw error;
-                    }}
-                }} catch (error) {{
-                    console.error('[check_page_not_found] Error:', error);
-                    return {{ notFound: false }};
-                }}
-            }})()
-            "#
-        );
+        let args = serde_json::json!({ "pagePath": page_path, "pageProps": page_props });
+        let args_json = serde_json::to_string(&args)?;
 
         let result = if let Some(runtime) = sticky_runtime {
-            runtime.execute_script("check_not_found".to_string(), check_script).await?
+            runtime
+                .execute_script_with_args(
+                    "check_not_found".to_string(),
+                    CHECK_NOT_FOUND_SCRIPT,
+                    args_json,
+                )
+                .await?
         } else {
             self.pipelines
                 .runtime()
-                .execute_script("check_not_found".to_string(), check_script)
+                .execute_script_with_args(
+                    "check_not_found".to_string(),
+                    CHECK_NOT_FOUND_SCRIPT,
+                    args_json,
+                )
                 .await?
         };
 
@@ -724,17 +744,14 @@ impl LayoutRenderer {
         )?
         .for_request(Some(&request_context));
 
-        let set_search_script = format!(
-            "globalThis['~rari'] = globalThis['~rari'] || {{}}; globalThis['~rari'].isActionRefreshCompose = true; globalThis['~rari'].actionRefreshSearch = {};",
-            serde_json::to_string(&action_refresh_search)
-                .map_err(|e| RariError::serialization(e.to_string()))?
-        );
+        let search_json = serde_json::to_string(&action_refresh_search)
+            .map_err(|e| RariError::serialization(e.to_string()))?;
 
         let runtime = { self.rsc_runtime().await? };
 
         runtime
             .with_request_context(request_context, move |rt| async move {
-                Self::run_action_refresh_scripts(&rt, set_search_script, composition_script).await
+                Self::run_action_refresh_scripts(&rt, search_json, composition_script).await
             })
             .await
     }
@@ -757,7 +774,7 @@ impl LayoutRenderer {
             None
         };
 
-        let composition_script = Self::compose_route_script_with_stream(
+        let composed = Self::compose_route_script_inner(
             route_match,
             context,
             loading_component_id.as_deref(),
@@ -765,23 +782,37 @@ impl LayoutRenderer {
             true,
             false,
             true,
+            None,
         )?;
 
-        let set_search_script = format!(
-            "globalThis['~rari'] = globalThis['~rari'] || {{}}; globalThis['~rari'].isActionRefreshCompose = true; globalThis['~rari'].actionRefreshSearch = {};",
-            serde_json::to_string(&action_refresh_search)
-                .map_err(|e| RariError::serialization(e.to_string()))?
-        );
+        let search_json = serde_json::to_string(&action_refresh_search)
+            .map_err(|e| RariError::serialization(e.to_string()))?;
 
-        Self::run_action_refresh_scripts(runtime, set_search_script, composition_script).await
+        Self::set_action_refresh_search(runtime, search_json).await?;
+        composed.execute_on(runtime, "action_refresh_compose".to_string()).await?;
+        Ok(())
+    }
+
+    async fn set_action_refresh_search(
+        runtime: &Arc<dyn JsRuntimeInterface>,
+        search_json: String,
+    ) -> Result<(), RariError> {
+        runtime
+            .execute_script_with_args(
+                "set_action_refresh_search".to_string(),
+                SET_ACTION_REFRESH_SEARCH_SCRIPT,
+                search_json,
+            )
+            .await?;
+        Ok(())
     }
 
     async fn run_action_refresh_scripts(
         runtime: &Arc<dyn JsRuntimeInterface>,
-        set_search_script: String,
+        search_json: String,
         composition_script: String,
     ) -> Result<(), RariError> {
-        runtime.execute_script("set_action_refresh_search".to_string(), set_search_script).await?;
+        Self::set_action_refresh_search(runtime, search_json).await?;
         runtime.execute_script("action_refresh_compose".to_string(), composition_script).await?;
         Ok(())
     }

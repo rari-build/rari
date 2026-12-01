@@ -246,6 +246,15 @@ pub fn set_string_globals(
     Ok(())
 }
 
+pub fn delete_global(runtime: &mut JsRuntime, key: &str) {
+    let context = runtime.main_context();
+    v8::scope_with_context!(scope, runtime.v8_isolate(), context);
+    let global = scope.get_current_context().global(scope);
+    if let Some(key) = v8::String::new(scope, key) {
+        global.delete(scope, key.into());
+    }
+}
+
 pub const STREAM_ID_GLOBAL: &str = "~rari_stream_id";
 pub const STREAM_REQUEST_ID_GLOBAL: &str = "~rari_stream_request_id";
 
