@@ -37,7 +37,7 @@ pub use handle::PooledRuntime;
 pub use lease::LeasedRequestRuntime;
 pub use strategy::{PickStrategy, RoundRobinStrategy};
 
-use super::interface::JsRuntimeInterface;
+use super::interface::{JsRuntimeInterface, RequestStream};
 use crate::server::middleware::request_context::RequestContext;
 
 /// Default wall-clock timeout for pool-wrapped JS ops (`execute_script`,
@@ -724,12 +724,13 @@ impl JsRuntimePool {
         ctx: Arc<RequestContext>,
         script_name: String,
         script_code: String,
+        stream: Option<RequestStream>,
     ) -> Result<Value, RariError> {
         let (handle, _load) = self.pick_runtime_for_streaming().await?;
         let idx = handle.idx();
         let runtime = Arc::clone(handle.runtime());
         let timeout = Duration::from_millis(self.timeout_ms);
-        let run = runtime.execute_script_in_request(ctx, script_name, script_code, None, timeout);
+        let run = runtime.execute_script_in_request(ctx, script_name, script_code, stream, timeout);
         match time::timeout(timeout + REQUEST_SCRIPT_TIMEOUT_GRACE, run).await {
             Ok(result) => result,
             Err(_) => {

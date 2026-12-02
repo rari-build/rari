@@ -10,7 +10,7 @@ pub(crate) mod utils;
 
 use std::sync::Arc;
 
-pub use interface::{JsRuntimeInterface, script_with_inline_args};
+pub use interface::{ChunkSender, JsRuntimeInterface, RequestStream, script_with_inline_args};
 pub use pool::{
     JsRuntimePool, LeasedRequestRuntime, PooledRuntime, PostRebuildHook, StreamingSlotGuard,
 };

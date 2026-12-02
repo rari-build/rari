@@ -6,6 +6,7 @@ use bytes::Bytes;
 use serde_json::Value;
 use tokio::{
     sync::{mpsc, oneshot},
+    task::JoinHandle,
     time,
 };
 use uuid::Uuid;
@@ -28,7 +29,7 @@ use crate::{
     },
     runtime::{
         JsExecutionRuntime,
-        factory::{JsRuntimeInterface, PooledRuntime, StreamingSlotGuard},
+        factory::{JsRuntimeInterface, PooledRuntime, RequestStream, StreamingSlotGuard},
         ops::{self as runtime_ops},
     },
     server::{
@@ -133,6 +134,43 @@ const SET_ACTION_REFRESH_SEARCH_SCRIPT: &str = "(() => {
     rari.actionRefreshSearch = __rariArgs;
     return null;
 })()";
+
+const STATIC_STREAM_ID_FROM_REQUEST: &str = "(() => { \
+    const id = globalThis['~rari_stream_id'] ?? null; \
+    delete globalThis['~rari_stream_id']; \
+    delete globalThis['~rari_stream_request_id']; \
+    return id; })()";
+
+const DOCTYPE_SHELL: &[u8] = b"<!DOCTYPE html>";
+
+enum StaticOutcome {
+    Document(Value),
+    Streaming(Option<Vec<u8>>),
+}
+
+async fn await_document_or_stream(
+    render: &mut JoinHandle<Result<Value, RariError>>,
+    chunks: &mut mpsc::Receiver<Result<Vec<u8>, RariError>>,
+) -> Result<StaticOutcome, RariError> {
+    let mut chunks_open = true;
+    loop {
+        tokio::select! {
+            joined = &mut *render => {
+                let value = joined
+                    .map_err(|e| RariError::internal(format!("Static render task failed: {e}")))??;
+                if value.get("streamed").and_then(Value::as_bool) == Some(true) {
+                    return Ok(StaticOutcome::Streaming(None));
+                }
+                return Ok(StaticOutcome::Document(value));
+            }
+            chunk = chunks.recv(), if chunks_open => match chunk {
+                Some(Ok(bytes)) => return Ok(StaticOutcome::Streaming(Some(bytes))),
+                Some(Err(e)) => return Err(e),
+                None => chunks_open = false,
+            },
+        }
+    }
+}
 
 const ROUTE_DATA_FROM_REQUEST: &str = "JSON.parse(Deno.core.ops.op_rari_take_route_data(globalThis['~rari']?.currentRequestId?.() ?? '') ?? 'null')";
 
@@ -407,7 +445,7 @@ async fn run_stream_composition(
         Arc::clone(context),
         check_name,
         wrap_streaming_script(check_script),
-        Some(stream_id.to_string()),
+        Some(RequestStream::id_only(stream_id.to_string())),
         timeout,
     );
     if let Ok(result) = time::timeout(timeout + COMPOSITION_TIMEOUT_GRACE, composition).await {
@@ -1165,6 +1203,9 @@ impl LayoutRenderer {
                 let request_context = request_context.clone();
 
                 let request_id = request_context.as_deref().map(|ctx| ctx.request_id().to_string());
+                let streamable =
+                    request_context.as_deref().is_some_and(|ctx| ctx.action_form_state.is_none());
+                let stream_id_js = if streamable { STATIC_STREAM_ID_FROM_REQUEST } else { "null" };
 
                 let prepared = {
                     let composition_script = composition_script.clone();
@@ -1212,7 +1253,9 @@ impl LayoutRenderer {
 
                         let script = format!(
                             r"(async function() {{
+                        const __RARI_STREAM_ID__ = {stream_id_js};
                         let caughtErrors = [];
+                        {FIZZ_STREAM_ERROR_HELPER}
                         const isNotFoundError = (error) =>
                             error?.digest === 'RARI_NOT_FOUND' || error?.message === 'RARI_NOT_FOUND';
                         try {{
@@ -1246,7 +1289,13 @@ impl LayoutRenderer {
                                 capturedElement,
                                 headContent: (typeof blockingHead === 'string' ? blockingHead : '') + {head_content_json},
                                 caughtErrors,
+                                streamId: __RARI_STREAM_ID__,
                             }});
+
+                            if (html === null) {{
+                                {FIZZ_STREAM_ERROR_INJECTION}
+                                return {{ ok: true, streamed: true }};
+                            }}
 
                             if (caughtErrors.some(isNotFoundError)) {{
                                 return {{ ok: false, notFound: true }};
@@ -1380,7 +1429,42 @@ impl LayoutRenderer {
                 let script_name = "static_document_render".to_string();
                 let result = match request_context {
                     Some(ctx) if ctx.action_form_state.is_none() => {
-                        runtime.execute_script_in_request(ctx, script_name, script).await?
+                        let (chunk_sender, mut chunk_receiver) =
+                            mpsc::channel::<Result<Vec<u8>, RariError>>(128);
+                        let stream =
+                            RequestStream::with_sender(Uuid::new_v4().to_string(), chunk_sender);
+                        let render_runtime = Arc::clone(&runtime);
+                        let mut render = tokio::spawn(async move {
+                            render_runtime
+                                .execute_script_in_request(ctx, script_name, script, Some(stream))
+                                .await
+                        });
+                        match await_document_or_stream(&mut render, &mut chunk_receiver).await? {
+                            StaticOutcome::Document(value) => value,
+                            StaticOutcome::Streaming(first) => {
+                                tokio::spawn(async move {
+                                    match render.await {
+                                        Ok(Err(e)) => {
+                                            tracing::error!("Streamed render failed: {e}");
+                                        }
+                                        Err(e) => {
+                                            tracing::error!("Streamed render task failed: {e}");
+                                        }
+                                        Ok(Ok(_)) => {}
+                                    }
+                                });
+                                let mut shell = DOCTYPE_SHELL.to_vec();
+                                if let Some(first) = first {
+                                    shell.extend_from_slice(&first);
+                                }
+                                return Ok(RenderResult::Chunked {
+                                    content_type: ChunkedContentType::Html,
+                                    shell: Bytes::from(shell),
+                                    closing: Bytes::new(),
+                                    chunks: chunk_receiver,
+                                });
+                            }
+                        }
                     }
                     Some(ctx) => {
                         runtime

@@ -121,32 +121,45 @@ function rariRenderFlightChunks(
 async function rariRenderHtmlChunks(
   element: unknown,
   onError: (error: unknown) => void,
-  waitForAll = false,
-): Promise<{ source: RariChunkSource; allReady: Promise<void> }> {
+  waitForAll: boolean | 'auto' = false,
+): Promise<{ source: RariChunkSource; allReady: Promise<void>; suspended: boolean }> {
   const server = g['~reactServer']
   if (!server?.renderToPipeableStream) throw new Error('[rari] Fizz renderer not loaded')
 
-  const shell = Promise.withResolvers<{ source: RariChunkSource; allReady: Promise<void> }>()
+  const shell = Promise.withResolvers<{
+    source: RariChunkSource
+    allReady: Promise<void>
+    suspended: boolean
+  }>()
   const allReady = Promise.withResolvers<void>()
   let abort: (reason?: unknown) => void = () => {}
+  let piped = false
+  let allReadyFired = false
   const { destination, source } = rariCreateChunkPipe(reason => {
     abort(reason)
   })
+  const start = (suspended: boolean) => {
+    if (piped) return
+    piped = true
+    rendering.pipe(destination)
+    shell.resolve({ source, allReady: allReady.promise, suspended })
+  }
   const rendering = server.renderToPipeableStream(element, {
     onShellReady() {
-      if (waitForAll) return
-      rendering.pipe(destination)
-      shell.resolve({ source, allReady: allReady.promise })
+      if (waitForAll === false) start(true)
+      else if (waitForAll === 'auto')
+        queueMicrotask(() => {
+          if (!allReadyFired) start(true)
+        })
     },
     onShellError(error: unknown) {
       shell.reject(error)
       allReady.reject(error)
     },
     onAllReady() {
+      allReadyFired = true
       allReady.resolve()
-      if (!waitForAll) return
-      rendering.pipe(destination)
-      shell.resolve({ source, allReady: allReady.promise })
+      if (waitForAll !== false) start(false)
     },
     onError,
   })

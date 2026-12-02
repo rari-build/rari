@@ -12,11 +12,14 @@ use tokio::sync::oneshot;
 use crate::{
     error::RariError,
     runtime::{
-        factory::utils::{
-            constants::{create_graceful_error, is_runtime_restart_needed},
-            v8::{classify_event_loop_error, set_stream_id_globals, v8_to_json},
+        factory::{
+            interface::{ChunkSender, RequestStream},
+            utils::{
+                constants::{create_graceful_error, is_runtime_restart_needed},
+                v8::{classify_event_loop_error, set_stream_id_globals, v8_to_json},
+            },
         },
-        ops::RequestContextStore,
+        ops::{RequestContextStore, StreamOpState},
         timer_hints::register_event_loop_waker,
     },
     server::middleware::request_context::RequestContext,
@@ -29,6 +32,7 @@ pub(super) struct PendingRequestScript {
     promise: v8::Global<v8::Value>,
     request_id: String,
     owns_context: bool,
+    stream_sender_id: Option<String>,
     result_tx: Option<oneshot::Sender<Result<Value, RariError>>>,
     start: Instant,
     timeout: Duration,
@@ -65,6 +69,27 @@ fn register_context(js_runtime: &JsRuntime, request_context: Arc<RequestContext>
     true
 }
 
+fn register_stream_sender(js_runtime: &JsRuntime, stream_id: &str, sender: ChunkSender) -> bool {
+    let op_state = js_runtime.op_state();
+    let mut borrowed = op_state.borrow_mut();
+    let Some(stream_state) = borrowed.try_borrow_mut::<StreamOpState>() else {
+        return false;
+    };
+    stream_state.register_sender(stream_id.to_string(), sender);
+    true
+}
+
+fn release_stream_sender(js_runtime: &JsRuntime, stream_id: Option<&str>) {
+    let Some(stream_id) = stream_id else {
+        return;
+    };
+    let op_state = js_runtime.op_state();
+    let mut borrowed = op_state.borrow_mut();
+    if let Some(stream_state) = borrowed.try_borrow_mut::<StreamOpState>() {
+        stream_state.take_sender(stream_id);
+    }
+}
+
 fn unregister_context(js_runtime: &JsRuntime, request_id: &str) {
     let op_state = js_runtime.op_state();
     let mut borrowed = op_state.borrow_mut();
@@ -90,22 +115,30 @@ pub(super) fn start_request_script(
     script_name: &str,
     script_code: &str,
     request_context: Arc<RequestContext>,
-    stream_id: Option<&str>,
+    stream: Option<RequestStream>,
     timeout: Duration,
     result_tx: oneshot::Sender<Result<Value, RariError>>,
 ) -> Result<Option<PendingRequestScript>, RariError> {
     let request_id = request_context.request_id().to_string();
     let owns_context = register_context(js_runtime, request_context);
+    let stream_id = stream.as_ref().map(|stream| stream.id.clone());
+    let stream_sender_id =
+        match stream.and_then(|stream| stream.chunk_sender.map(|s| (stream.id, s))) {
+            Some((id, sender)) => register_stream_sender(js_runtime, &id, sender).then_some(id),
+            None => None,
+        };
     let release = |js_runtime: &JsRuntime| {
         if owns_context {
             unregister_context(js_runtime, &request_id);
         }
+        release_stream_sender(js_runtime, stream_sender_id.as_deref());
     };
 
-    let globals = set_request_id_global(js_runtime, &request_id).and_then(|()| match stream_id {
-        Some(stream_id) => set_stream_id_globals(js_runtime, stream_id, Some(&request_id)),
-        None => Ok(()),
-    });
+    let globals =
+        set_request_id_global(js_runtime, &request_id).and_then(|()| match stream_id.as_deref() {
+            Some(stream_id) => set_stream_id_globals(js_runtime, stream_id, Some(&request_id)),
+            None => Ok(()),
+        });
     if let Err(e) = globals {
         release(js_runtime);
         let _ = result_tx.send(Err(e));
@@ -135,6 +168,7 @@ pub(super) fn start_request_script(
             promise: value,
             request_id,
             owns_context,
+            stream_sender_id,
             result_tx: Some(result_tx),
             start: Instant::now(),
             timeout,
@@ -202,6 +236,7 @@ pub(super) fn check_pending_request_scripts(
         if script.owns_context {
             unregister_context(js_runtime, &script.request_id);
         }
+        release_stream_sender(js_runtime, script.stream_sender_id.as_deref());
         if let Some(tx) = script.result_tx.take() {
             let _ = tx.send(outcome);
         }
@@ -217,6 +252,7 @@ pub(super) fn fail_pending_request_scripts(
         if script.owns_context {
             unregister_context(js_runtime, &script.request_id);
         }
+        release_stream_sender(js_runtime, script.stream_sender_id.as_deref());
         if let Some(tx) = script.result_tx.take() {
             let _ = tx.send(Err(create_graceful_error()));
         }

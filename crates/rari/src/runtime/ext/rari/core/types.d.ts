@@ -267,9 +267,9 @@ declare global {
           readonly capturedElement: unknown
           readonly headContent: string
           readonly caughtErrors: unknown[]
-          readonly streamId?: string
+          readonly streamId?: string | null
         }>,
-      ) => Promise<Uint8Array>
+      ) => Promise<Uint8Array | null>
       composeRoute?: (
         options: Readonly<{
           readonly pageElement: unknown
