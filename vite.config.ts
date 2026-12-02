@@ -78,6 +78,12 @@ export default defineConfig({
     globals: true,
     include: ['test/**/*.test.ts'],
     setupFiles: ['./test/setup.ts'],
+    fakeTimers: {
+      fakeNodeBuiltins: true,
+    },
+    experimental: {
+      traceTimeline: true,
+    },
     coverage: {
       include: ['packages/*/src/**/*.{ts,tsx}'],
       exclude: ['node_modules', 'test', '**/*.config.ts', '**/dist'],

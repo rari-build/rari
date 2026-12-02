@@ -1,6 +1,6 @@
 [package]
 name = "rari"
-version = "0.17.11"
+version = "0.18.0"
 edition = { workspace = true }
 authors = { workspace = true }
 license = { workspace = true }
@@ -63,7 +63,7 @@ deno_package_json = { workspace = true }
 deno_semver = { workspace = true }
 
 # === Async & Concurrency ===
-async-compression = { version = "0.4.52", features = ["brotli", "gzip", "tokio", "zstd"] }
+async-compression = { version = "0.4.54", features = ["brotli", "gzip", "tokio", "zstd"] }
 async-stream = "0.3.6"
 async-trait = "0.1.92"
 futures = "0.3.34"
@@ -90,7 +90,7 @@ thiserror = { workspace = true }
 # === HTTP Client & Server ===
 axum = { version = "0.8.9", features = ["macros", "ws"] }
 colored = { workspace = true }
-http = "1.5.0"
+http = "1.6.0"
 reqwest = { version = "0.13.5", default-features = false, features = [
   "blocking",
   "rustls",
@@ -114,7 +114,7 @@ image = { version = "0.25.10", default-features = false, features = [
 parley = "0.13.0"
 resvg = "0.50.0"
 swash = "0.2.10"
-taffy = "0.15.1"
+taffy = "0.16.1"
 webp = "0.3.1"
 wuff = "0.2.10"
 zeno = "0.3.3"
@@ -141,9 +141,9 @@ sha2 = { workspace = true }
 bytes = { version = "1.12.2", features = ["serde"] }
 cow-utils = { workspace = true }
 dashmap = "6.2.1"
-lru = "0.19.0"
+lru = "0.19.2"
 parking_lot = { workspace = true }
-redis = { version = "1.8.2", default-features = false, features = ["tokio-comp"] }
+redis = { version = "1.8.3", default-features = false, features = ["tokio-comp"] }
 redb = "5.0.0"
 regex = { workspace = true }
 rustc-hash = { workspace = true }

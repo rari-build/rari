@@ -107,6 +107,14 @@ test-rust-all: test-rust test-rust-doc
 test-node: _ensure-node-deps
     pnpm test:unit:run
 
+# Run only Node.js tests affected by changes since their last run
+test-node-affected: _ensure-node-deps
+    pnpm test:unit:affected
+
+# Re-run only the Node.js tests that failed last time
+test-node-failed: _ensure-node-deps
+    pnpm test:unit:failed
+
 # Run tests with coverage
 test-coverage:
     cargo nextest run --workspace --all-features
