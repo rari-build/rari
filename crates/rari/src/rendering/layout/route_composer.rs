@@ -10,13 +10,7 @@ pub struct LayoutInfo {
 }
 
 #[derive(Debug, Clone)]
-pub struct TemplateInfo {
-    pub component_id: String,
-    pub file_path: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct ErrorBoundaryInfo {
+pub struct ComponentRef {
     pub component_id: String,
     pub file_path: String,
 }
@@ -43,7 +37,7 @@ impl RouteComposer {
         page_render_script: &str,
         layouts: &[LayoutInfo],
         pathname_json: &str,
-        error_boundary: Option<&ErrorBoundaryInfo>,
+        error_boundary: Option<&ComponentRef>,
         metadata_json: &str,
     ) -> String {
         Self::format_compose_route(
@@ -69,10 +63,10 @@ impl RouteComposer {
     pub fn format_compose_route(
         page_render_script: &str,
         layouts: &[LayoutInfo],
-        templates: &[TemplateInfo],
+        templates: &[ComponentRef],
         pathname_json: &str,
         template_key_json: &str,
-        error_boundary: Option<&ErrorBoundaryInfo>,
+        error_boundary: Option<&ComponentRef>,
         metadata_json: &str,
         defer_rsc: bool,
         action_post_url_json: &str,
@@ -101,10 +95,10 @@ impl RouteComposer {
     pub fn format_compose_route_with_binary_key(
         page_render_script: &str,
         layouts: &[LayoutInfo],
-        templates: &[TemplateInfo],
+        templates: &[ComponentRef],
         pathname_json: &str,
         template_key_json: &str,
-        error_boundary: Option<&ErrorBoundaryInfo>,
+        error_boundary: Option<&ComponentRef>,
         metadata_json: &str,
         defer_rsc: bool,
         action_post_url_json: &str,
@@ -183,7 +177,7 @@ impl RouteComposer {
         serde_json::to_string(&value).unwrap_or_else(|_| "[]".to_string())
     }
 
-    fn templates_json(templates: &[TemplateInfo]) -> String {
+    fn templates_json(templates: &[ComponentRef]) -> String {
         let value: Vec<Value> = templates
             .iter()
             .map(|template| {
@@ -352,8 +346,8 @@ mod tests {
         assert_eq!(empty_tpl, no_tpl);
     }
 
-    fn template_info(file_path: &str) -> TemplateInfo {
-        TemplateInfo {
+    fn template_info(file_path: &str) -> ComponentRef {
+        ComponentRef {
             component_id: format!("template:{file_path}"),
             file_path: file_path.to_string(),
         }
@@ -390,14 +384,14 @@ mod tests {
 
     #[test]
     fn test_template_ssr_module_key_normalizes_app_relative_paths() {
-        let already_prefixed = RouteComposer::templates_json(&[TemplateInfo {
+        let already_prefixed = RouteComposer::templates_json(&[ComponentRef {
             component_id: "template:src/app/template.tsx".to_string(),
             file_path: "src/app/template.tsx".to_string(),
         }]);
         assert!(already_prefixed.contains(r#""ssrModuleKey":"src/app/template.tsx""#));
         assert!(!already_prefixed.contains(r#""ssrModuleKey":"src/app/src/app/template.tsx""#));
 
-        let app_prefixed = RouteComposer::templates_json(&[TemplateInfo {
+        let app_prefixed = RouteComposer::templates_json(&[ComponentRef {
             component_id: "template:app/template.tsx".to_string(),
             file_path: "app/template.tsx".to_string(),
         }]);
@@ -645,7 +639,7 @@ mod tests {
 
     #[test]
     fn test_error_boundary_id_serialized() {
-        let error_boundary = ErrorBoundaryInfo {
+        let error_boundary = ComponentRef {
             component_id: "src/app/test/error.tsx".to_string(),
             file_path: "test/error.tsx".to_string(),
         };

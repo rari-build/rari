@@ -1,3 +1,4 @@
+import type { MetadataFileGeneratorOptions } from './convention-file'
 import type { Robots, RobotsRule } from './types'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -30,13 +31,6 @@ async function resolveRobotsExport(defaultExport: unknown): Promise<Robots> {
   if (!isRobots(defaultExport)) throw new Error('Robots default export must be a robots object')
 
   return defaultExport
-}
-
-export interface RobotsGeneratorOptions {
-  readonly appDir: string
-  readonly outDir: string
-  readonly extensions?: readonly string[]
-  readonly aliases?: Readonly<Record<string, string>>
 }
 
 function normalizeUserAgents(userAgent: string | readonly string[] | undefined): string[] {
@@ -115,7 +109,7 @@ export async function findRobotsFile(
 /* v8 ignore stop */
 
 /* v8 ignore start - file system operations and dynamic imports, better tested in integration/e2e */
-export async function generateRobotsFile(options: RobotsGeneratorOptions): Promise<boolean> {
+export async function generateRobotsFile(options: MetadataFileGeneratorOptions): Promise<boolean> {
   const { appDir, outDir, extensions, aliases = {} } = options
   const robotsFile = await findRobotsFile(appDir, extensions)
 

@@ -75,11 +75,12 @@ fn default_quality() -> u8 {
     DEFAULT_IMAGE_QUALITY
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Archive, RkyvDeserialize, RkyvSerialize)]
+#[rkyv(compare(PartialEq), derive(Debug))]
 #[non_exhaustive]
 pub struct OptimizedImage {
     pub data: Vec<u8>,
-    pub format: ImageFormat,
     pub width: u32,
     pub height: u32,
+    pub format: ImageFormat,
 }

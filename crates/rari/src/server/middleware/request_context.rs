@@ -1,4 +1,5 @@
 use std::{
+    fmt::{Formatter, Result as FmtResult},
     mem,
     num::NonZeroUsize,
     string::ToString,
@@ -12,6 +13,7 @@ use dashmap::DashMap;
 use lru::LruCache;
 use parking_lot::Mutex;
 use rustc_hash::{FxHashMap, FxHashSet};
+use serde::{Deserializer, de::Visitor};
 use serde_json::Value;
 use tokio::sync::Mutex as TokioMutex;
 use uuid::Uuid;
@@ -24,7 +26,51 @@ use crate::{
     },
 };
 
-#[derive(Clone, Debug)]
+fn deserialize_max_age<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<i64>, D::Error> {
+    struct MaxAge;
+
+    impl<'de> Visitor<'de> for MaxAge {
+        type Value = Option<i64>;
+
+        fn expecting(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+            formatter.write_str("a number of seconds")
+        }
+
+        fn visit_none<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_some<D: Deserializer<'de>>(
+            self,
+            deserializer: D,
+        ) -> Result<Self::Value, D::Error> {
+            deserializer.deserialize_any(self)
+        }
+
+        fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
+            Ok(Some(value))
+        }
+
+        fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
+            Ok(Some(i64::try_from(value).unwrap_or(i64::MAX)))
+        }
+
+        #[expect(clippy::cast_possible_truncation, reason = "max-age is whole seconds")]
+        fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E> {
+            Ok(Some(value.trunc() as i64))
+        }
+    }
+
+    deserializer.deserialize_option(MaxAge)
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
 #[non_exhaustive]
 pub struct PendingCookie {
     pub name: String,
@@ -32,11 +78,16 @@ pub struct PendingCookie {
     pub path: Option<String>,
     pub domain: Option<String>,
     pub expires: Option<String>,
+    #[serde(rename = "maxAge", default, deserialize_with = "deserialize_max_age")]
     pub max_age: Option<i64>,
+    #[serde(rename = "httpOnly", default)]
     pub http_only: bool,
+    #[serde(default)]
     pub secure: bool,
+    #[serde(rename = "sameSite")]
     pub same_site: Option<String>,
     pub priority: Option<String>,
+    #[serde(default)]
     pub partitioned: bool,
 }
 

@@ -115,17 +115,19 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::server::routing::app_router::LayoutEntry;
+    use crate::server::routing::app_router::{LayoutEntry, RouteFileEntry};
 
     fn layout(path: &str, file_path: &str) -> LayoutEntry {
         LayoutEntry {
-            path: path.to_string(),
-            file_path: file_path.to_string(),
-            component_id: None,
-            css: vec![],
+            entry: RouteFileEntry {
+                path: path.to_string(),
+                file_path: file_path.to_string(),
+                component_id: None,
+                css: vec![],
+                additional_paths: None,
+            },
             parent_path: None,
             is_root: path == "/",
-            additional_paths: None,
         }
     }
 

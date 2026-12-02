@@ -309,7 +309,11 @@ mod tests {
     use uuid::Uuid;
 
     use super::JsExecutionRuntime;
-    use crate::{error::RariError, server::routing::types::ParamValue, utils::path_to_file_url};
+    use crate::{
+        error::RariError,
+        server::{middleware::request_context::RequestContext, routing::types::ParamValue},
+        utils::path_to_file_url,
+    };
 
     async fn observe_file_write(api: &str, file: &str, watch_and_wait: &str) -> serde_json::Value {
         let dir = env::temp_dir().join(format!("rari-watch-{api}-{}", Uuid::new_v4()));
@@ -392,6 +396,23 @@ mod tests {
             .expect("script should run");
 
         assert_eq!(result, serde_json::json!({ "inA": "a", "inB": null, "shared": "shared" }));
+    }
+
+    #[tokio::test]
+    async fn set_cookie_accepts_fractional_and_large_max_age() {
+        let runtime = JsExecutionRuntime::with_pool_size(None, 1);
+        for (name, max_age) in [("fraction", "3600.5"), ("large", "4294967296")] {
+            let ctx = Arc::new(RequestContext::new(format!("/cookies/{name}")));
+            let script = format!(
+                "(() => {{ Deno.core.ops.op_set_cookie({{ name: '{name}', value: 'v', maxAge: {max_age}, requestId: globalThis['~rari'].currentRequestId() }}); return true; }})()"
+            );
+            let result = runtime
+                .execute_script_in_request(Arc::clone(&ctx), "set_cookie".into(), script, None)
+                .await;
+            assert!(result.is_ok(), "{name}: {result:?}");
+            let cookie = ctx.pending_cookies.iter().next().map(|entry| entry.value().clone());
+            assert!(cookie.is_some(), "{name}: cookie should be recorded");
+        }
     }
 
     #[tokio::test]

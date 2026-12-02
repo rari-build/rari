@@ -1,4 +1,4 @@
-interface ComponentInfo {
+interface ClientRegistryEntry {
   readonly id: string
   readonly path: string
   readonly type: 'client'
@@ -99,7 +99,7 @@ function registerClientComponent(
     return
   }
 
-  const componentInfo: ComponentInfo = {
+  const componentInfo: ClientRegistryEntry = {
     id: componentId,
     path: componentPath,
     type: 'client',
@@ -136,7 +136,7 @@ function registerClientComponentNameAliases(
 
 function isClientComponent(
   componentType: unknown,
-  registry?: Readonly<{ readonly [key: string]: ComponentInfo }>,
+  registry?: Readonly<{ readonly [key: string]: ClientRegistryEntry }>,
 ): boolean {
   const clientRegistry = registry ?? g['~clientComponents'] ?? {}
 
@@ -164,7 +164,7 @@ function isClientComponent(
   return false
 }
 
-function getClientComponentInfo(componentType: unknown): ComponentInfo | null {
+function getClientComponentInfo(componentType: unknown): ClientRegistryEntry | null {
   if (componentType == null) return null
 
   if (typeof componentType === 'function') {
@@ -226,7 +226,7 @@ function extractComponentNameFromPath(componentPath: string): string | null {
   return nameWithoutExt
 }
 
-function listClientComponents(): Record<string, ComponentInfo> {
+function listClientComponents(): Record<string, ClientRegistryEntry> {
   return { ...g['~clientComponents'] }
 }
 

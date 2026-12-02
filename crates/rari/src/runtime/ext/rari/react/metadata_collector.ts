@@ -1,7 +1,4 @@
-interface MetadataParams {
-  readonly params: Readonly<Record<string, string>>
-  readonly searchParams: Readonly<Record<string, string>>
-}
+import type { MetadataParams } from './metadata_head.ts'
 
 type PageMetadata = Readonly<Record<string, unknown>>
 

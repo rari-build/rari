@@ -1,5 +1,6 @@
 use std::{
     env,
+    str::FromStr,
     sync::{
         Arc, LazyLock,
         atomic::{AtomicUsize, Ordering},
@@ -213,67 +214,48 @@ pub fn insert_static_fast_cache(
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct CacheConfig {
-    pub max_entries: usize,
-    pub default_ttl: u64,
     pub enabled: bool,
-    /// Total payload byte budget for the memory handler. `0` = unlimited.
-    pub max_bytes: usize,
+    pub memory: MemoryConfig,
 }
 
 impl CacheConfig {
     pub fn default_ttl(&self) -> u64 {
-        self.default_ttl
+        self.memory.default_ttl
     }
 
     pub fn from_env(is_production: bool) -> Self {
-        Self {
-            max_entries: env::var("RARI_CACHE_MAX_ENTRIES")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(1000),
-            default_ttl: env::var("RARI_CACHE_DEFAULT_TTL")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(31_536_000),
-            enabled: env::var("RARI_CACHE_ENABLED")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(is_production),
-            max_bytes: env::var("RARI_CACHE_MAX_BYTES")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0),
-        }
+        Self::from_env_with_defaults(is_production, 1000, 31_536_000, 0)
     }
 
     pub fn from_layer(layer: &CacheLayerConfig, is_production: bool) -> Self {
-        Self {
-            max_entries: env::var("RARI_CACHE_MAX_ENTRIES")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(layer.max_entries),
-            default_ttl: env::var("RARI_CACHE_DEFAULT_TTL")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(layer.default_ttl_secs),
-            enabled: env::var("RARI_CACHE_ENABLED")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(is_production),
-            max_bytes: env::var("RARI_CACHE_MAX_BYTES")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(layer.max_bytes),
-        }
+        Self::from_env_with_defaults(
+            is_production,
+            layer.max_entries,
+            layer.default_ttl_secs,
+            layer.max_bytes,
+        )
     }
 
-    pub fn memory_config(&self) -> MemoryConfig {
-        MemoryConfig {
-            max_entries: self.max_entries.max(1),
-            default_ttl: self.default_ttl,
-            max_bytes: self.max_bytes,
+    fn from_env_with_defaults(
+        is_production: bool,
+        max_entries: usize,
+        default_ttl: u64,
+        max_bytes: usize,
+    ) -> Self {
+        let max_entries: usize = env_or("RARI_CACHE_MAX_ENTRIES", max_entries);
+        Self {
+            enabled: env_or("RARI_CACHE_ENABLED", is_production),
+            memory: MemoryConfig {
+                max_entries: max_entries.max(1),
+                default_ttl: env_or("RARI_CACHE_DEFAULT_TTL", default_ttl),
+                max_bytes: env_or("RARI_CACHE_MAX_BYTES", max_bytes),
+            },
         }
     }
+}
+
+fn env_or<T: FromStr>(name: &str, default: T) -> T {
+    env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 
 #[derive(Clone, Debug)]
@@ -360,7 +342,10 @@ impl RouteCachePolicy {
 
 impl Default for CacheConfig {
     fn default() -> Self {
-        Self { max_entries: 1000, default_ttl: 60, enabled: true, max_bytes: 0 }
+        Self {
+            enabled: true,
+            memory: MemoryConfig { max_entries: 1000, default_ttl: 60, max_bytes: 0 },
+        }
     }
 }
 
@@ -380,7 +365,7 @@ impl ResponseCache {
     }
 
     pub fn new(config: CacheConfig) -> Self {
-        let handler = MemoryCacheHandler::with_config(&config.memory_config());
+        let handler = MemoryCacheHandler::with_config(&config.memory);
         Self::new_with_handler(config, Arc::new(handler))
     }
 
@@ -634,7 +619,7 @@ impl ResponseCache {
     #[cfg(test)]
     pub fn should_clear_on_memory_pressure(&self) -> bool {
         let current_size = self.entry_count.load(Ordering::Relaxed);
-        let threshold = self.config.max_entries * 9 / 10;
+        let threshold = self.config.memory.max_entries * 9 / 10;
         current_size >= threshold
     }
 
@@ -785,8 +770,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_cache_basic_operations() {
-        let config =
-            CacheConfig { max_entries: 10, default_ttl: 60, enabled: true, ..Default::default() };
+        let config = CacheConfig {
+            enabled: true,
+            memory: MemoryConfig { max_entries: 10, default_ttl: 60, ..Default::default() },
+        };
         let cache = ResponseCache::new(config);
 
         assert!(cache.get("test-key").await.is_none());
@@ -803,8 +790,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_cache_expiration() {
-        let config =
-            CacheConfig { max_entries: 10, default_ttl: 60, enabled: true, ..Default::default() };
+        let config = CacheConfig {
+            enabled: true,
+            memory: MemoryConfig { max_entries: 10, default_ttl: 60, ..Default::default() },
+        };
         let cache = ResponseCache::new(config);
 
         let response = create_test_response("test body", 0);
@@ -817,8 +806,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_cache_invalidation() {
-        let config =
-            CacheConfig { max_entries: 10, default_ttl: 60, enabled: true, ..Default::default() };
+        let config = CacheConfig {
+            enabled: true,
+            memory: MemoryConfig { max_entries: 10, default_ttl: 60, ..Default::default() },
+        };
         let cache = ResponseCache::new(config);
 
         let response = create_test_response("test body", 60);
@@ -833,8 +824,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_cache_tag_invalidation() {
-        let config =
-            CacheConfig { max_entries: 10, default_ttl: 60, enabled: true, ..Default::default() };
+        let config = CacheConfig {
+            enabled: true,
+            memory: MemoryConfig { max_entries: 10, default_ttl: 60, ..Default::default() },
+        };
         let cache = ResponseCache::new(config);
 
         let mut response1 = create_test_response("body1", 60);
@@ -857,8 +850,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_cache_lru_eviction() {
-        let config =
-            CacheConfig { max_entries: 2, default_ttl: 60, enabled: true, ..Default::default() };
+        let config = CacheConfig {
+            enabled: true,
+            memory: MemoryConfig { max_entries: 2, default_ttl: 60, ..Default::default() },
+        };
         let cache = ResponseCache::new(config);
 
         cache.set("key1".to_string(), create_test_response("body1", 60)).await;
@@ -876,8 +871,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_cache_disabled() {
-        let config =
-            CacheConfig { max_entries: 10, default_ttl: 60, enabled: false, ..Default::default() };
+        let config = CacheConfig {
+            enabled: false,
+            memory: MemoryConfig { max_entries: 10, default_ttl: 60, ..Default::default() },
+        };
         let cache = ResponseCache::new(config);
 
         let response = create_test_response("test body", 60);
@@ -888,8 +885,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_cache_clear() {
-        let config =
-            CacheConfig { max_entries: 10, default_ttl: 60, enabled: true, ..Default::default() };
+        let config = CacheConfig {
+            enabled: true,
+            memory: MemoryConfig { max_entries: 10, default_ttl: 60, ..Default::default() },
+        };
         let cache = ResponseCache::new(config);
 
         cache.set("key1".to_string(), create_test_response("body1", 60)).await;
@@ -906,8 +905,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_clear_percentage() {
-        let config =
-            CacheConfig { max_entries: 10, default_ttl: 60, enabled: true, ..Default::default() };
+        let config = CacheConfig {
+            enabled: true,
+            memory: MemoryConfig { max_entries: 10, default_ttl: 60, ..Default::default() },
+        };
         let cache = ResponseCache::new(config);
 
         for i in 0..10 {
@@ -923,8 +924,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_memory_pressure_detection() {
-        let config =
-            CacheConfig { max_entries: 10, default_ttl: 60, enabled: true, ..Default::default() };
+        let config = CacheConfig {
+            enabled: true,
+            memory: MemoryConfig { max_entries: 10, default_ttl: 60, ..Default::default() },
+        };
         let cache = ResponseCache::new(config);
 
         for i in 0..8 {
@@ -1015,21 +1018,25 @@ mod tests {
     fn test_cache_config_from_env() {
         let config = CacheConfig::from_env(true);
         assert!(config.enabled);
-        assert_eq!(config.max_entries, 1000);
-        assert_eq!(config.default_ttl, 31_536_000);
+        assert_eq!(config.memory.max_entries, 1000);
+        assert_eq!(config.memory.default_ttl, 31_536_000);
 
         let config = CacheConfig::from_env(false);
         assert!(!config.enabled);
     }
 
     #[test]
-    fn test_memory_config_carries_byte_budget() {
-        let config =
-            CacheConfig { max_entries: 50, default_ttl: 120, enabled: true, max_bytes: 1_048_576 };
-        let memory = config.memory_config();
-        assert_eq!(memory.max_entries, 50);
-        assert_eq!(memory.default_ttl, 120);
-        assert_eq!(memory.max_bytes, 1_048_576);
+    fn test_layer_config_clamps_entries_and_carries_byte_budget() {
+        let layer = CacheLayerConfig {
+            max_entries: 0,
+            default_ttl_secs: 120,
+            max_bytes: 1_048_576,
+            ..CacheLayerConfig::default()
+        };
+        let config = CacheConfig::from_layer(&layer, true);
+        assert_eq!(config.memory.max_entries, 1);
+        assert_eq!(config.memory.default_ttl, 120);
+        assert_eq!(config.memory.max_bytes, 1_048_576);
     }
 
     #[test]
@@ -1124,8 +1131,10 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_handler_is_memory_by_default() {
-        let config =
-            CacheConfig { max_entries: 2, default_ttl: 60, enabled: true, ..Default::default() };
+        let config = CacheConfig {
+            enabled: true,
+            memory: MemoryConfig { max_entries: 2, default_ttl: 60, ..Default::default() },
+        };
         let cache = ResponseCache::new(config);
 
         cache.set("a".to_string(), create_test_response("body-a", 60)).await;
@@ -1139,8 +1148,10 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_new_with_custom_handler() {
         let stub = Arc::new(StubHandler::default());
-        let config =
-            CacheConfig { max_entries: 100, default_ttl: 60, enabled: true, ..Default::default() };
+        let config = CacheConfig {
+            enabled: true,
+            memory: MemoryConfig { max_entries: 100, default_ttl: 60, ..Default::default() },
+        };
         let cache = ResponseCache::new_with_handler(config, stub.clone());
 
         cache.set("k".to_string(), create_test_response("v", 60)).await;
@@ -1165,7 +1176,10 @@ mod tests {
             }));
 
         let response_cache = ResponseCache::new_with_handler(
-            CacheConfig { max_entries: 32, default_ttl: 60, enabled: true, ..Default::default() },
+            CacheConfig {
+                enabled: true,
+                memory: MemoryConfig { max_entries: 32, default_ttl: 60, ..Default::default() },
+            },
             shared.clone(),
         );
         let test_dir = env::temp_dir().join("rari-test-cache-namespace");
@@ -1197,8 +1211,10 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_serialized_response_round_trip() {
-        let config =
-            CacheConfig { max_entries: 10, default_ttl: 60, enabled: true, ..Default::default() };
+        let config = CacheConfig {
+            enabled: true,
+            memory: MemoryConfig { max_entries: 10, default_ttl: 60, ..Default::default() },
+        };
         let cache = ResponseCache::new(config);
 
         let mut headers = HeaderMap::new();
@@ -1243,8 +1259,10 @@ mod tests {
         // paths like `update_in_place` that re-serialize an existing
         // `CachedResponse` would silently reset `cached_at` to the moment of
         // the call, extending the entry's effective TTL.
-        let config =
-            CacheConfig { max_entries: 10, default_ttl: 60, enabled: true, ..Default::default() };
+        let config = CacheConfig {
+            enabled: true,
+            memory: MemoryConfig { max_entries: 10, default_ttl: 60, ..Default::default() },
+        };
         let cache = ResponseCache::new(config);
 
         // Backdate `cached_at` so the age is clearly distinguishable from "now".

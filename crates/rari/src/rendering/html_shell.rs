@@ -722,7 +722,7 @@ mod tests {
 
     use super::*;
     use crate::server::routing::app_router::{
-        AppRouteEntry, AppRouteMatch, LayoutEntry, LoadingEntry,
+        AppRouteEntry, AppRouteMatch, LayoutEntry, LoadingEntry, RouteFileEntry,
     };
 
     fn sample_route_match() -> AppRouteMatch {
@@ -739,13 +739,15 @@ mod tests {
             },
             params: FxHashMap::default(),
             layouts: vec![LayoutEntry {
-                path: "/".to_string(),
-                file_path: "layout.tsx".to_string(),
-                component_id: None,
-                css: vec!["/layout.css".to_string(), "/shared.css".to_string()],
+                entry: RouteFileEntry {
+                    path: "/".to_string(),
+                    file_path: "layout.tsx".to_string(),
+                    component_id: None,
+                    css: vec!["/layout.css".to_string(), "/shared.css".to_string()],
+                    additional_paths: None,
+                },
                 parent_path: None,
                 is_root: true,
-                additional_paths: None,
             }],
             loading: Some(LoadingEntry {
                 path: "/loading".to_string(),

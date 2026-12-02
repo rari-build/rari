@@ -67,7 +67,10 @@ function formatSetCookieHeader(cookie: {
   if (options.expires) header += `; Expires=${options.expires.toUTCString()}`
   if (options.httpOnly) header += '; HttpOnly'
   if (options.secure) header += '; Secure'
-  if (options.sameSite) header += `; SameSite=${options.sameSite}`
+  const sameSite = options.sameSite === true ? 'strict' : options.sameSite
+  if (sameSite != null && sameSite !== false) header += `; SameSite=${sameSite}`
+  if (options.priority != null) header += `; Priority=${options.priority}`
+  if (options.partitioned === true) header += '; Partitioned'
   return header
 }
 

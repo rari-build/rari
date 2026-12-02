@@ -213,6 +213,25 @@ describe('rari response', () => {
       )
     })
 
+    it('should write boolean sameSite, priority and partitioned', () => {
+      const res = new RariResponse()
+
+      res.cookies.set('strict', '1', { sameSite: true })
+      res.cookies.set('none', '2', { sameSite: false })
+      res.cookies.set('chip', '3', {
+        secure: true,
+        sameSite: 'none',
+        partitioned: true,
+        priority: 'high',
+      })
+
+      expect(res.cookies.toSetCookieHeaders()).toEqual([
+        'strict=1; SameSite=strict',
+        'none=2',
+        'chip=3; Secure; SameSite=none; Priority=high; Partitioned',
+      ])
+    })
+
     it('should generate multiple Set-Cookie headers', () => {
       const res = new RariResponse()
 

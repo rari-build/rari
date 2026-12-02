@@ -1,3 +1,4 @@
+import type { MetadataFileGeneratorOptions } from './convention-file'
 import type { Sitemap, SitemapImage, SitemapVideo } from './types'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -8,13 +9,6 @@ import { buildAndImportMetadataModule, metadataProjectRootFromAppDir } from './e
 
 const SANITIZE_ID_REGEX = /[^\w-]/g
 const VIRTUAL_SITEMAP_ID = '\0virtual:sitemap'
-
-export interface SitemapGeneratorOptions {
-  readonly appDir: string
-  readonly outDir: string
-  readonly extensions?: readonly string[]
-  readonly aliases?: Readonly<Record<string, string>>
-}
 
 export interface SitemapFile {
   readonly type: 'static' | 'dynamic'
@@ -320,7 +314,9 @@ async function generateSingleSitemap(module: SitemapModuleExports, outDir: strin
 }
 
 /* v8 ignore start - file system operations and dynamic imports, better tested in integration/e2e */
-export async function generateSitemapFiles(options: SitemapGeneratorOptions): Promise<boolean> {
+export async function generateSitemapFiles(
+  options: MetadataFileGeneratorOptions,
+): Promise<boolean> {
   const { appDir, extensions, outDir, aliases = {} } = options
   const sitemapFiles = await findSitemapFiles(appDir, extensions)
 

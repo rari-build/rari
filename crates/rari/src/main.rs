@@ -176,7 +176,7 @@ async fn run_optimize_images(
         return Ok(());
     }
 
-    let optimizer = ImageOptimizer::new(image_config, &project_path);
+    let optimizer = ImageOptimizer::for_production(image_config, &project_path);
 
     if dry_run {
         tracing::info!("Running in dry-run mode (preview only, no writes)...");

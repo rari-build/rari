@@ -6,6 +6,7 @@ import type { PendingLeafEviction } from './apply-flight-patch'
 import type { PendingLoadingLeaf } from './pending-loading'
 import type { PendingScrollToTop } from './pending-scroll'
 import type { FlightContent } from './react-helpers'
+import type { NavigationOptions } from '@/router/navigation/types'
 import {
   isValidElement,
   startTransition,
@@ -109,13 +110,6 @@ async function refineMaySuspendAfterSettle(
     return { ...payload, maySuspend: false }
   }
   return payload
-}
-
-interface NavigationOptions {
-  readonly historyKey?: string
-  readonly scroll?: boolean
-  readonly replace?: boolean
-  readonly [key: string]: unknown
 }
 
 interface AppRouterProviderProps {

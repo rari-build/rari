@@ -74,12 +74,7 @@ export interface GlobalWithRari {
   '~clientComponentNames'?: Record<string, string>
 }
 
-export interface WindowWithRari extends Window {
-  '~rari'?: GlobalWithRari['~rari']
-  '~clientComponents'?: GlobalWithRari['~clientComponents']
-  '~clientComponentPaths'?: GlobalWithRari['~clientComponentPaths']
-  '~clientComponentNames'?: GlobalWithRari['~clientComponentNames']
-}
+export type WindowWithRari = Window & GlobalWithRari
 
 declare global {
   interface GlobalThis {

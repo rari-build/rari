@@ -4,6 +4,13 @@ import { getErrnoCode } from '@/shared/utils/type-guards'
 
 const DEFAULT_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mjs'] as const
 
+export interface MetadataFileGeneratorOptions {
+  readonly appDir: string
+  readonly outDir: string
+  readonly extensions?: readonly string[]
+  readonly aliases?: Readonly<Record<string, string>>
+}
+
 export interface ConventionAppFile {
   readonly type: 'static' | 'dynamic'
   readonly path: string

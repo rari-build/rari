@@ -1,5 +1,5 @@
 import type { ViteDevServer } from 'vite-plus'
-import type { ServerComponentBuilder } from '../server/build'
+import type { ComponentRebuildResult, ServerComponentBuilder } from '../server/build'
 import path from 'node:path'
 import process from 'node:process'
 import { throwIfNotOk } from '@/shared/utils/http'
@@ -8,13 +8,6 @@ import { getRariServerPort } from '@/shared/utils/server-port'
 import { errorMessage, isError, isRecord, toError } from '@/shared/utils/type-guards'
 import { HMRErrorHandler } from './error-handler'
 import { walkImporters } from './import-graph'
-
-export interface ComponentRebuildResult {
-  componentId: string
-  bundlePath: string
-  success: boolean
-  error?: string
-}
 
 type HmrLogType = 'info' | 'success' | 'warning' | 'error'
 

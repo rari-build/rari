@@ -1,23 +1,19 @@
+import type { ProxyResult } from '@/proxy/http/types'
+
 export interface SimpleRequest {
   readonly url: string
   readonly method: string
   readonly headers: Readonly<Record<string, string>>
 }
 
-export interface SimpleProxyResult {
-  readonly continue: boolean
-  readonly redirect?: {
-    readonly destination: string
-    readonly permanent: boolean
-  }
-  readonly rewrite?: string
-  readonly requestHeaders?: Readonly<Record<string, string | readonly string[]>>
-  readonly responseHeaders?: Readonly<Record<string, string | readonly string[]>>
-  readonly response?: {
-    readonly status: number
-    readonly headers: Readonly<Record<string, string | readonly string[]>>
-    readonly body?: string
-  }
+export interface SerializedProxyResponse {
+  readonly status: number
+  readonly headers: Readonly<Record<string, string | readonly string[]>>
+  readonly body?: string
+}
+
+export type SimpleProxyResult = Omit<ProxyResult, 'response'> & {
+  readonly response?: SerializedProxyResponse
 }
 
 export interface ResponseLike {

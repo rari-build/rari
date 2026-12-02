@@ -27,7 +27,7 @@ mod tests {
     use crate::server::{
         middleware::request_context::RequestContext,
         routing::{
-            app_router::{AppRouteEntry, AppRouteMatch, LayoutEntry},
+            app_router::{AppRouteEntry, AppRouteMatch, LayoutEntry, RouteFileEntry},
             types::ParamValue,
         },
     };
@@ -219,12 +219,14 @@ mod tests {
             },
             params: FxHashMap::default(),
             layouts: vec![LayoutEntry {
-                path: "/".to_string(),
-                file_path: "app/layout.tsx".to_string(),
-                component_id: None,
-                css: vec![],
+                entry: RouteFileEntry {
+                    path: "/".to_string(),
+                    file_path: "app/layout.tsx".to_string(),
+                    component_id: None,
+                    css: vec![],
+                    additional_paths: None,
+                },
                 parent_path: None,
-                additional_paths: None,
                 is_root: true,
             }],
             loading: None,

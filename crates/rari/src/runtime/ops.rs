@@ -857,24 +857,10 @@ pub fn op_get_csp_nonce(state: Rc<RefCell<OpState>>, #[string] request_id: Strin
 
 #[derive(serde::Deserialize)]
 pub struct SetCookieArgs {
-    name: String,
-    value: String,
-    path: Option<String>,
-    domain: Option<String>,
-    expires: Option<String>,
-    #[serde(rename = "maxAge")]
-    max_age: Option<i64>,
-    #[serde(rename = "httpOnly", default)]
-    http_only: bool,
-    #[serde(default)]
-    secure: bool,
-    #[serde(rename = "sameSite")]
-    same_site: Option<String>,
-    priority: Option<String>,
-    #[serde(default)]
-    partitioned: bool,
     #[serde(rename = "requestId", default)]
     request_id: Option<String>,
+    #[serde(flatten)]
+    cookie: PendingCookie,
 }
 
 #[allow(clippy::allow_attributes, clippy::needless_pass_by_value)]
@@ -884,53 +870,42 @@ pub fn op_set_cookie(
     state: Rc<RefCell<OpState>>,
     #[serde] args: SetCookieArgs,
 ) -> Result<(), JsErrorBox> {
-    if !actions::is_valid_cookie_name(&args.name) {
-        return Err(JsErrorBox::type_error(format!("Invalid cookie name: '{}'", args.name)));
+    let SetCookieArgs { request_id, mut cookie } = args;
+    if !actions::is_valid_cookie_name(&cookie.name) {
+        return Err(JsErrorBox::type_error(format!("Invalid cookie name: '{}'", cookie.name)));
     }
 
-    if !actions::is_valid_cookie_value(&args.value) {
+    if !actions::is_valid_cookie_value(&cookie.value) {
         return Err(JsErrorBox::type_error(format!(
             "Invalid cookie value for '{}': contains invalid characters",
-            args.name
+            cookie.name
         )));
     }
 
-    if let Some(ref path) = args.path
+    if let Some(ref path) = cookie.path
         && !actions::is_valid_attr_value(path)
     {
         return Err(JsErrorBox::type_error(format!(
             "Invalid cookie path for '{}': '{}'",
-            args.name, path
+            cookie.name, path
         )));
     }
 
-    if let Some(ref domain) = args.domain
+    if let Some(ref domain) = cookie.domain
         && !actions::is_valid_attr_value(domain)
     {
         return Err(JsErrorBox::type_error(format!(
             "Invalid cookie domain for '{}': '{}'",
-            args.name, domain
+            cookie.name, domain
         )));
     }
 
     let op_state_ref = state.borrow();
-    if let Some(ctx) = resolve_request_context(&op_state_ref, args.request_id.as_deref()) {
-        let path = args.path.or_else(|| Some("/".to_string()));
+    if let Some(ctx) = resolve_request_context(&op_state_ref, request_id.as_deref()) {
+        cookie.path = cookie.path.or_else(|| Some("/".to_string()));
         ctx.pending_cookies.insert(
-            PendingCookieKey::new(&args.name, path.as_deref(), args.domain.as_deref()),
-            PendingCookie {
-                name: args.name,
-                value: args.value,
-                path,
-                domain: args.domain,
-                expires: args.expires,
-                max_age: args.max_age,
-                http_only: args.http_only,
-                secure: args.secure,
-                same_site: args.same_site,
-                priority: args.priority,
-                partitioned: args.partitioned,
-            },
+            PendingCookieKey::new(&cookie.name, cookie.path.as_deref(), cookie.domain.as_deref()),
+            cookie,
         );
     }
 

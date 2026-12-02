@@ -198,7 +198,7 @@ async fn warm_route(
                 cached_at: Instant::now(),
                 route: None,
             }),
-            state.response_cache.config.max_entries,
+            state.response_cache.config.memory.max_entries,
         );
 
         let cached_response = response::CachedResponse {

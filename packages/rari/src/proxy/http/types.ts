@@ -1,4 +1,7 @@
 import type { RariResponse } from './response'
+import type { CookieOptions } from '@/runtime/shared/types'
+
+export type { CookieOptions }
 
 export interface RariRequest {
   readonly url: string
@@ -48,16 +51,6 @@ export interface ResponseCookies {
     ((options: Readonly<{ name: string; value: string } & CookieOptions>) => void)
   readonly delete: (name: string) => void
   readonly toSetCookieHeaders: () => string[]
-}
-
-export interface CookieOptions {
-  readonly path?: string
-  readonly domain?: string
-  readonly maxAge?: number
-  readonly expires?: Date
-  readonly httpOnly?: boolean
-  readonly secure?: boolean
-  readonly sameSite?: 'strict' | 'lax' | 'none'
 }
 
 export interface RariFetchEvent {

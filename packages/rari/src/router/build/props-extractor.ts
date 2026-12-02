@@ -14,12 +14,11 @@ export type MetadataResult = RouteMetadata
 
 export type StaticParamsResult = Array<Record<string, string | readonly string[]>>
 
-interface DataFetchResult {
-  readonly props?: Record<string, any>
-  readonly revalidate?: number
-  readonly notFound?: boolean
-  readonly redirect?: string | { readonly destination: string }
-}
+type DataFetchResult = Readonly<
+  Partial<Omit<ServerSidePropsResult, 'redirect'>> & {
+    redirect?: ServerSidePropsResult['redirect'] | { readonly destination: string }
+  }
+>
 
 interface ComponentModule {
   readonly getData?: (
