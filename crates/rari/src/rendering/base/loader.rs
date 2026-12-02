@@ -28,7 +28,7 @@ impl RscJsLoader {
         let script = template
             .cow_replace("{component_id}", component_id)
             .cow_replace("{component_hash}", component_hash)
-            .cow_replace("{props_json}", props_json)
+            .cow_replace("{ props_json }", props_json)
             .into_owned();
         Ok(script)
     }
@@ -414,4 +414,17 @@ pub enum RscModuleOperation {
     Load { module_specifier: String },
     PostRegister,
     Register { dependencies_json: String },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RscJsLoader;
+
+    #[test]
+    fn component_render_embeds_the_props() -> Result<(), &'static str> {
+        let script = RscJsLoader::load_component_render_with_data("Card", "h1", r#"{"a":1}"#)?;
+        assert!(script.contains(r#"const props = {"a":1}"#));
+        assert!(!script.contains("props_json"));
+        Ok(())
+    }
 }

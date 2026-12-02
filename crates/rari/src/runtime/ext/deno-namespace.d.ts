@@ -401,24 +401,6 @@ declare namespace Deno {
   }
 
   namespace core {
-    namespace ops {
-      function op_fetch_with_cache(
-        url: string,
-        options: string,
-        requestId?: string,
-      ): Promise<{
-        ok: boolean
-        error?: string
-        body?: string
-        status: number
-        statusText?: string
-        headers?: Record<string, string>
-        cached: boolean
-        tags: string[]
-      }>
-      function op_bootstrap_no_color(): boolean
-      function op_rari_has_node_modules_dir(): boolean
-    }
     function setWasmStreamingCallback(callback: (source: any, rid: number) => void): void
     function print(msg: string, isErr?: boolean): void
   }
