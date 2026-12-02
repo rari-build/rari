@@ -20,6 +20,7 @@ declare global {
       renderToPipeableStream: (
         element: unknown,
         options?: Readonly<{
+          nonce?: string
           onShellReady?: () => void
           onAllReady?: () => void
           onShellError?: (error: unknown) => void

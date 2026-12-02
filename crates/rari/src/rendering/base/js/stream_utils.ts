@@ -122,6 +122,7 @@ async function rariRenderHtmlChunks(
   element: unknown,
   onError: (error: unknown) => void,
   waitForAll: boolean | 'auto' = false,
+  nonce = '',
 ): Promise<{ source: RariChunkSource; allReady: Promise<void>; suspended: boolean }> {
   const server = g['~reactServer']
   if (!server?.renderToPipeableStream) throw new Error('[rari] Fizz renderer not loaded')
@@ -145,6 +146,7 @@ async function rariRenderHtmlChunks(
     shell.resolve({ source, allReady: allReady.promise, suspended })
   }
   const rendering = server.renderToPipeableStream(element, {
+    nonce: nonce === '' ? undefined : nonce,
     onShellReady() {
       if (waitForAll === false) start(true)
       else if (waitForAll === 'auto')

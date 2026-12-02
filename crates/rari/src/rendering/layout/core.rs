@@ -143,28 +143,35 @@ const STATIC_STREAM_ID_FROM_REQUEST: &str = "(() => { \
 
 const DOCTYPE_SHELL: &[u8] = b"<!DOCTYPE html>";
 
+type StaticRenderTask = JoinHandle<Result<Value, RariError>>;
+
 enum StaticOutcome {
     Document(Value),
-    Streaming(Option<Vec<u8>>),
+    Streaming { first: Option<Vec<u8>>, still_running: Option<StaticRenderTask> },
 }
 
 async fn await_document_or_stream(
-    render: &mut JoinHandle<Result<Value, RariError>>,
+    mut render: StaticRenderTask,
     chunks: &mut mpsc::Receiver<Result<Vec<u8>, RariError>>,
 ) -> Result<StaticOutcome, RariError> {
     let mut chunks_open = true;
     loop {
         tokio::select! {
-            joined = &mut *render => {
+            joined = &mut render => {
                 let value = joined
                     .map_err(|e| RariError::internal(format!("Static render task failed: {e}")))??;
                 if value.get("streamed").and_then(Value::as_bool) == Some(true) {
-                    return Ok(StaticOutcome::Streaming(None));
+                    return Ok(StaticOutcome::Streaming { first: None, still_running: None });
                 }
                 return Ok(StaticOutcome::Document(value));
             }
             chunk = chunks.recv(), if chunks_open => match chunk {
-                Some(Ok(bytes)) => return Ok(StaticOutcome::Streaming(Some(bytes))),
+                Some(Ok(bytes)) => {
+                    return Ok(StaticOutcome::Streaming {
+                        first: Some(bytes),
+                        still_running: Some(render),
+                    });
+                }
                 Some(Err(e)) => return Err(e),
                 None => chunks_open = false,
             },
@@ -1434,25 +1441,27 @@ impl LayoutRenderer {
                         let stream =
                             RequestStream::with_sender(Uuid::new_v4().to_string(), chunk_sender);
                         let render_runtime = Arc::clone(&runtime);
-                        let mut render = tokio::spawn(async move {
+                        let render = tokio::spawn(async move {
                             render_runtime
                                 .execute_script_in_request(ctx, script_name, script, Some(stream))
                                 .await
                         });
-                        match await_document_or_stream(&mut render, &mut chunk_receiver).await? {
+                        match await_document_or_stream(render, &mut chunk_receiver).await? {
                             StaticOutcome::Document(value) => value,
-                            StaticOutcome::Streaming(first) => {
-                                tokio::spawn(async move {
-                                    match render.await {
-                                        Ok(Err(e)) => {
-                                            tracing::error!("Streamed render failed: {e}");
+                            StaticOutcome::Streaming { first, still_running } => {
+                                if let Some(render) = still_running {
+                                    tokio::spawn(async move {
+                                        match render.await {
+                                            Ok(Err(e)) => {
+                                                tracing::error!("Streamed render failed: {e}");
+                                            }
+                                            Err(e) => {
+                                                tracing::error!("Streamed render task failed: {e}");
+                                            }
+                                            Ok(Ok(_)) => {}
                                         }
-                                        Err(e) => {
-                                            tracing::error!("Streamed render task failed: {e}");
-                                        }
-                                        Ok(Ok(_)) => {}
-                                    }
-                                });
+                                    });
+                                }
                                 let mut shell = DOCTYPE_SHELL.to_vec();
                                 if let Some(first) = first {
                                     shell.extend_from_slice(&first);

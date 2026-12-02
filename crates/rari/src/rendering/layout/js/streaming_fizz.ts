@@ -918,10 +918,15 @@ declare function rariCreateHtmlBoundaryTracker(): {
     const fullDoc = rariCreateStreamingRoot(flightReadable)
 
     rariStreamLog('fizz.render.start')
-    const { source: fizzSource } = await rariRenderHtmlChunks(fullDoc, (error: unknown) => {
-      console.error('[rari] Fizz streaming error:', error)
-      caughtErrors.push(error)
-    })
+    const { source: fizzSource } = await rariRenderHtmlChunks(
+      fullDoc,
+      (error: unknown) => {
+        console.error('[rari] Fizz streaming error:', error)
+        caughtErrors.push(error)
+      },
+      false,
+      nonce,
+    )
     rariStreamLog('fizz.stream.ready')
 
     await rariPumpLiveMux(
@@ -1045,6 +1050,7 @@ declare function rariCreateHtmlBoundaryTracker(): {
           caughtErrors.push(error)
         },
         streamId === '' ? true : 'auto',
+        nonce,
       )
 
       if (suspended && streamId !== '') {

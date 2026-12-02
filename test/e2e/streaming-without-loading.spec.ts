@@ -2,6 +2,8 @@ import { expect, test } from '@playwright/test'
 
 const PATH = '/suspense-no-loading'
 const SLOW_MS = 1500
+const FALLBACK_MARKER = 'data-testid="no-loading-fallback"'
+const SLOW_MARKER = 'Slow part loaded'
 
 async function readTimed(url: URL) {
   const start = Date.now()
@@ -10,28 +12,29 @@ async function readTimed(url: URL) {
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let html = ''
-  let firstChunk: { at: number; html: string } | undefined
+  let fallbackAt: number | undefined
+  let slowAt: number | undefined
   for (;;) {
     const { done, value } = await reader.read()
     if (done) break
     html += decoder.decode(value, { stream: true })
-    firstChunk ??= { at: Date.now() - start, html }
+    if (fallbackAt === undefined && html.includes(FALLBACK_MARKER)) fallbackAt = Date.now() - start
+    if (slowAt === undefined && html.includes(SLOW_MARKER)) slowAt = Date.now() - start
   }
-  return { response, html, firstChunk, total: Date.now() - start }
+  return { response, html, fallbackAt, slowAt, total: Date.now() - start }
 }
 
 test.describe('Suspense without loading.tsx', () => {
   test('streams the shell before the suspended content resolves', async ({ baseURL }) => {
-    const { response, html, firstChunk, total } = await readTimed(new URL(PATH, baseURL))
+    const { response, html, fallbackAt, slowAt, total } = await readTimed(new URL(PATH, baseURL))
 
     expect(response.status).toBe(200)
     expect(response.headers.get('x-render-mode')).toBe('streaming')
-    expect(firstChunk).toBeDefined()
-    expect(firstChunk?.at).toBeLessThan(SLOW_MS / 2)
-    expect(firstChunk?.html).toContain('data-testid="no-loading-fallback"')
-    expect(firstChunk?.html).not.toContain('Slow part loaded')
+    expect(fallbackAt).toBeDefined()
+    expect(slowAt).toBeDefined()
+    expect(fallbackAt).toBeLessThan(SLOW_MS / 2)
+    expect(fallbackAt).toBeLessThan(slowAt ?? 0)
     expect(total).toBeGreaterThanOrEqual(SLOW_MS - 100)
-    expect(html).toContain('Slow part loaded')
     expect(html).toContain('</html>')
   })
 

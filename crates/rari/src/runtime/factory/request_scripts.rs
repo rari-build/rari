@@ -79,14 +79,21 @@ fn register_stream_sender(js_runtime: &JsRuntime, stream_id: &str, sender: Chunk
     true
 }
 
-fn release_stream_sender(js_runtime: &JsRuntime, stream_id: Option<&str>) {
+fn release_stream_sender(
+    js_runtime: &JsRuntime,
+    stream_id: Option<&str>,
+    failure: Option<RariError>,
+) {
     let Some(stream_id) = stream_id else {
         return;
     };
     let op_state = js_runtime.op_state();
     let mut borrowed = op_state.borrow_mut();
-    if let Some(stream_state) = borrowed.try_borrow_mut::<StreamOpState>() {
-        stream_state.take_sender(stream_id);
+    let sender = borrowed
+        .try_borrow_mut::<StreamOpState>()
+        .and_then(|stream_state| stream_state.take_sender(stream_id));
+    if let (Some(sender), Some(failure)) = (sender, failure) {
+        let _ = sender.try_send(Err(failure));
     }
 }
 
@@ -131,7 +138,7 @@ pub(super) fn start_request_script(
         if owns_context {
             unregister_context(js_runtime, &request_id);
         }
-        release_stream_sender(js_runtime, stream_sender_id.as_deref());
+        release_stream_sender(js_runtime, stream_sender_id.as_deref(), None);
     };
 
     let globals =
@@ -236,7 +243,11 @@ pub(super) fn check_pending_request_scripts(
         if script.owns_context {
             unregister_context(js_runtime, &script.request_id);
         }
-        release_stream_sender(js_runtime, script.stream_sender_id.as_deref());
+        release_stream_sender(
+            js_runtime,
+            script.stream_sender_id.as_deref(),
+            outcome.as_ref().err().cloned(),
+        );
         if let Some(tx) = script.result_tx.take() {
             let _ = tx.send(outcome);
         }
@@ -252,7 +263,11 @@ pub(super) fn fail_pending_request_scripts(
         if script.owns_context {
             unregister_context(js_runtime, &script.request_id);
         }
-        release_stream_sender(js_runtime, script.stream_sender_id.as_deref());
+        release_stream_sender(
+            js_runtime,
+            script.stream_sender_id.as_deref(),
+            Some(create_graceful_error()),
+        );
         if let Some(tx) = script.result_tx.take() {
             let _ = tx.send(Err(create_graceful_error()));
         }
