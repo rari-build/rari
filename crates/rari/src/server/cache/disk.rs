@@ -290,10 +290,13 @@ fn build_id(project_path: &Path) -> String {
 }
 
 fn validated_project_base(project_path: &Path) -> Option<PathBuf> {
-    if project_path.components().any(|c| matches!(c, Component::ParentDir)) {
+    let has_dots = |path: &Path| path.to_string_lossy().contains("..");
+    if has_dots(project_path)
+        || project_path.components().any(|c| matches!(c, Component::ParentDir))
+    {
         return None;
     }
-    fs::canonicalize(project_path).ok()
+    fs::canonicalize(project_path).ok().filter(|canonical| !has_dots(canonical))
 }
 
 #[cfg(test)]
@@ -361,6 +364,22 @@ mod tests {
         assert_eq!(cache.cache_dir(), resolve_cache_dir(&project, &location, true));
         assert!(cache.cache_dir().starts_with(env::temp_dir().join("rari-test-cache")));
 
+        let _ = fs::remove_dir_all(&project);
+    }
+
+    #[tokio::test]
+    async fn a_project_folder_with_dots_in_its_name_falls_back_to_a_usable_folder() {
+        let location =
+            DiskCacheLocation { dev_folder: "rari-test", production_folder: "rari-test-cache" };
+        let project = temp_cache_dir("my..app");
+        fs::create_dir_all(&project).expect("create project");
+
+        let dir = resolve_cache_dir(&project, &location, false);
+        assert!(dir.starts_with(env::temp_dir().join("rari-test-cache")));
+        let cache = DiskBackedCache::at(handler(), dir.clone(), "t:", "bin", 60);
+        cache.insert("key", vec![7]).await.expect("disk write should succeed");
+
+        let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&project);
     }
 
