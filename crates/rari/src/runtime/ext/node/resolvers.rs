@@ -1,6 +1,6 @@
 use std::{
     borrow::Cow,
-    env, fs,
+    env,
     io::{self},
     path::{Path, PathBuf},
     rc::Rc,
@@ -18,26 +18,24 @@ use deno_resolver::npm::{
     ByonmInNpmPackageChecker, ByonmNpmResolver, ByonmNpmResolverCreateOptions,
     DenoInNpmPackageChecker,
 };
-use deno_semver::{Version, package::PackageReq};
+use deno_semver::Version;
 use node_resolver::{
     DenoIsBuiltInNodeModuleChecker, InNpmPackageChecker, NodeConditionOptions, NodeResolutionCache,
-    NodeResolverOptions, NpmPackageFolderResolver, PackageJsonResolver, UrlOrPath, UrlOrPathRef,
+    NodeResolverOptions, NpmPackageFolderResolver, PackageJsonResolver, UrlOrPathRef,
     analyze::{CjsModuleExportAnalyzer, NodeCodeTranslatorMode::ModuleLoader},
     cache::NodeResolutionSys,
-    errors::{
-        PackageFolderResolveError, PackageFolderResolveErrorKind, PackageJsonLoadError,
-        PackageNotFoundError,
-    },
+    errors::{PackageFolderResolveError, PackageJsonLoadError},
 };
 use rari_ast::{MediaType, ModuleSpecifier};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
-use sys_traits::{FileType, impls::RealSys};
+use sys_traits::{FileType, FsCanonicalize, impls::RealSys};
 
 use crate::runtime::ext::node::cjs_translator::CjsCodeAnalyzer;
 
 const NODE_MODULES_DIR: &str = "node_modules";
 const TYPESCRIPT_VERSION: &str = "5.8.3";
+const NODE_IMPORT_CONDITIONS: &[&str] = &["node", "import", "module-sync"];
 
 #[derive(Debug)]
 pub struct Resolver {
@@ -80,7 +78,12 @@ impl Resolver {
             self.folder_resolver.pjson_resolver(),
             NodeResolutionSys::new(RealSys, Some(self.folder_resolver.resolution_cache())),
             NodeResolverOptions {
-                conditions: NodeConditionOptions::default(),
+                conditions: NodeConditionOptions {
+                    import_conditions_override: Some(
+                        NODE_IMPORT_CONDITIONS.iter().copied().map(Cow::Borrowed).collect(),
+                    ),
+                    ..NodeConditionOptions::default()
+                },
                 is_browser_platform: false,
                 bundle_mode: false,
                 typescript_version: Some(
@@ -275,16 +278,15 @@ impl NpmPackageFolderResolverImpl {
             sys: NodeResolutionSys::new(RealSys, Some(resolution_cache.clone())),
             root_node_modules_dir: base_dir.clone(),
             pkg_json_resolver: Arc::clone(&pjson),
-            search_stop_dir: base,
+            search_stop_dir: base
+                .as_deref()
+                .and_then(|dir| dir.ancestors().last())
+                .map(Path::to_path_buf),
         };
 
         let byonm = ByonmNpmResolver::new(options);
 
         Self { byonm, pjson, resolution_cache, base_dir }
-    }
-
-    pub fn npm_resolver(&self) -> ByonmNpmResolver<RealSys> {
-        self.byonm.clone()
     }
 
     pub fn pjson_resolver(&self) -> Arc<PackageJsonResolver<RealSys>> {
@@ -298,6 +300,15 @@ impl NpmPackageFolderResolverImpl {
     pub fn base_dir(&self) -> Option<&Path> {
         self.base_dir.as_deref()
     }
+
+    fn resolve_from_app_node_modules(&self, name: &str) -> Option<PathBuf> {
+        let candidate = self.base_dir()?.join(name);
+        let sys = NodeResolutionSys::new(RealSys, Some(self.resolution_cache()));
+        if !sys.is_dir(Cow::Borrowed(&candidate)) {
+            return None;
+        }
+        sys.fs_canonicalize(&candidate).ok()
+    }
 }
 impl NpmPackageFolderResolver for NpmPackageFolderResolverImpl {
     fn resolve_package_folder_from_package(
@@ -305,37 +316,9 @@ impl NpmPackageFolderResolver for NpmPackageFolderResolverImpl {
         specifier: &str,
         referrer: &UrlOrPathRef,
     ) -> Result<PathBuf, PackageFolderResolveError> {
-        let referrer_url = match referrer.url() {
-            Ok(url) => url,
-            Err(e) => {
-                let kind = PackageFolderResolveErrorKind::PathToUrl(e);
-                return Err(PackageFolderResolveError(Box::new(kind)));
-            }
-        };
-
-        let request = PackageReq::from_str(specifier).map_err(|_| {
-            let e =
-                Box::new(PackageFolderResolveErrorKind::PackageNotFound(PackageNotFoundError {
-                    package_name: specifier.to_string(),
-                    referrer: UrlOrPath::Url(referrer_url.clone()),
-                    referrer_extra: None,
-                }));
-            PackageFolderResolveError(e)
-        })?;
-
-        let p = self.byonm.resolve_pkg_folder_from_deno_module_req(&request, referrer_url);
-        match p {
-            Ok(p) => Ok(p),
-            Err(_) => {
-                if let Some(base_dir) = self.base_dir() {
-                    let candidate = base_dir.join(specifier);
-                    if candidate.is_dir() {
-                        return Ok(fs::canonicalize(&candidate).unwrap_or(candidate));
-                    }
-                }
-                self.byonm.resolve_package_folder_from_package(specifier, referrer)
-            }
-        }
+        self.byonm
+            .resolve_package_folder_from_package(specifier, referrer)
+            .or_else(|err| self.resolve_from_app_node_modules(specifier).ok_or(err))
     }
 
     fn resolve_types_package_folder(
@@ -514,5 +497,235 @@ impl NodeRequireLoader for RequireLoader {
 impl Clone for RequireLoader {
     fn clone(&self) -> Self {
         Self(Arc::clone(&self.0))
+    }
+}
+
+#[cfg(test)]
+#[expect(clippy::expect_used)]
+mod tests {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+    use std::{
+        env, fs,
+        path::{Path, PathBuf},
+        sync::Arc,
+    };
+
+    use deno_fs::RealFs;
+    use node_resolver::{NodeResolutionKind, ResolutionMode};
+    use serde_json::json;
+    use url::Url;
+    use uuid::Uuid;
+
+    use super::Resolver;
+
+    struct Tree(PathBuf);
+
+    impl Tree {
+        fn new() -> Self {
+            let root = env::temp_dir().join(format!("rari-resolve-{}", Uuid::new_v4()));
+            fs::create_dir_all(&root).expect("create temp root");
+            Self(fs::canonicalize(&root).expect("canonical temp root"))
+        }
+
+        fn path(&self, rel: &str) -> PathBuf {
+            self.0.join(rel)
+        }
+
+        fn file(&self, rel: &str, contents: &str) -> PathBuf {
+            let path = self.path(rel);
+            fs::create_dir_all(path.parent().expect("parent")).expect("create dirs");
+            fs::write(&path, contents).expect("write file");
+            path
+        }
+
+        fn package(&self, dir: &str, package_json: &serde_json::Value) {
+            self.file(&format!("{dir}/package.json"), &package_json.to_string());
+            self.file(&format!("{dir}/index.js"), "export default 1;\n");
+        }
+
+        #[cfg(unix)]
+        fn link(&self, from: &str, to: &str) {
+            let from = self.path(from);
+            fs::create_dir_all(from.parent().expect("parent")).expect("create dirs");
+            symlink(self.path(to), from).expect("symlink");
+        }
+    }
+
+    impl Drop for Tree {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn resolve(app: &Path, specifier: &str, referrer: &Path) -> Option<PathBuf> {
+        let resolver = Arc::new(Resolver::new(Some(app.to_path_buf()), Arc::new(RealFs)));
+        let referrer = Url::from_file_path(referrer).expect("referrer url");
+        resolver
+            .node_resolver()
+            .resolve(specifier, &referrer, ResolutionMode::Import, NodeResolutionKind::Execution)
+            .ok()?
+            .into_url()
+            .ok()?
+            .to_file_path()
+            .ok()
+    }
+
+    fn canonical(path: &Path) -> PathBuf {
+        fs::canonicalize(path).expect("canonical path")
+    }
+
+    #[test]
+    fn flat_npm_install() {
+        let tree = Tree::new();
+        tree.package("app", &json!({ "name": "app", "dependencies": { "flat": "1" } }));
+        tree.package("app/node_modules/flat", &json!({ "name": "flat", "version": "1.0.0" }));
+        let page = tree.file("app/src/page.js", "");
+
+        assert_eq!(
+            resolve(&tree.path("app"), "flat", &page),
+            Some(tree.path("app/node_modules/flat/index.js"))
+        );
+    }
+
+    #[test]
+    fn nested_version_wins_over_the_root_copy() {
+        let tree = Tree::new();
+        tree.package("app", &json!({ "name": "app", "dependencies": { "a": "1", "lodash": "4" } }));
+        tree.package("app/node_modules/lodash", &json!({ "name": "lodash", "version": "4.0.0" }));
+        tree.package("app/node_modules/a", &json!({ "name": "a", "version": "1.0.0" }));
+        tree.package(
+            "app/node_modules/a/node_modules/lodash",
+            &json!({ "name": "lodash", "version": "3.0.0" }),
+        );
+        let from_a = tree.path("app/node_modules/a/index.js");
+
+        assert_eq!(
+            resolve(&tree.path("app"), "lodash", &from_a),
+            Some(tree.path("app/node_modules/a/node_modules/lodash/index.js"))
+        );
+    }
+
+    #[test]
+    fn package_imported_only_from_another_package() {
+        let tree = Tree::new();
+        tree.package("app", &json!({ "name": "app", "dependencies": { "outer": "1" } }));
+        tree.package(
+            "app/node_modules/outer",
+            &json!({ "name": "outer", "version": "1.0.0", "dependencies": { "inner": "1" } }),
+        );
+        tree.package("app/node_modules/inner", &json!({ "name": "inner", "version": "1.0.0" }));
+        let from_outer = tree.path("app/node_modules/outer/index.js");
+
+        assert_eq!(
+            resolve(&tree.path("app"), "inner", &from_outer),
+            Some(tree.path("app/node_modules/inner/index.js"))
+        );
+    }
+
+    #[test]
+    fn monorepo_dependency_hoisted_to_the_workspace_root() {
+        let tree = Tree::new();
+        tree.file("pnpm-workspace.yaml", "packages:\n  - apps/*\n");
+        tree.package("apps/web", &json!({ "name": "web" }));
+        tree.package("node_modules/hoisted", &json!({ "name": "hoisted", "version": "1.0.0" }));
+        let page = tree.file("apps/web/src/page.js", "");
+
+        assert_eq!(
+            resolve(&tree.path("apps/web"), "hoisted", &page),
+            Some(tree.path("node_modules/hoisted/index.js"))
+        );
+    }
+
+    #[test]
+    fn exports_use_node_conditions_and_subpaths() {
+        let tree = Tree::new();
+        tree.package("app", &json!({ "name": "app", "dependencies": { "ex": "1" } }));
+        tree.package(
+            "app/node_modules/ex",
+            &json!({
+                "name": "ex",
+                "version": "1.0.0",
+                "exports": {
+                    ".": { "deno": "./deno.js", "import": "./esm.js", "require": "./cjs.js" },
+                    "./sub": { "import": "./sub.mjs", "default": "./sub.js" }
+                }
+            }),
+        );
+        for file in ["deno.js", "esm.js", "cjs.js", "sub.mjs", "sub.js"] {
+            tree.file(&format!("app/node_modules/ex/{file}"), "export default 1;\n");
+        }
+        let page = tree.file("app/src/page.js", "");
+
+        assert_eq!(
+            resolve(&tree.path("app"), "ex", &page),
+            Some(tree.path("app/node_modules/ex/esm.js"))
+        );
+        assert_eq!(
+            resolve(&tree.path("app"), "ex/sub", &page),
+            Some(tree.path("app/node_modules/ex/sub.mjs"))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pnpm_peer_dependency_resolves_to_one_copy() {
+        let tree = Tree::new();
+        tree.package("app", &json!({ "name": "app", "dependencies": { "lib": "1", "peer": "1" } }));
+        tree.package(
+            "app/node_modules/.pnpm/peer@1.0.0/node_modules/peer",
+            &json!({ "name": "peer", "version": "1.0.0" }),
+        );
+        tree.package(
+            "app/node_modules/.pnpm/lib@1.0.0_peer@1.0.0/node_modules/lib",
+            &json!({ "name": "lib", "version": "1.0.0", "peerDependencies": { "peer": "1" } }),
+        );
+        tree.link(
+            "app/node_modules/.pnpm/lib@1.0.0_peer@1.0.0/node_modules/peer",
+            "app/node_modules/.pnpm/peer@1.0.0/node_modules/peer",
+        );
+        tree.link(
+            "app/node_modules/lib",
+            "app/node_modules/.pnpm/lib@1.0.0_peer@1.0.0/node_modules/lib",
+        );
+        tree.link("app/node_modules/peer", "app/node_modules/.pnpm/peer@1.0.0/node_modules/peer");
+        let app = tree.path("app");
+        let page = tree.file("app/src/page.js", "");
+
+        let lib = resolve(&app, "lib", &page).expect("lib resolves");
+        assert_eq!(
+            lib,
+            tree.path("app/node_modules/.pnpm/lib@1.0.0_peer@1.0.0/node_modules/lib/index.js")
+        );
+
+        let peer_from_lib = resolve(&app, "peer", &lib).expect("peer resolves from lib");
+        let peer_from_app = resolve(&app, "peer", &page).expect("peer resolves from app");
+        assert_eq!(canonical(&peer_from_lib), canonical(&peer_from_app));
+        assert_eq!(
+            peer_from_app,
+            tree.path("app/node_modules/.pnpm/peer@1.0.0/node_modules/peer/index.js")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_workspace_package_falls_back_to_the_app_for_missing_peers() {
+        let tree = Tree::new();
+        tree.package(
+            "packages/linked",
+            &json!({ "name": "linked", "version": "1.0.0", "peerDependencies": { "onlyapp": "1" } }),
+        );
+        tree.package(
+            "app",
+            &json!({ "name": "app", "dependencies": { "linked": "1", "onlyapp": "1" } }),
+        );
+        tree.link("app/node_modules/linked", "packages/linked");
+        tree.package("app/node_modules/onlyapp", &json!({ "name": "onlyapp", "version": "1.0.0" }));
+        let from_linked = tree.path("packages/linked/index.js");
+
+        assert_eq!(
+            resolve(&tree.path("app"), "onlyapp", &from_linked),
+            Some(tree.path("app/node_modules/onlyapp/index.js"))
+        );
     }
 }
