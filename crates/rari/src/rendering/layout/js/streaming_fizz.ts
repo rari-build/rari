@@ -13,7 +13,14 @@ declare function rariCreateHtmlBoundaryTracker(): {
   const flightStreamPromises = new WeakMap<ReadableStream, Promise<unknown>>()
 
   function rariFlightRenderOptions(onError: (error: unknown) => void) {
-    return { onError }
+    return {
+      onError(error: unknown): string | undefined {
+        onError(error)
+        if (error == null || typeof error !== 'object') return undefined
+        const digest: unknown = Reflect.get(error, 'digest')
+        return typeof digest === 'string' ? digest : undefined
+      },
+    }
   }
 
   function rariIsNotFoundError(error: unknown): boolean {
@@ -501,8 +508,10 @@ declare function rariCreateHtmlBoundaryTracker(): {
     return createElement(RariStreamingApp, null)
   }
 
-  function rariFormatCaughtErrorHtml(caughtErrors: readonly unknown[]): string {
-    if (caughtErrors.length === 0) return ''
+  function rariFormatCaughtErrorHtml(allCaughtErrors: readonly unknown[]): string {
+    if (allCaughtErrors.length === 0) return ''
+    const caughtErrors = allCaughtErrors.filter(e => !rariIsNotFoundError(e))
+    if (caughtErrors.length === 0) return '<meta name="robots" content="noindex">'
     const foundError = caughtErrors.find(e => {
       if (e == null || typeof e !== 'object' || !('message' in e)) return false
       const message = String(e.message)
@@ -887,6 +896,8 @@ declare function rariCreateHtmlBoundaryTracker(): {
     capturedElement: unknown
     headContent: string
     caughtErrors: unknown[]
+    streamId?: string | null
+    onStream?: () => void
   }
 
   async function renderStreamingDocument(options: RenderStreamingDocumentOptions) {
@@ -917,10 +928,15 @@ declare function rariCreateHtmlBoundaryTracker(): {
     const fullDoc = rariCreateStreamingRoot(flightReadable)
 
     rariStreamLog('fizz.render.start')
-    const { source: fizzSource } = await rariRenderHtmlChunks(fullDoc, (error: unknown) => {
-      console.error('[rari] Fizz streaming error:', error)
-      caughtErrors.push(error)
-    })
+    const { source: fizzSource } = await rariRenderHtmlChunks(
+      fullDoc,
+      (error: unknown) => {
+        console.error('[rari] Fizz streaming error:', error)
+        caughtErrors.push(error)
+      },
+      false,
+      nonce,
+    )
     rariStreamLog('fizz.stream.ready')
 
     await rariPumpLiveMux(
@@ -1013,8 +1029,11 @@ declare function rariCreateHtmlBoundaryTracker(): {
     return `${html.slice(0, headAt)}${head}${html.slice(headAt, bodyClose)}${bodyInjection}\n${html.slice(bodyClose)}`
   }
 
-  async function renderStaticDocument(options: RenderStaticDocumentOptions): Promise<Uint8Array> {
+  async function renderStaticDocument(
+    options: RenderStaticDocumentOptions,
+  ): Promise<Uint8Array | null> {
     const { capturedElement, headContent, caughtErrors } = options
+    const streamId = options.streamId ?? ''
 
     const nonce = rariGetCurrentNonce()
     const bundlerConfig = g['~rari']?.clientReferenceManifest ?? {}
@@ -1034,14 +1053,32 @@ declare function rariCreateHtmlBoundaryTracker(): {
 
       const fullDoc = rariCreateStreamingRoot(flightReadable)
 
-      const { source: fizzSource } = await rariRenderHtmlChunks(
+      const { source: fizzSource, suspended } = await rariRenderHtmlChunks(
         fullDoc,
         (error: unknown) => {
           if (!rariIsNotFoundError(error)) console.error('[rari] Fizz static error:', error)
           caughtErrors.push(error)
         },
-        true,
+        streamId === '' ? true : 'auto',
+        nonce,
       )
+
+      if (suspended && streamId !== '') {
+        rariThrowIfCaughtNotFound(caughtErrors)
+        options.onStream?.()
+        const session = rariCreateFizzSession(streamId)
+        session.resetHtmlState()
+        await rariPumpLiveMux(
+          session,
+          fizzSource,
+          liveFlight,
+          ensureSourceComplete,
+          caughtErrors,
+          nonce,
+          headContent,
+        )
+        return null
+      }
 
       await ensureSourceComplete()
       rariThrowIfCaughtNotFound(caughtErrors)

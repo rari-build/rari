@@ -11,6 +11,24 @@ pub type StreamingCompletionFuture = Pin<Box<dyn Future<Output = Result<(), Rari
 pub type QueueStreamingScriptFuture =
     Pin<Box<dyn Future<Output = Result<StreamingCompletionFuture, RariError>> + Send>>;
 
+pub type ChunkSender = Sender<Result<Vec<u8>, RariError>>;
+
+#[non_exhaustive]
+pub struct RequestStream {
+    pub id: String,
+    pub chunk_sender: Option<ChunkSender>,
+}
+
+impl RequestStream {
+    pub fn id_only(id: String) -> Self {
+        Self { id, chunk_sender: None }
+    }
+
+    pub fn with_sender(id: String, chunk_sender: ChunkSender) -> Self {
+        Self { id, chunk_sender: Some(chunk_sender) }
+    }
+}
+
 pub const SCRIPT_ARGS_GLOBAL: &str = "~rari_script_args";
 
 pub fn script_with_inline_args(body: &str, args_json: &str) -> String {
@@ -121,10 +139,10 @@ pub trait JsRuntimeInterface: Send + Sync {
         request_context: Arc<RequestContext>,
         script_name: String,
         script_code: String,
-        stream_id: Option<String>,
+        stream: Option<RequestStream>,
         timeout: Duration,
     ) -> Pin<Box<dyn Future<Output = Result<Value, RariError>> + Send>> {
-        let _ = (request_context, script_name, script_code, stream_id, timeout);
+        let _ = (request_context, script_name, script_code, stream, timeout);
         Box::pin(async {
             Err(RariError::js_runtime(
                 "This runtime cannot run scripts for a request concurrently".to_string(),

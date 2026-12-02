@@ -20,9 +20,9 @@ use super::{
         should_store_response_cache, static_html_vary_header,
     },
     render::{
-        collect_page_metadata, mark_route_not_found_if_signaled, render_fallback_html,
-        render_rsc_navigation_streaming, render_with_fallback, resolve_not_found_entry,
-        should_use_streaming, wrap_html_with_metadata,
+        collect_page_metadata, mark_route_not_found_if_signaled, render_chunked_response,
+        render_fallback_html, render_rsc_navigation_streaming, render_with_fallback,
+        resolve_not_found_entry, should_use_streaming, wrap_html_with_metadata,
     },
 };
 use crate::{
@@ -716,6 +716,27 @@ pub async fn handle_app_route(
                         .await;
                     }
                 }
+            };
+
+            let render_result = match render_result {
+                RenderResult::Chunked {
+                    content_type: ChunkedContentType::Html,
+                    shell,
+                    closing,
+                    chunks,
+                } if route_match.not_found.is_none() => {
+                    return Ok(render_chunked_response(
+                        &Arc::new(state.clone()),
+                        &context,
+                        ChunkedContentType::Html,
+                        shell,
+                        closing,
+                        chunks,
+                        false,
+                        accept_encoding,
+                    ));
+                }
+                other => other,
             };
 
             let cache_control_value = state.config.get_cache_control_for_route(path);
