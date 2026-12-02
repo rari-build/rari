@@ -76,28 +76,7 @@ impl DiskBackedCache {
     }
 
     fn is_safe_leaf(&self, file_name: &str) -> bool {
-        if file_name.contains("..")
-            || file_name.contains('/')
-            || file_name.contains('\\')
-            || file_name.contains('\0')
-        {
-            return false;
-        }
-        let Some((stem, ext)) = file_name.split_once('.') else {
-            return false;
-        };
-        ext == self.extension && !stem.is_empty() && stem.chars().all(|c| c.is_ascii_hexdigit())
-    }
-
-    fn resolve_disk_path(&self, cache_root: &Path, leaf: &str) -> io::Result<PathBuf> {
-        if !self.is_safe_leaf(leaf) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "refusing unsafe cache leaf name",
-            ));
-        }
-        resolve_under_base(cache_root, leaf)
-            .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e.to_string()))
+        is_safe_leaf(file_name, self.extension)
     }
 
     async fn ensure_cache_dir(&self) -> io::Result<()> {
@@ -120,8 +99,13 @@ impl DiskBackedCache {
         }
 
         let leaf = self.leaf_for_key(key);
-        let path = self.resolve_disk_path(&self.cache_dir, &leaf).ok()?;
-        let data = task::spawn_blocking(move || fs::read(path)).await.ok()?.ok()?;
+        let (cache_root, extension) = (self.cache_dir.clone(), self.extension);
+        let data = task::spawn_blocking(move || {
+            fs::read(resolve_disk_path(&cache_root, &leaf, extension)?)
+        })
+        .await
+        .ok()?
+        .ok()?;
 
         if let Err(e) = self.handler.set(&self.ns(key), data.clone(), self.ttl_secs).await {
             tracing::debug!("Disk cache write-through to handler failed: {e}");
@@ -130,20 +114,26 @@ impl DiskBackedCache {
     }
 
     pub async fn insert(&self, key: &str, data: Vec<u8>) -> io::Result<()> {
-        self.ensure_cache_dir().await?;
-        let leaf = self.leaf_for_key(key);
-        let path = self.resolve_disk_path(&self.cache_dir, &leaf)?;
-        let cache_root = self.cache_dir.clone();
-        let for_disk = data.clone();
-        task::spawn_blocking(move || write_atomic(&cache_root, &path, &leaf, &for_disk))
-            .await
-            .map_err(io::Error::other)??;
-
-        self.handler
+        let disk = self.write_to_disk(key, data.clone()).await;
+        let memory = self
+            .handler
             .set(&self.ns(key), data, self.ttl_secs)
             .await
             .map(|_| ())
-            .map_err(|e| io::Error::other(e.to_string()))
+            .map_err(|e| io::Error::other(e.to_string()));
+        disk.and(memory)
+    }
+
+    async fn write_to_disk(&self, key: &str, data: Vec<u8>) -> io::Result<()> {
+        self.ensure_cache_dir().await?;
+        let leaf = self.leaf_for_key(key);
+        let (cache_root, extension) = (self.cache_dir.clone(), self.extension);
+        task::spawn_blocking(move || {
+            let path = resolve_disk_path(&cache_root, &leaf, extension)?;
+            write_atomic(&cache_root, &path, &leaf, &data)
+        })
+        .await
+        .map_err(io::Error::other)?
     }
 
     pub async fn invalidate_memory(&self, key: &str) {
@@ -155,7 +145,11 @@ impl DiskBackedCache {
         self.handler.invalidate(&self.ns(key)).await?;
 
         let leaf = self.leaf_for_key(key);
-        let path = self.resolve_disk_path(&self.cache_dir, &leaf).map_err(CacheError::Io)?;
+        let (cache_root, extension) = (self.cache_dir.clone(), self.extension);
+        let path = task::spawn_blocking(move || resolve_disk_path(&cache_root, &leaf, extension))
+            .await
+            .map_err(|e| CacheError::Io(io::Error::other(e)))?
+            .map_err(CacheError::Io)?;
         match async_fs::remove_file(&path).await {
             Ok(()) => Ok(previous),
             Err(e) if e.kind() == NotFound => Ok(previous),
@@ -191,6 +185,28 @@ impl DiskBackedCache {
         }
         first_err.map_or(Ok(()), Err)
     }
+}
+
+fn is_safe_leaf(file_name: &str, extension: &str) -> bool {
+    if file_name.contains("..")
+        || file_name.contains('/')
+        || file_name.contains('\\')
+        || file_name.contains('\0')
+    {
+        return false;
+    }
+    let Some((stem, ext)) = file_name.split_once('.') else {
+        return false;
+    };
+    ext == extension && !stem.is_empty() && stem.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn resolve_disk_path(cache_root: &Path, leaf: &str, extension: &str) -> io::Result<PathBuf> {
+    if !is_safe_leaf(leaf, extension) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "refusing unsafe cache leaf name"));
+    }
+    resolve_under_base(cache_root, leaf)
+        .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e.to_string()))
 }
 
 fn write_atomic(cache_root: &Path, path: &Path, leaf: &str, data: &[u8]) -> io::Result<()> {
@@ -328,6 +344,17 @@ mod tests {
 
         let _ = fs::remove_dir_all(&a);
         let _ = fs::remove_dir_all(&b);
+    }
+
+    #[tokio::test]
+    async fn a_failed_disk_write_still_fills_memory_and_reports_the_error() {
+        let blocker = temp_cache_dir("blocker");
+        fs::write(&blocker, b"not a directory").expect("write blocker file");
+        let cache = DiskBackedCache::at(handler(), blocker.join("cache"), "t:", "bin", 60);
+
+        assert!(cache.insert("key", vec![4, 5]).await.is_err());
+        assert_eq!(cache.get("key").await, Some(vec![4, 5]));
+        let _ = fs::remove_file(&blocker);
     }
 
     #[tokio::test]
