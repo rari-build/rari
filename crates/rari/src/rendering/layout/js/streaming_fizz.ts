@@ -13,7 +13,14 @@ declare function rariCreateHtmlBoundaryTracker(): {
   const flightStreamPromises = new WeakMap<ReadableStream, Promise<unknown>>()
 
   function rariFlightRenderOptions(onError: (error: unknown) => void) {
-    return { onError }
+    return {
+      onError(error: unknown): string | undefined {
+        onError(error)
+        if (error == null || typeof error !== 'object') return undefined
+        const digest: unknown = Reflect.get(error, 'digest')
+        return typeof digest === 'string' ? digest : undefined
+      },
+    }
   }
 
   function rariIsNotFoundError(error: unknown): boolean {
@@ -501,8 +508,10 @@ declare function rariCreateHtmlBoundaryTracker(): {
     return createElement(RariStreamingApp, null)
   }
 
-  function rariFormatCaughtErrorHtml(caughtErrors: readonly unknown[]): string {
-    if (caughtErrors.length === 0) return ''
+  function rariFormatCaughtErrorHtml(allCaughtErrors: readonly unknown[]): string {
+    if (allCaughtErrors.length === 0) return ''
+    const caughtErrors = allCaughtErrors.filter(e => !rariIsNotFoundError(e))
+    if (caughtErrors.length === 0) return '<meta name="robots" content="noindex">'
     const foundError = caughtErrors.find(e => {
       if (e == null || typeof e !== 'object' || !('message' in e)) return false
       const message = String(e.message)

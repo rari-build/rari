@@ -38,6 +38,16 @@ test.describe('Suspense without loading.tsx', () => {
     expect(html).toContain('</html>')
   })
 
+  test('notFound after streaming starts adds noindex instead of an error', async ({ baseURL }) => {
+    const { response, html } = await readTimed(new URL('/suspense-no-loading-not-found', baseURL))
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('x-render-mode')).toBe('streaming')
+    expect(html).toContain('data-testid="suspended-not-found-title"')
+    expect(html).toContain('<meta name="robots" content="noindex">')
+    expect(html).not.toContain('Error loading content')
+  })
+
   test('shows the fallback, then the content, without errors', async ({ page }) => {
     const errors: string[] = []
     page.on('console', msg => {
