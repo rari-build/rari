@@ -123,7 +123,6 @@ impl ComponentRegistry {
         id.cow_replace('\\', "/")
     }
 
-    #[expect(clippy::missing_errors_doc)]
     pub fn register_component(
         &mut self,
         id: &str,

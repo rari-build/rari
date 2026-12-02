@@ -201,7 +201,6 @@ if (!globalThis.{module_key}) {{
     )
 }
 
-#[expect(clippy::missing_errors_doc)]
 pub fn extract_component_id(file_path: &str) -> Result<String, RariError> {
     let path = Path::new(file_path);
 
@@ -235,7 +234,6 @@ pub fn extract_component_id(file_path: &str) -> Result<String, RariError> {
     ))
 }
 
-#[expect(clippy::missing_errors_doc)]
 pub fn get_dist_path_for_component(file_path: &str) -> Result<PathBuf, RariError> {
     let component_id = extract_component_id(file_path)?;
 

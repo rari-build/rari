@@ -15,10 +15,6 @@ use crate::{RscRenderer, error::RariError};
 ///
 /// The spawned task is not cancelled when the caller is, so mutex critical
 /// sections that `.await` still complete and leave shared state consistent.
-///
-/// # Errors
-///
-/// Returns [`RariError`] if the spawned task panics or fails to join.
 pub async fn run_with_renderer<T, F, Fut>(
     renderer: Arc<Mutex<RscRenderer>>,
     f: F,
@@ -43,11 +39,6 @@ where
 }
 
 /// Like [`run_with_renderer`], but flattens an inner `Result`.
-///
-/// # Errors
-///
-/// Returns [`RariError`] if the spawned task fails to join, or if `f` returns
-/// an error.
 pub async fn run_with_renderer_result<T, F, Fut>(
     renderer: Arc<Mutex<RscRenderer>>,
     f: F,

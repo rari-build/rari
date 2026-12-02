@@ -37,10 +37,6 @@ pub fn detect_use_cache(source: String) -> bool {
 }
 
 /// Transforms source code with use cache directives.
-///
-/// # Errors
-///
-/// Returns an error if transformation fails due to parsing or code generation errors.
 #[napi]
 #[allow(
     clippy::allow_attributes,

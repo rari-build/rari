@@ -37,7 +37,6 @@ fn wants_blur_data_url(blur: Option<&str>) -> bool {
     matches!(blur, Some("1" | "true" | "yes"))
 }
 
-#[expect(clippy::missing_errors_doc)]
 pub async fn handle_image_request(
     State(state): State<ImageState>,
     Query(params): Query<OptimizeParams>,

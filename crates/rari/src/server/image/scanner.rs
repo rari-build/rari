@@ -494,7 +494,6 @@ fn scan_optional_directory(
     }
 }
 
-#[expect(clippy::missing_errors_doc)]
 pub fn scan_for_image_usage(
     src_dir: impl AsRef<Path>,
     additional_dirs: &[PathBuf],

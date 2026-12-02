@@ -159,10 +159,6 @@ fn fetch_cache_capacity(max_entries: usize) -> NonZeroUsize {
 
 /// Install the process-wide fetch LRU from `cache.layers.fetch`.
 /// Must run once at server boot before any `RequestContext` is created.
-///
-/// # Errors
-/// Returns an error if the fetch cache was already initialized, so configured
-/// `max_entries` / `max_bytes` are never silently ignored.
 pub fn init_global_fetch_cache(max_entries: usize, max_bytes: usize) -> Result<(), RariError> {
     let cache = Arc::new(GlobalFetchCache {
         state: Mutex::new(FetchLruState {
@@ -405,7 +401,6 @@ impl RequestContext {
         }
     }
 
-    #[expect(clippy::missing_errors_doc)]
     pub async fn fetch_with_cache(
         &self,
         url: &str,

@@ -39,7 +39,6 @@ pub struct RoutesManifest {
 }
 
 impl RoutesManifest {
-    #[expect(clippy::missing_errors_doc)]
     pub async fn load_from_file(path: &str) -> Result<Self, RariError> {
         let content = fs::read_to_string(path)
             .await

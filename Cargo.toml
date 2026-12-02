@@ -110,12 +110,12 @@ inefficient_to_string = "warn"
 # Force non-exhaustive on public types
 exhaustive_structs = "warn"
 exhaustive_enums = "warn"
-missing_errors_doc = "warn"
 
 # Pedantic rules
 pedantic = { level = "warn", priority = -1 }
 
 # Pedantic overrides
+missing_errors_doc = "allow"
 case_sensitive_file_extension_comparisons = "allow"
 collapsible_if = "allow"
 doc_markdown = "allow"

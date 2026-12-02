@@ -1,5 +1,3 @@
-#![expect(clippy::missing_errors_doc)]
-
 use std::path::{Path, PathBuf};
 
 use axum::{

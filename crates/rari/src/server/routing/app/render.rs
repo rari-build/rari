@@ -1,4 +1,4 @@
-#![expect(clippy::missing_errors_doc, clippy::too_many_lines)]
+#![expect(clippy::too_many_lines)]
 
 use std::{env, io::Error, string::String, sync::Arc, time::Instant};
 

@@ -59,7 +59,6 @@ fn pool_size_from_env() -> usize {
         .unwrap_or(DEFAULT_JS_POOL_SIZE)
 }
 
-#[expect(clippy::missing_errors_doc)]
 impl JsExecutionRuntime {
     pub fn new(env_vars: Option<FxHashMap<String, String>>) -> Self {
         Self::with_pool_size(env_vars, pool_size_from_env())

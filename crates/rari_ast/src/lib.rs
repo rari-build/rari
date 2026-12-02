@@ -10,7 +10,6 @@
     clippy::cast_possible_truncation,
     clippy::exhaustive_enums,
     clippy::exhaustive_structs,
-    clippy::missing_errors_doc,
     clippy::redundant_pub_crate
 )]
 #![cfg_attr(not(test), expect(clippy::wildcard_imports,))]

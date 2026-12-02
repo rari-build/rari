@@ -84,7 +84,6 @@ impl OgImageGenerator {
         }
     }
 
-    #[expect(clippy::missing_errors_doc)]
     pub async fn load_manifest(&self, manifest_path: &str) -> Result<(), OgImageError> {
         let content = fs::read_to_string(manifest_path)
             .await
@@ -107,7 +106,6 @@ impl OgImageGenerator {
         self.load_og_entries(&og_images, None).await
     }
 
-    #[expect(clippy::missing_errors_doc)]
     pub async fn load_og_entries(
         &self,
         og_images: &[OgImageEntry],
@@ -174,7 +172,6 @@ impl OgImageGenerator {
         Self::find_matching_entry(&manifest, route_path).map(|(entry, _)| entry.clone())
     }
 
-    #[expect(clippy::missing_errors_doc)]
     pub async fn generate(&self, route_path: &str) -> Result<GeneratedOgImage, OgImageError> {
         const MAX_OG_WIDTH: u32 = 2400;
         const MAX_OG_HEIGHT: u32 = 1260;
@@ -390,7 +387,6 @@ impl OgImageGenerator {
         Ok(webp.to_vec())
     }
 
-    #[expect(clippy::missing_errors_doc)]
     pub async fn invalidate(&self, route_path: &str) -> Result<(), CacheError> {
         self.cache.remove(route_path).await.map(|_| ())
     }
