@@ -88,6 +88,11 @@ impl ImageOptimizer {
         Self::with_cache(config, project_path, cache)
     }
 
+    pub fn for_production(config: ImageConfig, project_path: &Path) -> Self {
+        let cache = Arc::new(ImageCache::for_production(project_path));
+        Self::with_cache(config, project_path, cache)
+    }
+
     pub fn with_cache(config: ImageConfig, project_path: &Path, cache: Arc<ImageCache>) -> Self {
         #[expect(clippy::expect_used, reason = "Infallible operation with valid inputs")]
         let http_client = Client::builder()

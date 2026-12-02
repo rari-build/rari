@@ -51,6 +51,18 @@ impl DiskBackedCache {
         Self { handler, cache_dir, namespace, extension, ttl_secs }
     }
 
+    pub fn new_production(
+        handler: Arc<dyn CacheHandler>,
+        project_path: &Path,
+        location: &DiskCacheLocation,
+        namespace: &'static str,
+        extension: &'static str,
+        ttl_secs: u64,
+    ) -> Self {
+        let cache_dir = resolve_cache_dir(project_path, location, true);
+        Self { handler, cache_dir, namespace, extension, ttl_secs }
+    }
+
     #[cfg(test)]
     pub fn at(
         handler: Arc<dyn CacheHandler>,
@@ -271,20 +283,10 @@ fn production_scope(project_path: &Path) -> String {
 }
 
 fn build_id(project_path: &Path) -> String {
-    let from_config = Config::get().and_then(|config| config.use_cache.build_id.clone());
-    if let Some(id) = from_config.filter(|id| is_safe_scope_part(id)) {
-        return id;
-    }
     match fs::read(project_path.join(BUILD_MANIFEST)) {
         Ok(manifest) => hex::encode(&Sha256::digest(&manifest)[..8]),
         Err(_) => "unbuilt".to_string(),
     }
-}
-
-fn is_safe_scope_part(part: &str) -> bool {
-    !part.is_empty()
-        && part.len() <= 64
-        && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 fn validated_project_base(project_path: &Path) -> Option<PathBuf> {
@@ -344,6 +346,22 @@ mod tests {
 
         let _ = fs::remove_dir_all(&a);
         let _ = fs::remove_dir_all(&b);
+    }
+
+    #[test]
+    fn the_production_constructor_matches_the_production_server_folder() {
+        let location =
+            DiskCacheLocation { dev_folder: "rari-test", production_folder: "rari-test-cache" };
+        let project = temp_cache_dir("prewarm");
+        fs::create_dir_all(project.join("dist/server")).expect("create project");
+        fs::write(project.join(BUILD_MANIFEST), "build").expect("write manifest");
+
+        let cache =
+            DiskBackedCache::new_production(handler(), &project, &location, "t:", "bin", 60);
+        assert_eq!(cache.cache_dir(), resolve_cache_dir(&project, &location, true));
+        assert!(cache.cache_dir().starts_with(env::temp_dir().join("rari-test-cache")));
+
+        let _ = fs::remove_dir_all(&project);
     }
 
     #[tokio::test]

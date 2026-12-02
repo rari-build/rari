@@ -15,21 +15,37 @@ const DEFAULT_MAX_BYTES: usize = 100 * 1024 * 1024;
 const LOCATION: DiskCacheLocation =
     DiskCacheLocation { dev_folder: "rari-images", production_folder: "rari-image-cache" };
 
+fn default_handler() -> Arc<dyn CacheHandler> {
+    #[expect(clippy::expect_used, reason = "Value is clamped to >= 20, guaranteed non-zero")]
+    let capacity = NonZeroUsize::new((DEFAULT_MAX_BYTES / 1024 / 50).max(20))
+        .expect("capacity is always at least 20");
+    Arc::new(MemoryCacheHandler::with_config(&MemoryConfig {
+        max_entries: capacity.get(),
+        default_ttl: 0,
+        max_bytes: DEFAULT_MAX_BYTES,
+    }))
+}
+
 pub struct ImageCache {
     disk: DiskBackedCache,
 }
 
 impl ImageCache {
     pub fn new(project_path: &Path) -> Self {
-        #[expect(clippy::expect_used, reason = "Value is clamped to >= 20, guaranteed non-zero")]
-        let capacity = NonZeroUsize::new((DEFAULT_MAX_BYTES / 1024 / 50).max(20))
-            .expect("capacity is always at least 20");
-        let handler = MemoryCacheHandler::with_config(&MemoryConfig {
-            max_entries: capacity.get(),
-            default_ttl: 0,
-            max_bytes: DEFAULT_MAX_BYTES,
-        });
-        Self::with_handler(Arc::new(handler), project_path)
+        Self::with_handler(default_handler(), project_path)
+    }
+
+    pub fn for_production(project_path: &Path) -> Self {
+        Self {
+            disk: DiskBackedCache::new_production(
+                default_handler(),
+                project_path,
+                &LOCATION,
+                KEY_PREFIX,
+                "cache",
+                IMG_TTL_SECS,
+            ),
+        }
     }
 
     pub fn with_handler(handler: Arc<dyn CacheHandler>, project_path: &Path) -> Self {
