@@ -1,4 +1,3 @@
-/** `Error` as exposed via `primordials`, matching the legacy 3-arg (message, fileName, lineNumber) constructor still used by some runtime shims. */
 interface PrimordialErrorConstructor extends ErrorConstructor {
   new (message?: string, fileName?: string, lineNumber?: number): Error
   (message?: string, fileName?: string, lineNumber?: number): Error
@@ -108,22 +107,12 @@ declare module 'ext:deno_net/02_tls.js' {
   export function startTls(tcpConn: unknown, options?: unknown): unknown
 }
 
-declare module 'ext:runtime/98_global_scope_shared.js' {
-  const scope: Record<string, any>
-  export = scope
-}
-
 declare module 'ext:runtime/global_scope_window.ts' {
   const scopeWindow: {
     memoizeLazy: <T>(fn: () => T) => () => T
     [key: string]: unknown
   }
   export = scopeWindow
-}
-
-declare module 'ext:runtime/98_global_scope_worker.js' {
-  const scopeWorker: Record<string, any>
-  export = scopeWorker
 }
 
 declare module 'ext:deno_web/00_url.js' {
