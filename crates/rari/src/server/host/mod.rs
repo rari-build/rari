@@ -95,7 +95,7 @@ pub struct Server {
 }
 
 impl Server {
-    #[expect(clippy::missing_errors_doc, clippy::too_many_lines)]
+    #[expect(clippy::too_many_lines)]
     pub async fn new(config: Config) -> Result<Self, RariError> {
         let mut config = config;
 
@@ -414,12 +414,10 @@ impl Server {
         router
     }
 
-    #[expect(clippy::missing_errors_doc)]
     pub async fn start(self) -> Result<(), RariError> {
         self.start_with_shutdown(future::pending()).await
     }
 
-    #[expect(clippy::missing_errors_doc)]
     pub async fn start_with_shutdown(
         self,
         shutdown: impl Future<Output = ()> + Send + 'static,

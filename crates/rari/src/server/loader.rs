@@ -1,4 +1,4 @@
-#![expect(clippy::missing_errors_doc, clippy::too_many_lines)]
+#![expect(clippy::too_many_lines)]
 use std::{future::Future, path::Path, pin::Pin, sync::Arc};
 
 use cow_utils::CowUtils;
@@ -27,7 +27,6 @@ pub const SERVER_MANIFEST_PATH: &str = "dist/server/manifest.json";
 pub struct ComponentLoader;
 
 impl ComponentLoader {
-    #[expect(clippy::missing_errors_doc)]
     pub async fn load_server_manifest_file() -> Result<Option<Value>, RariError> {
         let manifest_path = Path::new(SERVER_MANIFEST_PATH);
         if !fs::try_exists(manifest_path).await.unwrap_or(false) {

@@ -1,5 +1,3 @@
-#![expect(clippy::missing_errors_doc)]
-
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use bytes::Bytes;

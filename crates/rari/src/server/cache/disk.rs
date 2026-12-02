@@ -1,5 +1,3 @@
-#![expect(clippy::missing_errors_doc)]
-
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::{

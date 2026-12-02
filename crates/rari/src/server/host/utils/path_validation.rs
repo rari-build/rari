@@ -50,7 +50,6 @@ fn validated_parent(path: &Path) -> Result<&Path, RariError> {
     Ok(parent)
 }
 
-#[expect(clippy::missing_errors_doc)]
 pub fn canonicalize_or_create_dir(path: &Path) -> Result<PathBuf, RariError> {
     reject_unsafe_path_structure(path)?;
 
@@ -72,7 +71,6 @@ pub fn canonicalize_or_create_dir(path: &Path) -> Result<PathBuf, RariError> {
         .map_err(|e| RariError::io(format!("Failed to canonicalize directory: {e}")))
 }
 
-#[expect(clippy::missing_errors_doc)]
 pub fn resolve_under_base(base: &Path, relative: &str) -> Result<PathBuf, RariError> {
     if !is_safe_single_path_component(relative) {
         return Err(RariError::bad_request("Invalid path component"));
@@ -96,7 +94,6 @@ pub fn resolve_under_base(base: &Path, relative: &str) -> Result<PathBuf, RariEr
     Ok(canonical_base.join(relative))
 }
 
-#[expect(clippy::missing_errors_doc)]
 pub async fn validate_safe_path(base: &Path, requested: &str) -> Result<PathBuf, RariError> {
     if requested.contains("//") {
         return Err(RariError::bad_request("Invalid path: contains '//' pattern"));
@@ -163,7 +160,6 @@ pub fn normalize_component_path(file_path: &str) -> String {
     file_path.cow_replace('\\', "/").into_owned()
 }
 
-#[expect(clippy::missing_errors_doc)]
 pub fn validate_component_path(file_path: &str) -> Result<(), RariError> {
     let normalized = normalize_component_path(file_path);
 
@@ -197,7 +193,6 @@ pub fn validate_component_path(file_path: &str) -> Result<(), RariError> {
     Ok(())
 }
 
-#[expect(clippy::missing_errors_doc)]
 pub fn build_vite_dev_module_url(
     vite_address: &str,
     module_path: &str,

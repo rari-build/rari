@@ -43,7 +43,6 @@ fn maybe_substitute_version_placeholders(name: &str, source: ModuleCodeString) -
     substitute_version_placeholders_in_source(source.as_str()).into()
 }
 
-#[expect(clippy::missing_errors_doc)]
 pub fn maybe_transpile_source(
     name: &ModuleName,
     source: ModuleCodeString,

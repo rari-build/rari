@@ -269,11 +269,6 @@ fn unparsed_source_start(program: &Program<'_>, source: &str) -> Option<u32> {
 }
 
 /// Transforms source code to add cache functionality.
-///
-/// # Errors
-///
-/// Returns [`TransformError`] if the source cannot be parsed or the transform
-/// panics.
 pub fn transform_source(
     source: &str,
     filename: &str,

@@ -45,7 +45,6 @@ impl OgImageCache {
         self.disk.get(key).await
     }
 
-    #[expect(clippy::missing_errors_doc)]
     pub async fn insert(&self, key: String, value: Vec<u8>) -> Result<(), RariError> {
         self.disk
             .insert(&key, value)
@@ -53,12 +52,10 @@ impl OgImageCache {
             .map_err(|e| RariError::io(format!("Failed to write OG image cache: {e}")))
     }
 
-    #[expect(clippy::missing_errors_doc)]
     pub async fn remove(&self, key: &str) -> Result<Option<Vec<u8>>, CacheError> {
         self.disk.remove(key).await
     }
 
-    #[expect(clippy::missing_errors_doc)]
     pub async fn clear(&self) -> Result<(), CacheError> {
         self.disk.clear().await
     }
