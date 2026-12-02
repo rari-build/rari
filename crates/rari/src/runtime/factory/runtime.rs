@@ -25,7 +25,10 @@ use crate::{
         factory::{
             component_ops::pending_component_id,
             executor::{self, execute_script},
-            interface::{self, AsyncBatchResult, JsRuntimeInterface, QueueStreamingScriptFuture},
+            interface::{
+                self, AsyncBatchResult, JsRuntimeInterface, QueueStreamingScriptFuture,
+                RequestStream,
+            },
             request_scripts::{
                 PendingRequestScript, check_pending_request_scripts, fail_pending_request_scripts,
                 pump_until_idle_or_settled, start_request_script,
@@ -167,7 +170,7 @@ enum JsRequest {
         script_name: String,
         script_code: String,
         request_context: Arc<RequestContext>,
-        stream_id: Option<String>,
+        stream: Option<RequestStream>,
         timeout: Duration,
         result_tx: oneshot::Sender<Result<Value, RariError>>,
     },
@@ -678,7 +681,7 @@ async fn handle_js_request(
             script_name,
             script_code,
             request_context,
-            stream_id,
+            stream,
             timeout,
             result_tx,
         } => {
@@ -687,7 +690,7 @@ async fn handle_js_request(
                 &script_name,
                 &script_code,
                 request_context,
-                stream_id.as_deref(),
+                stream,
                 timeout,
                 result_tx,
             )? {
@@ -1716,7 +1719,7 @@ impl JsRuntimeInterface for RariRuntime {
         request_context: Arc<RequestContext>,
         script_name: String,
         script_code: String,
-        stream_id: Option<String>,
+        stream: Option<RequestStream>,
         timeout: Duration,
     ) -> Pin<Box<dyn Future<Output = Result<Value, RariError>> + Send>> {
         let runtime = Self {
@@ -1731,7 +1734,7 @@ impl JsRuntimeInterface for RariRuntime {
                     script_name,
                     script_code,
                     request_context,
-                    stream_id,
+                    stream,
                     timeout,
                     result_tx: response_sender,
                 })

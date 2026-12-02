@@ -116,8 +116,9 @@ impl JsExecutionRuntime {
         request_context: Arc<RequestContext>,
         script_name: String,
         script_code: String,
+        stream: Option<factory::RequestStream>,
     ) -> Result<Value, RariError> {
-        self.pool.execute_script_in_request(request_context, script_name, script_code).await
+        self.pool.execute_script_in_request(request_context, script_name, script_code, stream).await
     }
 
     pub fn stream_load_at(&self, idx: usize) -> usize {

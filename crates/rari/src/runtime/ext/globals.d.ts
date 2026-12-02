@@ -45,6 +45,7 @@ interface GlobalThis {
     renderToPipeableStream: (
       element: unknown,
       options?: Readonly<{
+        nonce?: string
         onShellReady?: () => void
         onAllReady?: () => void
         onShellError?: (error: unknown) => void
@@ -286,9 +287,10 @@ interface GlobalThis {
         readonly capturedElement: unknown
         readonly headContent: string
         readonly caughtErrors: unknown[]
-        readonly streamId?: string
+        readonly streamId?: string | null
+        readonly onStream?: () => void
       }>,
-    ) => Promise<Uint8Array>
+    ) => Promise<Uint8Array | null>
     composeRoute?: (
       options: Readonly<{
         readonly pageElement: unknown

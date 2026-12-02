@@ -470,7 +470,7 @@ pub async fn render_rsc_navigation_streaming(
 }
 
 #[expect(clippy::too_many_arguments)]
-fn render_chunked_response(
+pub(super) fn render_chunked_response(
     state: &Arc<ServerState>,
     context: &LayoutRenderContext,
     content_type: ChunkedContentType,

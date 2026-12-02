@@ -1,5 +1,3 @@
-/** Types for exports from Deno extension scripts loaded via loadExtScript / lazyExtScript / lazyExtModule. */
-
 type DenoWebEventModule = typeof import('ext:deno_web/02_event.js')
 type DenoWebAbortSignalModule = typeof import('ext:deno_web/03_abort_signal.js')
 type DenoWebUrlModule = typeof import('ext:deno_web/00_url.js')
