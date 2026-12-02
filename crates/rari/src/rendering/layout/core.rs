@@ -1262,6 +1262,7 @@ impl LayoutRenderer {
                             r"(async function() {{
                         const __RARI_STREAM_ID__ = {stream_id_js};
                         let caughtErrors = [];
+                        let streaming = false;
                         {FIZZ_STREAM_ERROR_HELPER}
                         const isNotFoundError = (error) =>
                             error?.digest === 'RARI_NOT_FOUND' || error?.message === 'RARI_NOT_FOUND';
@@ -1297,6 +1298,7 @@ impl LayoutRenderer {
                                 headContent: (typeof blockingHead === 'string' ? blockingHead : '') + {head_content_json},
                                 caughtErrors,
                                 streamId: __RARI_STREAM_ID__,
+                                onStream: () => {{ streaming = true; }},
                             }});
 
                             if (html === null) {{
@@ -1324,6 +1326,7 @@ impl LayoutRenderer {
 
                             return {{ ok: true, isDynamic, pageCacheTags }};
                         }} catch(e) {{
+                            if (streaming) throw e;
                             if (isNotFoundError(e) || caughtErrors.some(isNotFoundError)) {{
                                 return {{ ok: false, notFound: true }};
                             }}
@@ -1458,7 +1461,19 @@ impl LayoutRenderer {
                                             Err(e) => {
                                                 tracing::error!("Streamed render task failed: {e}");
                                             }
-                                            Ok(Ok(_)) => {}
+                                            Ok(Ok(value)) => {
+                                                if value.get("ok").and_then(Value::as_bool)
+                                                    == Some(false)
+                                                {
+                                                    let error = value
+                                                        .get("error")
+                                                        .and_then(|error| error.as_str())
+                                                        .unwrap_or("unknown");
+                                                    tracing::error!(
+                                                        "Streamed render failed: {error}"
+                                                    );
+                                                }
+                                            }
                                         }
                                     });
                                 }

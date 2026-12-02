@@ -7,7 +7,7 @@ use std::{
 
 use deno_core::{JsRuntime, PollEventLoopOptions, v8};
 use serde_json::Value;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc::error::TrySendError, oneshot};
 
 use crate::{
     error::RariError,
@@ -87,13 +87,18 @@ fn release_stream_sender(
     let Some(stream_id) = stream_id else {
         return;
     };
-    let op_state = js_runtime.op_state();
-    let mut borrowed = op_state.borrow_mut();
-    let sender = borrowed
+    let sender = js_runtime
+        .op_state()
+        .borrow_mut()
         .try_borrow_mut::<StreamOpState>()
         .and_then(|stream_state| stream_state.take_sender(stream_id));
-    if let (Some(sender), Some(failure)) = (sender, failure) {
-        let _ = sender.try_send(Err(failure));
+    let (Some(sender), Some(failure)) = (sender, failure) else {
+        return;
+    };
+    if let Err(TrySendError::Full(failure)) = sender.try_send(Err(failure)) {
+        tokio::spawn(async move {
+            let _ = sender.send(failure).await;
+        });
     }
 }
 

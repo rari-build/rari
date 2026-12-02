@@ -269,6 +269,7 @@ declare global {
           readonly headContent: string
           readonly caughtErrors: unknown[]
           readonly streamId?: string | null
+          readonly onStream?: () => void
         }>,
       ) => Promise<Uint8Array | null>
       composeRoute?: (

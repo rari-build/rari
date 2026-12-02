@@ -888,6 +888,7 @@ declare function rariCreateHtmlBoundaryTracker(): {
     headContent: string
     caughtErrors: unknown[]
     streamId?: string | null
+    onStream?: () => void
   }
 
   async function renderStreamingDocument(options: RenderStreamingDocumentOptions) {
@@ -1055,6 +1056,7 @@ declare function rariCreateHtmlBoundaryTracker(): {
 
       if (suspended && streamId !== '') {
         rariThrowIfCaughtNotFound(caughtErrors)
+        options.onStream?.()
         const session = rariCreateFizzSession(streamId)
         session.resetHtmlState()
         await rariPumpLiveMux(
