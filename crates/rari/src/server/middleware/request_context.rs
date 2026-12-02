@@ -24,7 +24,7 @@ use crate::{
     },
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize)]
 #[non_exhaustive]
 pub struct PendingCookie {
     pub name: String,
@@ -32,11 +32,16 @@ pub struct PendingCookie {
     pub path: Option<String>,
     pub domain: Option<String>,
     pub expires: Option<String>,
+    #[serde(rename = "maxAge")]
     pub max_age: Option<i64>,
+    #[serde(rename = "httpOnly", default)]
     pub http_only: bool,
+    #[serde(default)]
     pub secure: bool,
+    #[serde(rename = "sameSite")]
     pub same_site: Option<String>,
     pub priority: Option<String>,
+    #[serde(default)]
     pub partitioned: bool,
 }
 

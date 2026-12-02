@@ -1,3 +1,5 @@
+// oxlint-disable typescript/no-unsafe-argument
+
 import type { HighlighterCore } from '@shikijs/core'
 import type { ThemeRegistration } from '@shikijs/types'
 import { createHighlighterCore } from '@shikijs/core'

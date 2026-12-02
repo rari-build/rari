@@ -23,37 +23,24 @@ export interface AppRouteEntry {
   staticParams?: Array<Record<string, string | string[]>>
 }
 
-export interface LayoutEntry {
+export interface RouteFileEntry {
   path: string
   filePath: string
   css?: string[]
   componentId?: string
+  additionalPaths?: string[]
+}
+
+export type LoadingEntry = RouteFileEntry
+export type ErrorEntry = RouteFileEntry
+export type NotFoundEntry = RouteFileEntry
+
+export interface LayoutEntry extends RouteFileEntry {
   parentPath?: string
-  additionalPaths?: string[]
 }
 
-export interface LoadingEntry {
-  path: string
-  filePath: string
-  css?: string[]
-  componentId?: string
-  additionalPaths?: string[]
-}
-
-export interface ErrorEntry {
-  path: string
-  filePath: string
-  css?: string[]
-  componentId?: string
-  additionalPaths?: string[]
-}
-
-export interface NotFoundEntry {
-  path: string
-  filePath: string
-  css?: string[]
-  componentId?: string
-  additionalPaths?: string[]
+export interface TemplateEntry extends RouteFileEntry {
+  parentPath?: string
 }
 
 export interface OgImageEntry {
@@ -72,15 +59,6 @@ export interface ApiRouteEntry {
   params: string[]
   isDynamic: boolean
   methods: string[]
-}
-
-export interface TemplateEntry {
-  path: string
-  filePath: string
-  css?: string[]
-  componentId?: string
-  parentPath?: string
-  additionalPaths?: string[]
 }
 
 export interface AppRouteManifest {

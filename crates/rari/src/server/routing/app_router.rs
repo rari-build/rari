@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::{
+    ops::{Deref, DerefMut},
+    sync::Arc,
+};
 
 use cow_utils::CowUtils;
 use rustc_hash::FxHashMap;
@@ -33,7 +36,7 @@ pub struct AppRouteEntry {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
-pub struct LayoutEntry {
+pub struct RouteFileEntry {
     pub path: String,
     #[serde(rename = "filePath")]
     pub file_path: String,
@@ -41,70 +44,60 @@ pub struct LayoutEntry {
     pub component_id: Option<String>,
     #[serde(default)]
     pub css: Vec<String>,
+    #[serde(rename = "additionalPaths", default, skip_serializing_if = "Option::is_none")]
+    pub additional_paths: Option<Vec<String>>,
+}
+
+pub type LoadingEntry = RouteFileEntry;
+pub type ErrorEntry = RouteFileEntry;
+pub type NotFoundEntry = RouteFileEntry;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct LayoutEntry {
+    #[serde(flatten)]
+    pub entry: RouteFileEntry,
     #[serde(rename = "parentPath", skip_serializing_if = "Option::is_none")]
     pub parent_path: Option<String>,
     #[serde(rename = "isRoot", default)]
     pub is_root: bool,
-    #[serde(rename = "additionalPaths", default, skip_serializing_if = "Option::is_none")]
-    pub additional_paths: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TemplateEntry {
-    pub path: String,
-    #[serde(rename = "filePath")]
-    pub file_path: String,
-    #[serde(rename = "componentId", default, skip_serializing_if = "Option::is_none")]
-    pub component_id: Option<String>,
-    #[serde(default)]
-    pub css: Vec<String>,
+    #[serde(flatten)]
+    pub entry: RouteFileEntry,
     #[serde(rename = "parentPath", skip_serializing_if = "Option::is_none")]
     pub parent_path: Option<String>,
-    #[serde(rename = "additionalPaths", default, skip_serializing_if = "Option::is_none")]
-    pub additional_paths: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct LoadingEntry {
-    pub path: String,
-    #[serde(rename = "filePath")]
-    pub file_path: String,
-    #[serde(rename = "componentId", default, skip_serializing_if = "Option::is_none")]
-    pub component_id: Option<String>,
-    #[serde(default)]
-    pub css: Vec<String>,
-    #[serde(rename = "additionalPaths", default, skip_serializing_if = "Option::is_none")]
-    pub additional_paths: Option<Vec<String>>,
+impl Deref for LayoutEntry {
+    type Target = RouteFileEntry;
+
+    fn deref(&self) -> &RouteFileEntry {
+        &self.entry
+    }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct ErrorEntry {
-    pub path: String,
-    #[serde(rename = "filePath")]
-    pub file_path: String,
-    #[serde(rename = "componentId", default, skip_serializing_if = "Option::is_none")]
-    pub component_id: Option<String>,
-    #[serde(default)]
-    pub css: Vec<String>,
-    #[serde(rename = "additionalPaths", default, skip_serializing_if = "Option::is_none")]
-    pub additional_paths: Option<Vec<String>>,
+impl DerefMut for LayoutEntry {
+    fn deref_mut(&mut self) -> &mut RouteFileEntry {
+        &mut self.entry
+    }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct NotFoundEntry {
-    pub path: String,
-    #[serde(rename = "filePath")]
-    pub file_path: String,
-    #[serde(rename = "componentId", default, skip_serializing_if = "Option::is_none")]
-    pub component_id: Option<String>,
-    #[serde(default)]
-    pub css: Vec<String>,
-    #[serde(rename = "additionalPaths", default, skip_serializing_if = "Option::is_none")]
-    pub additional_paths: Option<Vec<String>>,
+impl Deref for TemplateEntry {
+    type Target = RouteFileEntry;
+
+    fn deref(&self) -> &RouteFileEntry {
+        &self.entry
+    }
+}
+
+impl DerefMut for TemplateEntry {
+    fn deref_mut(&mut self) -> &mut RouteFileEntry {
+        &mut self.entry
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -604,6 +597,37 @@ mod tests {
     use super::*;
     use crate::server::routing::types::RouteSegmentType;
 
+    #[test]
+    fn route_file_entries_round_trip_the_build_manifest() -> Result<(), serde_json::Error> {
+        let layout = serde_json::json!({
+            "path": "/blog",
+            "filePath": "blog/layout.tsx",
+            "componentId": "app/blog/layout_1",
+            "css": ["/assets/a.css"],
+            "parentPath": "/",
+            "additionalPaths": ["/news"]
+        });
+        let template = serde_json::json!({ "path": "/", "filePath": "template.tsx", "css": [] });
+        let loading = serde_json::json!({ "path": "/", "filePath": "loading.tsx", "css": [] });
+
+        let parsed_layout: LayoutEntry = serde_json::from_value(layout.clone())?;
+        assert_eq!(parsed_layout.file_path, "blog/layout.tsx");
+        assert_eq!(parsed_layout.parent_path.as_deref(), Some("/"));
+        assert_eq!(parsed_layout.additional_paths.as_deref(), Some(&["/news".to_string()][..]));
+        assert!(!parsed_layout.is_root);
+
+        let mut expected_layout = layout;
+        expected_layout["isRoot"] = serde_json::json!(false);
+        assert_eq!(serde_json::to_value(&parsed_layout)?, expected_layout);
+
+        let parsed_template: TemplateEntry = serde_json::from_value(template.clone())?;
+        assert_eq!(serde_json::to_value(&parsed_template)?, template);
+
+        let parsed_loading: LoadingEntry = serde_json::from_value(loading.clone())?;
+        assert_eq!(serde_json::to_value(&parsed_loading)?, loading);
+        Ok(())
+    }
+
     fn build_minimal_manifest() -> AppRouteManifest {
         AppRouteManifest {
             routes: vec![],
@@ -688,21 +712,25 @@ mod tests {
             ],
             layouts: vec![
                 LayoutEntry {
-                    path: "/".to_string(),
-                    file_path: "layout.tsx".to_string(),
-                    component_id: None,
-                    css: vec![],
+                    entry: RouteFileEntry {
+                        path: "/".to_string(),
+                        file_path: "layout.tsx".to_string(),
+                        component_id: None,
+                        css: vec![],
+                        additional_paths: None,
+                    },
                     parent_path: None,
-                    additional_paths: None,
                     is_root: false,
                 },
                 LayoutEntry {
-                    path: "/blog".to_string(),
-                    file_path: "blog/layout.tsx".to_string(),
-                    component_id: None,
-                    css: vec![],
+                    entry: RouteFileEntry {
+                        path: "/blog".to_string(),
+                        file_path: "blog/layout.tsx".to_string(),
+                        component_id: None,
+                        css: vec![],
+                        additional_paths: None,
+                    },
                     parent_path: Some("/".to_string()),
-                    additional_paths: None,
                     is_root: false,
                 },
             ],
@@ -865,13 +893,15 @@ mod tests {
         let manifest = AppRouteManifest {
             routes: vec![],
             layouts: vec![LayoutEntry {
-                path: "/about".to_string(),
-                file_path: "(marketing)/layout.tsx".to_string(),
-                component_id: None,
-                css: vec![],
+                entry: RouteFileEntry {
+                    path: "/about".to_string(),
+                    file_path: "(marketing)/layout.tsx".to_string(),
+                    component_id: None,
+                    css: vec![],
+                    additional_paths: Some(vec!["/pricing".to_string()]),
+                },
                 parent_path: Some("/".to_string()),
                 is_root: false,
-                additional_paths: Some(vec!["/pricing".to_string()]),
             }],
             loading: vec![],
             errors: vec![],
@@ -928,40 +958,48 @@ mod tests {
             ],
             layouts: vec![
                 LayoutEntry {
-                    path: "/".to_string(),
-                    file_path: "layout.tsx".to_string(),
-                    component_id: None,
-                    css: vec![],
+                    entry: RouteFileEntry {
+                        path: "/".to_string(),
+                        file_path: "layout.tsx".to_string(),
+                        component_id: None,
+                        css: vec![],
+                        additional_paths: None,
+                    },
                     parent_path: None,
                     is_root: false,
-                    additional_paths: None,
                 },
                 LayoutEntry {
-                    path: "/contact".to_string(),
-                    file_path: "(_public)/layout.tsx".to_string(),
-                    component_id: None,
-                    css: vec![],
+                    entry: RouteFileEntry {
+                        path: "/contact".to_string(),
+                        file_path: "(_public)/layout.tsx".to_string(),
+                        component_id: None,
+                        css: vec![],
+                        additional_paths: Some(vec!["/pricing".to_string()]),
+                    },
                     parent_path: Some("/".to_string()),
                     is_root: false,
-                    additional_paths: Some(vec!["/pricing".to_string()]),
                 },
                 LayoutEntry {
-                    path: "/forgot".to_string(),
-                    file_path: "(auth)/layout.tsx".to_string(),
-                    component_id: None,
-                    css: vec![],
+                    entry: RouteFileEntry {
+                        path: "/forgot".to_string(),
+                        file_path: "(auth)/layout.tsx".to_string(),
+                        component_id: None,
+                        css: vec![],
+                        additional_paths: Some(vec!["/login".to_string(), "/signup".to_string()]),
+                    },
                     parent_path: Some("/".to_string()),
                     is_root: false,
-                    additional_paths: Some(vec!["/login".to_string(), "/signup".to_string()]),
                 },
                 LayoutEntry {
-                    path: "/forgot".to_string(),
-                    file_path: "(auth)/(flow)/layout.tsx".to_string(),
-                    component_id: None,
-                    css: vec![],
+                    entry: RouteFileEntry {
+                        path: "/forgot".to_string(),
+                        file_path: "(auth)/(flow)/layout.tsx".to_string(),
+                        component_id: None,
+                        css: vec![],
+                        additional_paths: Some(vec!["/reset".to_string()]),
+                    },
                     parent_path: Some("/".to_string()),
                     is_root: false,
-                    additional_paths: Some(vec!["/reset".to_string()]),
                 },
             ],
             loading: vec![],
@@ -991,13 +1029,15 @@ mod tests {
         let manifest = AppRouteManifest {
             routes: vec![],
             layouts: vec![LayoutEntry {
-                path: "/".to_string(),
-                file_path: "layout.tsx".to_string(),
-                component_id: None,
-                css: vec![],
+                entry: RouteFileEntry {
+                    path: "/".to_string(),
+                    file_path: "layout.tsx".to_string(),
+                    component_id: None,
+                    css: vec![],
+                    additional_paths: None,
+                },
                 parent_path: None,
                 is_root: true,
-                additional_paths: None,
             }],
             loading: vec![],
             errors: vec![],
@@ -1150,22 +1190,26 @@ mod tests {
         let manifest = AppRouteManifest {
             layouts: vec![
                 LayoutEntry {
-                    path: "/forgot".to_string(),
-                    file_path: "(auth)/layout.tsx".to_string(),
-                    component_id: None,
-                    css: vec![],
+                    entry: RouteFileEntry {
+                        path: "/forgot".to_string(),
+                        file_path: "(auth)/layout.tsx".to_string(),
+                        component_id: None,
+                        css: vec![],
+                        additional_paths: None,
+                    },
                     parent_path: Some("/".to_string()),
                     is_root: false,
-                    additional_paths: None,
                 },
                 LayoutEntry {
-                    path: "/forgot".to_string(),
-                    file_path: "(auth)/(flow)/layout.tsx".to_string(),
-                    component_id: None,
-                    css: vec![],
+                    entry: RouteFileEntry {
+                        path: "/forgot".to_string(),
+                        file_path: "(auth)/(flow)/layout.tsx".to_string(),
+                        component_id: None,
+                        css: vec![],
+                        additional_paths: None,
+                    },
                     parent_path: Some("/".to_string()),
                     is_root: false,
-                    additional_paths: None,
                 },
             ],
             not_found: vec![NotFoundEntry {
@@ -1190,13 +1234,15 @@ mod tests {
     fn test_create_not_found_match_uses_requested_path_for_additional_paths() {
         let manifest = AppRouteManifest {
             layouts: vec![LayoutEntry {
-                path: "/about".to_string(),
-                file_path: "(marketing)/layout.tsx".to_string(),
-                component_id: None,
-                css: vec![],
+                entry: RouteFileEntry {
+                    path: "/about".to_string(),
+                    file_path: "(marketing)/layout.tsx".to_string(),
+                    component_id: None,
+                    css: vec![],
+                    additional_paths: Some(vec!["/pricing".to_string()]),
+                },
                 parent_path: Some("/".to_string()),
                 is_root: false,
-                additional_paths: Some(vec!["/pricing".to_string()]),
             }],
             loading: vec![LoadingEntry {
                 path: "/about".to_string(),
@@ -1233,12 +1279,14 @@ mod tests {
 
     fn template_entry(path: &str, file_path: &str) -> TemplateEntry {
         TemplateEntry {
-            path: path.to_string(),
-            file_path: file_path.to_string(),
-            component_id: None,
-            css: vec![],
+            entry: RouteFileEntry {
+                path: path.to_string(),
+                file_path: file_path.to_string(),
+                component_id: None,
+                css: vec![],
+                additional_paths: None,
+            },
             parent_path: None,
-            additional_paths: None,
         }
     }
 

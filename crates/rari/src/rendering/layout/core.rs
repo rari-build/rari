@@ -22,10 +22,7 @@ use crate::{
     rendering::{
         base::RenderPipelines,
         html_shell::inject_css_links,
-        layout::{
-            LayoutInfo, RouteComposer,
-            route_composer::{ErrorBoundaryInfo, TemplateInfo},
-        },
+        layout::{LayoutInfo, RouteComposer, route_composer::ComponentRef},
     },
     runtime::{
         JsExecutionRuntime,
@@ -1756,10 +1753,10 @@ impl LayoutRenderer {
             })
             .collect();
 
-        let templates: Vec<TemplateInfo> = route_match
+        let templates: Vec<ComponentRef> = route_match
             .templates
             .iter()
-            .map(|template| TemplateInfo {
+            .map(|template| ComponentRef {
                 component_id: utils::create_component_id(&template.file_path),
                 file_path: template.file_path.clone(),
             })
@@ -1767,7 +1764,7 @@ impl LayoutRenderer {
 
         let error_boundary = route_match.error.as_ref().map(|error| {
             let component_id = utils::create_client_component_id(&error.file_path);
-            ErrorBoundaryInfo { component_id, file_path: error.file_path.clone() }
+            ComponentRef { component_id, file_path: error.file_path.clone() }
         });
 
         let metadata = context

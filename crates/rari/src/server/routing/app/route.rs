@@ -551,7 +551,7 @@ pub async fn handle_app_route(
                         response::RouteCachePolicy::from_cache_control(cc, path)
                     } else {
                         let mut policy = response::RouteCachePolicy {
-                            ttl: state.response_cache.config.default_ttl,
+                            ttl: state.response_cache.config.memory.default_ttl,
                             ..Default::default()
                         };
                         policy.tags.push(path.to_string());
@@ -860,7 +860,7 @@ pub async fn handle_app_route(
                             cached_at: Instant::now(),
                             route: None,
                         }),
-                        state.response_cache.config.max_entries,
+                        state.response_cache.config.memory.max_entries,
                     );
                 }
 

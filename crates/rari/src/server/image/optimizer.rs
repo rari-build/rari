@@ -19,7 +19,7 @@ use url::Url;
 
 use super::{
     ImageError,
-    cache::{self, ImageCache},
+    cache::ImageCache,
     config::{ImageConfig, LocalPattern, RemotePattern},
     types::{
         BLUR_PLACEHOLDER_QUALITY, BLUR_PLACEHOLDER_WIDTH, DEFAULT_IMAGE_QUALITY, ImageFormat,
@@ -773,15 +773,7 @@ impl ImageOptimizer {
         let cache_key = Self::generate_cache_key(&params);
 
         if let Some(cached) = self.cache.get(&cache_key).await {
-            return Ok((
-                OptimizedImage {
-                    data: cached.data.clone(),
-                    format: cached.format,
-                    width: cached.width,
-                    height: cached.height,
-                },
-                true,
-            ));
+            return Ok((cached, true));
         }
 
         let _permit = self.processing_semaphore.acquire().await.map_err(|e| {
@@ -789,15 +781,7 @@ impl ImageOptimizer {
         })?;
 
         if let Some(cached) = self.cache.get(&cache_key).await {
-            return Ok((
-                OptimizedImage {
-                    data: cached.data.clone(),
-                    format: cached.format,
-                    width: cached.width,
-                    height: cached.height,
-                },
-                true,
-            ));
+            return Ok((cached, true));
         }
 
         self.validate_url(&params.url)?;
@@ -812,17 +796,7 @@ impl ImageOptimizer {
         .await
         .map_err(|e| ImageError::ProcessingError(format!("Image processing task failed: {e}")))??;
 
-        self.cache
-            .put(
-                cache_key,
-                cache::CachedImage {
-                    data: optimized.data.clone(),
-                    width: optimized.width,
-                    height: optimized.height,
-                    format: optimized.format,
-                },
-            )
-            .await;
+        self.cache.put(cache_key, &optimized).await;
 
         Ok((optimized, false))
     }
@@ -833,7 +807,7 @@ impl ImageOptimizer {
 
     pub async fn get_blur_data_url(&self, url: &str) -> Option<String> {
         let cached = self.cache.get(&Self::blur_cache_key(url)).await?;
-        String::from_utf8(cached.data.clone()).ok()
+        String::from_utf8(cached.data).ok()
     }
 
     pub async fn ensure_blur_data_url(&self, url: &str) -> Result<String, ImageError> {
@@ -896,7 +870,7 @@ impl ImageOptimizer {
         self.cache
             .put(
                 Self::blur_cache_key(url),
-                cache::CachedImage {
+                &OptimizedImage {
                     data: data_url.as_bytes().to_vec(),
                     width: BLUR_PLACEHOLDER_WIDTH,
                     height: 1,

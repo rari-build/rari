@@ -1,31 +1,21 @@
-use std::{
-    collections::hash_map::DefaultHasher,
-    fs as std_fs,
-    hash::{Hash, Hasher},
-    io::ErrorKind::NotFound,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
-
-use tokio::{fs, task};
+use std::{path::Path, sync::Arc};
 
 use crate::{
     error::RariError,
-    server::{
-        cache::{
-            MemoryConfig,
-            handler::{CacheError, CacheHandler, MemoryCacheHandler},
-        },
-        config::Config,
+    server::cache::{
+        MemoryConfig,
+        disk::{DiskBackedCache, DiskCacheLocation},
+        handler::{CacheError, CacheHandler, MemoryCacheHandler},
     },
 };
 
 const OG_TTL_SECS: u64 = 60 * 60 * 24 * 365 * 10;
 const KEY_PREFIX: &str = "og:";
+const LOCATION: DiskCacheLocation =
+    DiskCacheLocation { dev_folder: "rari-og", production_folder: "rari-og-cache" };
 
 pub struct OgImageCache {
-    handler: Arc<dyn CacheHandler>,
-    cache_dir: PathBuf,
+    disk: DiskBackedCache,
 }
 
 impl OgImageCache {
@@ -39,139 +29,45 @@ impl OgImageCache {
     }
 
     pub fn with_handler(handler: Arc<dyn CacheHandler>, project_path: &Path) -> Self {
-        let cache_dir = Self::resolve_cache_dir(project_path);
-        Self { handler, cache_dir }
-    }
-
-    fn ns(key: &str) -> String {
-        format!("{KEY_PREFIX}{key}")
-    }
-
-    fn resolve_cache_dir(project_path: &Path) -> PathBuf {
-        let is_production = Config::get().map(Config::is_production).unwrap_or(false);
-
-        if is_production {
-            PathBuf::from("/tmp/rari-og-cache")
-        } else {
-            project_path.join("node_modules").join(".cache").join("rari-og")
+        Self {
+            disk: DiskBackedCache::new(
+                handler,
+                project_path,
+                &LOCATION,
+                KEY_PREFIX,
+                "webp",
+                OG_TTL_SECS,
+            ),
         }
-    }
-
-    async fn ensure_cache_dir(&self) {
-        let dir = self.cache_dir.clone();
-        let result = task::spawn_blocking(move || std_fs::create_dir_all(&dir)).await;
-        if let Ok(Err(e)) = result {
-            tracing::error!("Failed to create OG cache directory: {}", e);
-        }
-    }
-
-    fn cache_filename(&self, key: &str) -> PathBuf {
-        let mut hasher = DefaultHasher::new();
-        key.hash(&mut hasher);
-        let hash = hasher.finish();
-
-        self.cache_dir.join(format!("{hash:x}.webp"))
     }
 
     pub async fn get(&self, key: &str) -> Option<Vec<u8>> {
-        if let Ok(Some(bytes)) = self.handler.get(&Self::ns(key)).await {
-            return Some(bytes);
-        }
-
-        let path = self.cache_filename(key);
-        if let Ok(data) = fs::read(&path).await {
-            if let Err(e) = self.handler.set(&Self::ns(key), data.clone(), OG_TTL_SECS).await {
-                tracing::debug!("OG image cache write-through to handler failed: {}", e);
-            }
-            return Some(data);
-        }
-
-        None
+        self.disk.get(key).await
     }
 
     #[expect(clippy::missing_errors_doc)]
     pub async fn insert(&self, key: String, value: Vec<u8>) -> Result<(), RariError> {
-        self.ensure_cache_dir().await;
-
-        let path = self.cache_filename(&key);
-        fs::write(&path, &value)
+        self.disk
+            .insert(&key, value)
             .await
-            .map_err(|e| RariError::io(format!("Failed to write OG cache file: {e}")))?;
-
-        self.handler
-            .set(&Self::ns(&key), value, OG_TTL_SECS)
-            .await
-            .map_err(|e| RariError::cache(format!("Failed to store OG image in cache: {e}")))?;
-        Ok(())
+            .map_err(|e| RariError::io(format!("Failed to write OG image cache: {e}")))
     }
 
     #[expect(clippy::missing_errors_doc)]
     pub async fn remove(&self, key: &str) -> Result<Option<Vec<u8>>, CacheError> {
-        let prev = match self.handler.get(&Self::ns(key)).await {
-            Ok(Some(bytes)) => Some(bytes),
-            _ => None,
-        };
-
-        if let Err(e) = self.handler.invalidate(&Self::ns(key)).await {
-            tracing::error!(key = %key, error = %e, "Failed to invalidate OG image in handler");
-            return Err(e);
-        }
-
-        let path = self.cache_filename(key);
-        match fs::remove_file(&path).await {
-            Ok(()) => Ok(prev),
-            Err(e) if e.kind() == NotFound => Ok(prev),
-            Err(e) => {
-                tracing::error!(key = %key, path = %path.display(), error = %e, "Failed to remove OG image from disk cache");
-                Err(CacheError::Io(e))
-            }
-        }
+        self.disk.remove(key).await
     }
 
     #[expect(clippy::missing_errors_doc)]
     pub async fn clear(&self) -> Result<(), CacheError> {
-        self.handler.clear_prefix(KEY_PREFIX).await?;
-
-        let mut entries = match fs::read_dir(&self.cache_dir).await {
-            Ok(e) => e,
-            Err(e) if e.kind() == NotFound => return Ok(()),
-            Err(e) => {
-                tracing::error!(path = %self.cache_dir.display(), error = %e, "Failed to read OG cache dir for clear");
-                return Err(CacheError::Io(e));
-            }
-        };
-
-        let mut first_err: Option<CacheError> = None;
-        loop {
-            let entry = match entries.next_entry().await {
-                Ok(Some(e)) => e,
-                Ok(None) => break,
-                Err(e) => {
-                    if first_err.is_none() {
-                        first_err = Some(CacheError::Io(e));
-                    }
-                    break;
-                }
-            };
-
-            if entry.path().extension().map(|e| e == "webp").unwrap_or(false) {
-                let path = entry.path();
-                if let Err(e) = fs::remove_file(&path).await
-                    && first_err.is_none()
-                {
-                    first_err = Some(CacheError::Io(e));
-                }
-            }
-        }
-
-        if let Some(e) = first_err { Err(e) } else { Ok(()) }
+        self.disk.clear().await
     }
 }
 
 #[cfg(test)]
 #[expect(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
-    use std::env::temp_dir;
+    use std::{env::temp_dir, fs as std_fs, path::PathBuf};
 
     use super::*;
     use crate::server::cache::handler::MemoryCacheHandler;

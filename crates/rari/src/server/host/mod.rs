@@ -200,8 +200,8 @@ impl Server {
         let response_layer = config.cache.layer(CACHE_LAYER_RESPONSE);
         let cache_config =
             response::CacheConfig::from_layer(&response_layer, config.is_production());
-        let response_handler = cache_registry
-            .resolve_configured(&response_layer.handler, &cache_config.memory_config());
+        let response_handler =
+            cache_registry.resolve_configured(&response_layer.handler, &cache_config.memory);
         let response_cache =
             Arc::new(response::ResponseCache::new_with_handler(cache_config, response_handler));
 

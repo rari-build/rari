@@ -1,3 +1,4 @@
+import type { MetadataFileGeneratorOptions } from './convention-file'
 import type { Feed, FeedEntry } from './types'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -36,13 +37,6 @@ async function resolveFeedExport(defaultExport: unknown): Promise<Feed> {
   if (!isFeed(defaultExport)) throw new Error('Feed default export must be a feed object')
 
   return defaultExport
-}
-
-export interface FeedGeneratorOptions {
-  readonly appDir: string
-  readonly outDir: string
-  readonly extensions?: readonly string[]
-  readonly aliases?: Readonly<Record<string, string>>
 }
 
 function formatRfc822Date(date: string | Date): string {
@@ -184,7 +178,7 @@ export async function findFeedFile(
 /* v8 ignore stop */
 
 /* v8 ignore start - file system operations and dynamic imports, better tested in integration/e2e */
-export async function generateFeedFile(options: FeedGeneratorOptions): Promise<boolean> {
+export async function generateFeedFile(options: MetadataFileGeneratorOptions): Promise<boolean> {
   const { appDir, outDir, extensions, aliases = {} } = options
   const feedFile = await findFeedFile(appDir, extensions)
 
