@@ -31,7 +31,7 @@ use crate::{
             },
             request_scripts::{
                 PendingRequestScript, check_pending_request_scripts, fail_pending_request_scripts,
-                pump_until_idle_or_settled, start_request_script,
+                pump_until_idle_or_settled, start_request_script, wait_for_event_loop_work,
             },
             runtime_builder::build_js_runtime,
             utils::{
@@ -314,6 +314,17 @@ impl RariRuntime {
                                                 continue_processing = false;
                                             }
                                         }
+                                    }
+                                    result = wait_for_event_loop_work(
+                                        &mut js_runtime, &pending_scripts, "pending wake"
+                                    ) => {
+                                        if let Err(e) = result {
+                                            eprintln!("[rari] Event loop error: {e}");
+                                            if is_runtime_restart_needed(&e) {
+                                                break;
+                                            }
+                                        }
+                                        event_loop_busy = true;
                                     }
                                     () = time::sleep_until(time::Instant::from_std(deadline)) => {
                                         if let Err(e) = pump_once(&mut js_runtime, "deadline pump").await {

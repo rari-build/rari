@@ -291,6 +291,27 @@ pub(super) async fn pump_until_idle_or_settled(
     .await
 }
 
+pub(super) async fn wait_for_event_loop_work(
+    js_runtime: &mut JsRuntime,
+    pending: &[PendingRequestScript],
+    context: &str,
+) -> Result<(), RariError> {
+    let mut woken = false;
+    poll_fn(|cx| {
+        register_event_loop_waker(&js_runtime.op_state().borrow(), cx.waker());
+        let polled = js_runtime.poll_event_loop(cx, PollEventLoopOptions::default());
+        if let Poll::Ready(Err(e)) = polled {
+            return Poll::Ready(classify_event_loop_error(&e, context));
+        }
+        if woken || pending.iter().any(|script| is_settled(js_runtime, script)) {
+            return Poll::Ready(Ok(()));
+        }
+        woken = true;
+        Poll::Pending
+    })
+    .await
+}
+
 fn poll_pending_or_settled(
     js_runtime: &mut JsRuntime,
     pending: &[PendingRequestScript],
