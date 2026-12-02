@@ -5,7 +5,7 @@
   "packageManager": "pnpm@12.25.1",
   "scripts": {
     "build": "pnpm -r run build",
-    "typecheck": "pnpm -r run typecheck",
+    "typecheck": "pnpm -r run typecheck && pnpm tsc -p crates/rari/tsconfig.json && pnpm tsc -p crates/rari_runtime/tsconfig.json",
     "clean": "pnpm -r run clean",
     "fmt": "vp fmt",
     "fmt:check": "vp fmt --check",
@@ -33,6 +33,7 @@
     "railway": "catalog:deploy",
     "react": "catalog:react",
     "typescript": "catalog:typescript",
+    "typescript-7": "catalog:typescript",
     "vite-plus": "catalog:build"
   }
 }

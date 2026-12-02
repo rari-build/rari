@@ -1,8 +1,7 @@
 {
   "extends": "../../.config/typescript/base.json",
   "compilerOptions": {
-    "allowImportingTsExtensions": true,
-    "noImplicitAny": false
+    "allowImportingTsExtensions": true
   },
-  "include": ["js", "src"]
+  "include": ["js"]
 }
