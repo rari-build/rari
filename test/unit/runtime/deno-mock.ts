@@ -14,17 +14,16 @@ export interface BackendOpNames {
   readonly set: string
 }
 
-let savedDeno: DenoLike | undefined
+let savedDeno: unknown
 let denoWasPresent = false
 
 function patchDeno(
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types Deno ops bag is patched in place
   ops: DenoLike['core']['ops'],
 ): void {
-  const target = globalThis as { Deno?: DenoLike }
-  denoWasPresent = 'Deno' in target
-  savedDeno = target.Deno
-  target.Deno = { core: { ops } }
+  denoWasPresent = Reflect.has(globalThis, 'Deno')
+  savedDeno = Reflect.get(globalThis, 'Deno') as unknown
+  Reflect.set(globalThis, 'Deno', { core: { ops } })
 }
 
 export function patchDenoBackend(
@@ -48,9 +47,8 @@ export function patchDenoOps(ops: DenoLike['core']['ops']): void {
 }
 
 export function restoreDeno(): void {
-  const target = globalThis as { Deno?: DenoLike }
-  if (denoWasPresent) target.Deno = savedDeno
-  else delete target.Deno
+  if (denoWasPresent) Reflect.set(globalThis, 'Deno', savedDeno)
+  else Reflect.deleteProperty(globalThis, 'Deno')
   savedDeno = undefined
   denoWasPresent = false
 }
