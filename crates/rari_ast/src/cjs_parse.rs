@@ -127,14 +127,17 @@ impl CjsVisitor<'_> {
                         ObjectPropertyKind::ObjectProperty(prop) => {
                             if let Some(prop_name) = get_property_key_name(&prop.key) {
                                 if prop_name == "__proto__"
-                                    && !prop.computed
-                                    && !prop.method
+                                    && !is_computed_key(&prop.key)
                                     && !prop.shorthand
-                                    && prop.kind == PropertyKind::Init
                                 {
                                     continue;
                                 }
-                                if is_supported_object_prop(prop.as_ref()) {
+                                self.add_export(&prop_name);
+                            }
+                        }
+                        ObjectPropertyKind::MethodProperty(method) => {
+                            if let Some(prop_name) = get_property_key_name(&method.key) {
+                                if is_supported_method_prop(method) {
                                     self.add_export(&prop_name);
                                 } else {
                                     self.add_unsafe_getter(&prop_name);
@@ -545,7 +548,7 @@ fn get_expr_as_object_expr<'a>(expr: &'a Expression) -> Option<&'a ObjectExpress
     }
 }
 
-fn has_supported_get_prop(obj: &ObjectExpression) -> bool {
+fn has_supported_get_prop<'a>(obj: &'a ObjectExpression<'a>) -> bool {
     match get_effective_get_prop(obj) {
         Ok(Some(get_prop)) => is_supported_get_prop(get_prop),
         Ok(None) => true,
@@ -553,78 +556,53 @@ fn has_supported_get_prop(obj: &ObjectExpression) -> bool {
     }
 }
 
-fn get_object_define_get_prop<'a>(obj: &'a ObjectExpression) -> Option<&'a ObjectProperty<'a>> {
+fn get_object_define_get_prop<'a>(obj: &'a ObjectExpression<'a>) -> Option<GetProp<'a>> {
     get_effective_get_prop(obj).ok().flatten()
 }
 
-fn get_effective_get_prop<'a>(
-    obj: &'a ObjectExpression,
-) -> Result<Option<&'a ObjectProperty<'a>>, ()> {
+#[derive(Clone, Copy)]
+enum GetProp<'a> {
+    Value(&'a ObjectProperty<'a>),
+    Method(&'a ObjectMethodProperty<'a>),
+}
+
+fn is_computed_key(key: &PropertyKey) -> bool {
+    key.as_expression().is_some()
+}
+
+fn get_effective_get_prop<'a>(obj: &'a ObjectExpression<'a>) -> Result<Option<GetProp<'a>>, ()> {
     for property in obj.properties.iter().rev() {
-        match property {
-            ObjectPropertyKind::ObjectProperty(prop) => {
-                let name = get_property_key_name(&prop.key);
-                if prop.computed && name.is_none() {
-                    return Err(());
-                }
-                if name.as_deref() == Some("get") {
-                    return Ok(Some(prop));
-                }
-            }
+        let (key, prop) = match property {
+            ObjectPropertyKind::ObjectProperty(prop) => (&prop.key, GetProp::Value(prop)),
+            ObjectPropertyKind::MethodProperty(method) => (&method.key, GetProp::Method(method)),
             ObjectPropertyKind::SpreadProperty(_) => return Err(()),
+        };
+        let name = get_property_key_name(key);
+        if is_computed_key(key) && name.is_none() {
+            return Err(());
+        }
+        if name.as_deref() == Some("get") {
+            return Ok(Some(prop));
         }
     }
     Ok(None)
 }
 
-fn is_supported_object_prop(prop: &ObjectProperty) -> bool {
-    if prop.method || prop.shorthand {
-        return true;
-    }
-    if prop.kind == PropertyKind::Get {
-        match &prop.value {
-            Expression::FunctionExpression(func) => {
-                func.body.as_ref().map(|b| is_non_side_effect_block_stmt(b)).unwrap_or(false)
-            }
-            _ => false,
-        }
-    } else {
-        true
-    }
+fn is_supported_method_prop(method: &ObjectMethodProperty) -> bool {
+    method.kind != ObjectMethodKind::Get
+        || method.value.body.as_ref().is_some_and(|b| is_non_side_effect_block_stmt(b))
 }
 
-fn is_supported_get_prop(prop: &ObjectProperty) -> bool {
-    if prop.method {
-        match &prop.value {
-            Expression::FunctionExpression(func) => {
-                func.body.as_ref().map(|b| is_non_side_effect_block_stmt(b)).unwrap_or(false)
-            }
-            _ => false,
-        }
-    } else {
-        match &prop.value {
-            Expression::FunctionExpression(func) => {
-                func.body.as_ref().map(|b| is_non_side_effect_block_stmt(b)).unwrap_or(false)
-            }
-            Expression::ArrowFunctionExpression(arrow) => match &arrow.body {
-                ArrowFunctionBody::FunctionBody(body) => is_non_side_effect_block_stmt(body),
-                body => body.as_expression().is_some_and(is_non_side_effect_expr),
-            },
-            _ => false,
-        }
-    }
+fn is_supported_get_prop(prop: GetProp) -> bool {
+    get_prop_return_expr(prop).is_some_and(is_non_side_effect_expr)
 }
 
-fn get_prop_return_expr<'a>(prop: &'a ObjectProperty<'a>) -> Option<&'a Expression<'a>> {
-    if prop.method {
-        match &prop.value {
-            Expression::FunctionExpression(func) => {
-                func.body.as_ref().and_then(|b| get_block_stmt_return_expr(b))
-            }
-            _ => None,
+fn get_prop_return_expr(prop: GetProp<'_>) -> Option<&Expression<'_>> {
+    match prop {
+        GetProp::Method(method) => {
+            method.value.body.as_ref().and_then(|b| get_block_stmt_return_expr(b))
         }
-    } else {
-        match &prop.value {
+        GetProp::Value(prop) => match &prop.value {
             Expression::FunctionExpression(func) => {
                 func.body.as_ref().and_then(|b| get_block_stmt_return_expr(b))
             }
@@ -633,7 +611,7 @@ fn get_prop_return_expr<'a>(prop: &'a ObjectProperty<'a>) -> Option<&'a Expressi
                 body => body.as_expression(),
             },
             _ => None,
-        }
+        },
     }
 }
 
@@ -673,13 +651,12 @@ fn is_non_side_effect_expr(expr: &Expression) -> bool {
 }
 
 fn is_non_side_effect_object(object: &ObjectExpression) -> bool {
+    let key_is_pure = |key: &PropertyKey| key.as_expression().is_none_or(is_non_side_effect_expr);
     object.properties.iter().all(|property| match property {
         ObjectPropertyKind::ObjectProperty(property) => {
-            (!property.computed || is_non_side_effect_expr(property.key.to_expression()))
-                && (property.method
-                    || matches!(property.kind, PropertyKind::Get | PropertyKind::Set)
-                    || is_non_side_effect_expr(&property.value))
+            key_is_pure(&property.key) && is_non_side_effect_expr(&property.value)
         }
+        ObjectPropertyKind::MethodProperty(method) => key_is_pure(&method.key),
         ObjectPropertyKind::SpreadProperty(_) => false,
     })
 }
@@ -697,8 +674,12 @@ fn is_non_side_effect_member_prop(member: &MemberExpression) -> bool {
 fn get_property_key_name(key: &PropertyKey) -> Option<String> {
     match key {
         PropertyKey::StaticIdentifier(ident) => Some(ident.name.to_string()),
-        PropertyKey::StringLiteral(str_lit) => Some(str_lit.value.to_string_lossy()),
-        PropertyKey::NumericLiteral(num) => Some(number_property_name(num.value)),
+        PropertyKey::StaticStringLiteral(str_lit) | PropertyKey::StringLiteral(str_lit) => {
+            Some(str_lit.value.to_string_lossy())
+        }
+        PropertyKey::StaticNumericLiteral(num) | PropertyKey::NumericLiteral(num) => {
+            Some(number_property_name(num.value))
+        }
         _ => None,
     }
 }

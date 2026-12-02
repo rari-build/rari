@@ -11,14 +11,14 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 hex = { workspace = true }
-napi = { version = "3.16.2", features = ["napi6", "serde-json"] }
-napi-derive = "3.7.1"
+napi = { version = "3.16.3", features = ["napi6", "serde-json"] }
+napi-derive = "3.7.2"
 rari_ast = { workspace = true, features = ["visit"] }
 rustc-hash = { workspace = true }
 sha2 = { workspace = true }
 
 [build-dependencies]
-napi-build = "2.6.0"
+napi-build = "2.7.0"
 
 [dev-dependencies]
 divan = { package = "codspeed-divan-compat", version = "6.1.0" }

@@ -373,6 +373,12 @@ just test-rust-all
 # Run only Node.js tests
 just test-node
 
+# Run only Node.js tests affected by your edits since their last run
+just test-node-affected
+
+# Re-run only the Node.js tests that failed last time
+just test-node-failed
+
 # Run specific test by filter
 just test-filter "test_name"
 

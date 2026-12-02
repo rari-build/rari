@@ -64,9 +64,8 @@ impl<'a> VisitMut<'a> for ImportDeclsToVarDecls<'a> {
                                     s.local.name.as_str(),
                                     &self.ast,
                                 );
-                                props.push(BindingProperty::new(
-                                    SPAN, key, value, false, false, &self.ast,
-                                ));
+                                props
+                                    .push(BindingProperty::new(SPAN, key, value, false, &self.ast));
                             }
                             ImportDeclarationSpecifier::ImportSpecifier(s) => {
                                 let local_name = s.local.name.as_str();
@@ -76,7 +75,7 @@ impl<'a> VisitMut<'a> for ImportDeclsToVarDecls<'a> {
                                     SPAN, local_name, &self.ast,
                                 );
                                 props.push(BindingProperty::new(
-                                    SPAN, key, value, shorthand, false, &self.ast,
+                                    SPAN, key, value, shorthand, &self.ast,
                                 ));
                             }
                             ImportDeclarationSpecifier::ImportNamespaceSpecifier(s) => {
@@ -156,7 +155,7 @@ fn import_property_key<'a>(
             PropertyKey::new_static_identifier(SPAN, name.name, ast)
         }
         ModuleExportName::StringLiteral(name) => {
-            PropertyKey::new_string_literal(SPAN, name.value, None, ast)
+            PropertyKey::new_static_string_literal(SPAN, name.value, None, ast)
         }
         ModuleExportName::IdentifierReference(_) => unreachable!(),
     }
@@ -327,16 +326,13 @@ fn create_await_import_expr<'a>(
                         PropertyKey::new_static_identifier(SPAN, ident.name, ast)
                     }
                     ImportAttributeKey::StringLiteral(str_) => {
-                        PropertyKey::new_string_literal(SPAN, str_.value, None, ast)
+                        PropertyKey::new_static_string_literal(SPAN, str_.value, None, ast)
                     }
                 };
                 attributes.push(ObjectPropertyKind::new_object_property(
                     SPAN,
-                    PropertyKind::Init,
                     key,
                     Expression::new_string_literal(SPAN, attribute.value.value, None, ast),
-                    false,
-                    false,
                     false,
                     ast,
                 ));
@@ -344,11 +340,8 @@ fn create_await_import_expr<'a>(
             let mut properties = ArenaVec::new_in(ast);
             properties.push(ObjectPropertyKind::new_object_property(
                 SPAN,
-                PropertyKind::Init,
                 PropertyKey::new_static_identifier(SPAN, "with", ast),
                 Expression::new_object_expression(SPAN, attributes, ast),
-                false,
-                false,
                 false,
                 ast,
             ));
