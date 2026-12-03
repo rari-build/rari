@@ -44,7 +44,7 @@ function prompt(message: string = 'Prompt', defaultValue?: string): string | nul
 
 function readLineFromStdinSync() {
   const c = new Uint8Array(1)
-  const buf = []
+  const buf: number[] = []
 
   for (;;) {
     const n = stdin.readSync(c)
