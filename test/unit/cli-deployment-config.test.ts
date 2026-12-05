@@ -56,6 +56,32 @@ describe('cli deployment config', () => {
     expect(getDeploymentConfig().host).toBe('0.0.0.0')
   })
 
+  it('binds to HOST when RARI_HOST is not set', () => {
+    process.env.HOST = '0.0.0.0'
+    expect(getDeploymentConfig().host).toBe('0.0.0.0')
+  })
+
+  it('prefers RARI_HOST over HOST', () => {
+    process.env.HOST = '0.0.0.0'
+    process.env.RARI_HOST = '192.168.1.10'
+    expect(getDeploymentConfig().host).toBe('192.168.1.10')
+  })
+
+  it('prefers HOST over the platform default', () => {
+    process.env.RENDER = 'true'
+    process.env.HOST = '10.0.0.5'
+    expect(getDeploymentConfig().host).toBe('10.0.0.5')
+  })
+
+  it('falls back to the platform default when HOST and RARI_HOST are empty', () => {
+    process.env.HOST = ''
+    process.env.RARI_HOST = ''
+    expect(getDeploymentConfig().host).toBe('127.0.0.1')
+
+    process.env.FLY_APP_NAME = 'my-app'
+    expect(getDeploymentConfig().host).toBe('0.0.0.0')
+  })
+
   describe('isFlyEnvironment', () => {
     it('detects Fly from FLY_APP_NAME', () => {
       process.env.FLY_APP_NAME = 'my-app'

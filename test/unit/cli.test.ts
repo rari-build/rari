@@ -14,6 +14,7 @@ describe('cli', () => {
   beforeEach(() => {
     process.env = { ...originalEnv }
     delete process.env.RARI_HOST
+    delete process.env.HOST
   })
 
   afterEach(() => {

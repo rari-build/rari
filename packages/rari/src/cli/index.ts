@@ -296,7 +296,8 @@ const isFlyEnvironment = (): boolean => isPlatform('fly')
 function getDeploymentConfig() {
   const port = envValue('PORT') ?? envValue('RSC_PORT') ?? '3000'
   const mode = envValue('NODE_ENV') ?? 'production'
-  const host = envValue('RARI_HOST') ?? (detectPlatform() ? '0.0.0.0' : '127.0.0.1')
+  const host =
+    envValue('RARI_HOST') ?? envValue('HOST') ?? (detectPlatform() ? '0.0.0.0' : '127.0.0.1')
 
   return { port, mode, host }
 }
@@ -576,6 +577,7 @@ ${styleText('bold', 'Environment Variables:')}
   ${styleText('yellow', 'PORT')}                     Server port (default: 3000)
   ${styleText('yellow', 'RSC_PORT')}                 Alternative server port
   ${styleText('yellow', 'RARI_HOST')}                Address the server binds to (default: 0.0.0.0 on platforms, 127.0.0.1 locally)
+  ${styleText('yellow', 'HOST')}                     Fallback bind address, used when RARI_HOST is not set
   ${styleText('yellow', 'NODE_ENV')}                 Environment (default: production for start, development for dev)
   ${styleText('yellow', 'RUST_LOG')}                 Rust logging level (default: info)
 
@@ -599,7 +601,7 @@ ${styleText('bold', 'Examples:')}
   ${styleText('cyan', 'PORT=8080 rari start')}
 
   ${styleText('gray', '# Start production server reachable from other hosts (e.g. Docker)')}
-  ${styleText('cyan', 'RARI_HOST=0.0.0.0 rari start')}
+  ${styleText('cyan', 'HOST=0.0.0.0 rari start')}
 
   ${styleText('gray', '# Setup Railway deployment')}
   ${styleText('cyan', 'rari deploy railway')}
@@ -619,7 +621,7 @@ ${styleText('bold', 'Deployment:')}
   ${styleText('cyan', 'rari deploy fly')}         Creates Fly.io deployment files
 
   Platform deployment automatically detects the environment and configures:
-  - Host binding (0.0.0.0 for platforms, 127.0.0.1 for local, or RARI_HOST if set)
+  - Host binding (RARI_HOST, then HOST, then 0.0.0.0 for platforms or 127.0.0.1 locally)
   - Port from platform's PORT environment variable
   - Production mode optimization
 
