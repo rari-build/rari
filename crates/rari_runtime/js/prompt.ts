@@ -1,7 +1,6 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 
 const { core, primordials } = __bootstrap
-const { op_read_line_prompt } = core.ops
 const { ArrayPrototypePush, StringPrototypeCharCodeAt, Uint8Array } = primordials
 
 const { stdin } = core.loadExtScript('ext:deno_io/12_io.js')
@@ -39,7 +38,11 @@ function prompt(message: string = 'Prompt', defaultValue?: string): string | nul
   }
 
   const formattedMessage = message.length === 0 ? '' : `${message} `
-  return op_read_line_prompt(formattedMessage, defaultValue)
+  const hint = defaultValue.length === 0 ? '' : `[${defaultValue}] `
+  core.print(`${formattedMessage}${hint}`, false)
+
+  const answer = readLineFromStdinSync()
+  return answer.length === 0 ? defaultValue : answer
 }
 
 function readLineFromStdinSync() {

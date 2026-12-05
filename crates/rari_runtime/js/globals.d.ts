@@ -156,7 +156,6 @@ interface Core {
       paths: readonly string[],
     ) => number
     op_fs_events_poll: (rid: number) => Promise<FsEvent | null>
-    op_read_line_prompt: (prompt: string, defaultValue: string) => string
     op_console_size: (size: Uint32Array) => void
   }
   BadResource: { new (message?: unknown, options?: unknown): Error }
