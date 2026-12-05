@@ -10,4 +10,4 @@ if (nodeVersionError != null) {
 }
 
 const { runCli } = await import('./index')
-await runCli()
+void runCli()
