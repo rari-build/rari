@@ -23,7 +23,7 @@ cd my-app
 npm run dev
 ```
 
-Your app is now running at `http://localhost:5173`. Docs live at [rari.build/docs](https://rari.build/docs).
+Your app is now running at `http://localhost:5173`.
 
 ## Benchmarks
 
@@ -39,10 +39,6 @@ Head-to-head with Next.js (rari v0.17.11, November 20, 2026):
 | Bundle size                        | 367 KB  | 578 KB  |
 
 Streaming first content, last byte and throughput come out about even. Full results and methodology are in [rari-build/benchmarks](https://github.com/rari-build/benchmarks), and you can run them yourself.
-
-## Contributing
-
-Bug reports go in [issues](https://github.com/rari-build/rari/issues/new), ideas go in [discussions](https://github.com/rari-build/rari/discussions), and the [contributing guide](.github/CONTRIBUTING.md) covers getting set up locally. Come say hi on [Discord](https://discord.gg/GSh2Ak3b8Q) too.
 
 ## Sponsors
 
