@@ -25,6 +25,21 @@ export function getClientHeadExtraTags(): readonly string[] {
   return [...clientHeadExtraTags]
 }
 
+export function addMissingClientHeadExtraTags(
+  head: string,
+  extraTags: readonly string[] = getClientHeadExtraTags(),
+): string | null {
+  const existing = new Set(
+    head
+      .split('\n')
+      .map(line => line.trim())
+      .filter(line => line !== ''),
+  )
+  const missing = extraTags.filter(tag => !existing.has(tag))
+  if (missing.length === 0) return null
+  return `${missing.join('\n')}\n${head}`
+}
+
 function resolveCssImport(
   source: string,
   fromFile: string,
