@@ -37,7 +37,17 @@ describe('cli node version check', () => {
     expect(SUPPORTED_NODE_RANGE).toBe(engines.node)
   })
 
-  it.each(['24.21.0', '24.30.1', 'v24.21.0', '26.0.0', '27.3.0'])('accepts %s', version => {
+  it.each([
+    '24.21.0',
+    '24.30.1',
+    'v24.21.0',
+    '26.0.0',
+    '27.3.0',
+    '26.0.0+build.5',
+    '26.1.0-nightly20260101abc',
+    '24.22.0-rc.0',
+    '27.0.0-pre',
+  ])('accepts %s', version => {
     expect(isSupportedNodeVersion(version)).toBe(true)
   })
 
@@ -49,7 +59,9 @@ describe('cli node version check', () => {
     'garbage',
     '26.0.0-rc.1',
     '24.21.0-nightly20260101',
+    '25.0.0-rc.1',
     '26.0.0.1',
+    '26.0.0-',
   ])('rejects %s', version => {
     expect(isSupportedNodeVersion(version)).toBe(false)
   })
