@@ -24,7 +24,7 @@ export default defineConfig({
       'index': 'src/index.ts',
       'router': 'src/router/index.ts',
       'vite': 'src/vite/index.ts',
-      'cli': 'src/cli/index.ts',
+      'cli': 'src/cli/bin.ts',
       'platform': 'src/cli/platform.ts',
       'image': 'src/image/index.ts',
       'image/runtime-config': 'src/image/runtime-config.ts',

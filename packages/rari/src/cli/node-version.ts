@@ -2,7 +2,7 @@ import process from 'node:process'
 
 export const SUPPORTED_NODE_RANGE = '^24.21.0 || >=26.0.0'
 
-const VERSION_PATTERN = /^v?(\d+)\.(\d+)\.\d+/
+const VERSION_PATTERN = /^v?(\d+)\.(\d+)\.\d+$/
 
 export function isSupportedNodeVersion(version: string): boolean {
   const match = VERSION_PATTERN.exec(version)

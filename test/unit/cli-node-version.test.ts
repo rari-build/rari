@@ -41,7 +41,16 @@ describe('cli node version check', () => {
     expect(isSupportedNodeVersion(version)).toBe(true)
   })
 
-  it.each(['22.12.0', '24.20.9', '25.9.0', '18.0.0', 'garbage'])('rejects %s', version => {
+  it.each([
+    '22.12.0',
+    '24.20.9',
+    '25.9.0',
+    '18.0.0',
+    'garbage',
+    '26.0.0-rc.1',
+    '24.21.0-nightly20260101',
+    '26.0.0.1',
+  ])('rejects %s', version => {
     expect(isSupportedNodeVersion(version)).toBe(false)
   })
 

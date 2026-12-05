@@ -1,12 +1,9 @@
-#!/usr/bin/env node
-
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import process from 'node:process'
-import { fileURLToPath } from 'node:url'
 import { parseArgs, styleText } from 'node:util'
 import { logError, logInfo, logSuccess, logWarn } from '@rari/logger'
 import {
@@ -20,7 +17,6 @@ import {
   outDirFromImageConfigPath,
   resolveViteBuildPackageRoot,
 } from './build-target'
-import { getUnsupportedNodeVersionMessage } from './node-version'
 import { getBinaryPath, getInstallationInstructions } from './platform'
 
 type PackageManager = 'pnpm' | 'yarn' | 'bun' | 'npm'
@@ -641,12 +637,6 @@ ${styleText('bold', 'Notes:')}
 }
 
 async function main() {
-  const nodeVersionError = getUnsupportedNodeVersionMessage()
-  if (nodeVersionError != null) {
-    logError(nodeVersionError)
-    process.exit(1)
-  }
-
   loadProjectEnv()
 
   const { command, args } = parseCliArgv(process.argv.slice(2))
@@ -684,18 +674,14 @@ async function main() {
   }
 }
 
-function isCliMainModule(): boolean {
-  const invokedPath = process.argv[1] ? realpathSync(resolve(process.argv[1])) : ''
-  const currentPath = realpathSync(fileURLToPath(import.meta.url))
-  return Boolean(invokedPath) && currentPath === invokedPath
-}
-
-if (isCliMainModule()) {
-  main().catch((error: unknown) => {
+async function runCli(): Promise<void> {
+  try {
+    await main()
+  } catch (error: unknown) {
     logError(`CLI Error: ${normalizeError(error)}`)
     console.error(error)
     process.exit(1)
-  })
+  }
 }
 
 export {
@@ -704,6 +690,7 @@ export {
   isFlyEnvironment,
   isRailwayEnvironment,
   isRenderEnvironment,
+  runCli,
 }
 export {
   findImageConfigPath,
