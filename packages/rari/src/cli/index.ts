@@ -20,6 +20,7 @@ import {
   outDirFromImageConfigPath,
   resolveViteBuildPackageRoot,
 } from './build-target'
+import { getUnsupportedNodeVersionMessage } from './node-version'
 import { getBinaryPath, getInstallationInstructions } from './platform'
 
 type PackageManager = 'pnpm' | 'yarn' | 'bun' | 'npm'
@@ -438,8 +439,8 @@ async function startRustServer(): Promise<void> {
 
   try {
     binaryPath = getBinaryPath()
-  } catch {
-    logError('Failed to obtain rari binary')
+  } catch (error) {
+    logError(normalizeError(error))
     logError(getInstallationInstructions())
     process.exit(1)
   }
@@ -640,6 +641,12 @@ ${styleText('bold', 'Notes:')}
 }
 
 async function main() {
+  const nodeVersionError = getUnsupportedNodeVersionMessage()
+  if (nodeVersionError != null) {
+    logError(nodeVersionError)
+    process.exit(1)
+  }
+
   loadProjectEnv()
 
   const { command, args } = parseCliArgv(process.argv.slice(2))
