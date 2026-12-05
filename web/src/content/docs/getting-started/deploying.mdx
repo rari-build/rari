@@ -329,7 +329,7 @@ EXPOSE 3000
 CMD ["npm", "start"]
 ```
 
-The server binds to `0.0.0.0` automatically on Railway, Render, and Fly.io, but defaults to `127.0.0.1` elsewhere. In a container or on any other host that needs external traffic, set `RARI_HOST=0.0.0.0` (as in the Dockerfile above) or `HOST=0.0.0.0` so the server is reachable.
+The server binds to `0.0.0.0` by default on Railway, Render, and Fly.io, and to `127.0.0.1` elsewhere. These are only defaults: a `RARI_HOST` or `HOST` you set wins, so a value such as `127.0.0.1` stops external traffic even on those platforms. In a container or on any other host that needs external traffic, set `RARI_HOST=0.0.0.0` (as in the Dockerfile above), or set `HOST=0.0.0.0` when `RARI_HOST` isn't set, so the server is reachable.
 
 ## Related
 

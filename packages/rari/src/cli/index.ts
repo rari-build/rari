@@ -601,7 +601,7 @@ ${styleText('bold', 'Examples:')}
   ${styleText('cyan', 'PORT=8080 rari start')}
 
   ${styleText('gray', '# Start production server reachable from other hosts (e.g. Docker)')}
-  ${styleText('cyan', 'HOST=0.0.0.0 rari start')}
+  ${styleText('cyan', 'RARI_HOST=0.0.0.0 rari start')}
 
   ${styleText('gray', '# Setup Railway deployment')}
   ${styleText('cyan', 'rari deploy railway')}
