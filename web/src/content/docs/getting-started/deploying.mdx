@@ -102,27 +102,31 @@ export default async function Page() {
 
 ### Cache layers
 
-rari keeps several caches. Each `cache.layers` entry accepts `handler`, `maxEntries`, `defaultTtlSecs` and `maxBytes`.
+rari keeps several caches. Most `cache.layers` entries accept `handler`, `maxEntries`, `defaultTtlSecs` and `maxBytes`; the fetch layer is the exception (see below).
 
 | Layer        | What it holds                                                          | Settings                                                                      |
 | ------------ | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | Page         | Full HTML and RSC responses for static pages                           | `cache.layers.response`; `RARI_CACHE_*` environment variables; `cacheControl` |
-| Layout       | Rendered layout HTML, reused between pages                             | `cache.layers.layout`; turned off per route by `no-store` or `no-cache`       |
+| Layout       | Assembled HTML of static pages, per route and params                   | `cache.layers.layout`; turned off per route by `no-store` or `no-cache`       |
 | Metadata     | Each route's collected `metadata`, in production                       | Always on in production; skipped for routes with `generateMetadata`           |
 | Module       | Compiled server modules                                                | `cache.layers.module`                                                         |
-| Fetch        | `fetch` responses (see [`fetch`](/docs/api-reference/functions/fetch)) | `cache.layers.fetch`                                                          |
+| Fetch        | `fetch` responses (see [`fetch`](/docs/api-reference/functions/fetch)) | `cache.layers.fetch` (`maxEntries` and `maxBytes` only)                       |
 | Image and OG | Optimized images and generated Open Graph images                       | `cache.layers.image`, `cache.layers.og`                                       |
+
+The fetch cache always lives in process memory, whatever `cache.layers.fetch.handler` says, and ignores `cache.layers.fetch.defaultTtlSecs`. A cacheable `GET` is kept for `rari.revalidate` seconds, or 60 seconds when `rari.revalidate` isn't set; `rari: { revalidate: false }` or `0` skips the cache.
 
 The `RARI_CACHE_*` environment variables configure only the page cache:
 
-| Variable                 | Effect                                                             | Default                                |
-| ------------------------ | ------------------------------------------------------------------ | -------------------------------------- |
-| `RARI_CACHE_ENABLED`     | `false` turns the page cache off; `true` turns it on in `rari dev` | `true` in production                   |
-| `RARI_CACHE_MAX_ENTRIES` | Maximum pages kept                                                 | `cache.layers.response.maxEntries`     |
-| `RARI_CACHE_DEFAULT_TTL` | Seconds a page is kept                                             | `cache.layers.response.defaultTtlSecs` |
-| `RARI_CACHE_MAX_BYTES`   | Byte budget for cached pages (`0` = unlimited)                     | `cache.layers.response.maxBytes`       |
+| Variable                 | Effect                                                           | Default                                |
+| ------------------------ | ---------------------------------------------------------------- | -------------------------------------- |
+| `RARI_CACHE_ENABLED`     | `false` turns the page cache off; `true` allows it in `rari dev` | `true` in production                   |
+| `RARI_CACHE_MAX_ENTRIES` | Maximum pages kept                                               | `cache.layers.response.maxEntries`     |
+| `RARI_CACHE_DEFAULT_TTL` | Seconds a page is kept                                           | `cache.layers.response.defaultTtlSecs` |
+| `RARI_CACHE_MAX_BYTES`   | Byte budget for cached pages (`0` = unlimited)                   | `cache.layers.response.maxBytes`       |
 
-With `RARI_CACHE_ENABLED=false`, every request renders the page again, but the layout, metadata, module and fetch caches keep working. That makes it a fair setting for benchmarking rendering.
+`RARI_CACHE_ENABLED=true` only turns the page cache's switch on. A page is still stored only when its route's `Cache-Control` allows it, and in `rari dev` routes default to `no-cache, no-store, must-revalidate`, so set a cacheable policy in `cacheControl.routes` as well.
+
+`RARI_CACHE_ENABLED=false` doesn't mean every request renders the page again: the layout cache can still serve the assembled HTML of a static page. To benchmark rendering on every request, bypass the layout cache too, by giving the routes `no-store` (for example `cacheControl: { routes: { '/*': 'no-store' } }`) or by making the pages dynamic with `await headers()`. The metadata, module and fetch caches keep working either way.
 
 ## OpenTelemetry
 
