@@ -5,7 +5,10 @@ use axum::{
 };
 use cow_utils::CowUtils;
 
-use crate::server::{config::Config, host::utils::http::CORS_ALLOW_HEADERS};
+use crate::server::{
+    config::Config, host::utils::http::CORS_ALLOW_HEADERS,
+    middleware::preload_link::apply_font_preload_link,
+};
 
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -102,6 +105,7 @@ pub async fn security_headers_middleware(mut request: Request<Body>, next: Next)
 
     add_security_headers(headers, nonce.as_deref());
     apply_error_cache_control(headers, status);
+    apply_font_preload_link(headers);
 
     response
 }

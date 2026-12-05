@@ -62,6 +62,22 @@ Each call returns:
 
 The options must be a static object literal, because they're read at build time.
 
+## Preloading
+
+A preloaded font starts downloading before the browser reaches the CSS that uses it. Local fonts are preloaded unless you pass `preload: false`; Google Fonts are preloaded when you specify `subsets`.
+
+For each preloaded font file, rari adds a tag to every page's `<head>`:
+
+```tsx
+<link rel="preload" href="/assets/Brand-Regular-1a2b3c4d.woff2" as="font" type="font/woff2" crossorigin />
+```
+
+In production, HTML responses also carry the same preloads in a `Link` header, so a CDN or proxy can start fetching fonts before the HTML arrives, or send them as 103 Early Hints:
+
+```text
+Link: </assets/Brand-Regular-1a2b3c4d.woff2>; rel=preload; as=font; type="font/woff2"; crossorigin
+```
+
 ## Migrating from `rari/font`
 
 Fonts used to ship inside `rari` as `rari/font/local` and `rari/font/google`. Those imports have been removed, and a build that still uses them fails with a message pointing here. To migrate:

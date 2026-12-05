@@ -47,6 +47,7 @@ import {
   resolveModuleCachePath,
 } from '../analysis/module-cache'
 import { collectSourceFilePaths, normalizeScanDirs } from '../analysis/source-walker'
+import { addMissingClientHeadExtraTags, CLIENT_HEAD_FILE } from '../client-head'
 import { finalizeStaticImageSourceMapBuild } from '../image/static-import'
 import {
   collectMdxContentDirs,
@@ -1588,6 +1589,18 @@ export function createServerBuildPlugin(options: ServerBuildOptions = {}): Plugi
     finalizeStaticImageSourceMapBuild(resolvedClientOutDir)
   }
 
+  async function addLateClientHeadTags(clientOutDir: string): Promise<void> {
+    const headPath = path.join(clientOutDir, CLIENT_HEAD_FILE)
+    let head: string
+    try {
+      head = await fs.promises.readFile(headPath, 'utf8')
+    } catch {
+      return
+    }
+    const updated = addMissingClientHeadExtraTags(head)
+    if (updated != null) await fs.promises.writeFile(headPath, updated)
+  }
+
   return {
     name: 'rari-server-build',
     sharedDuringBuild: true,
@@ -1636,6 +1649,8 @@ export function createServerBuildPlugin(options: ServerBuildOptions = {}): Plugi
       await builder.buildServerComponents()
 
       await builder.buildSSRClientComponents()
+
+      await addLateClientHeadTags(resolvedClientOutDir)
 
       serverArtifactsEmitted = true
       await emitPostBuildArtifacts()

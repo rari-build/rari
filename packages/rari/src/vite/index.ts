@@ -1978,7 +1978,7 @@ ${clientTransformedCode}`
     },
 
     async buildStart() {
-      resetClientHeadExtras()
+      if (this.environment.name === 'client') resetClientHeadExtras()
       if (options.experimental?.useCache || options.experimental?.useCacheRemote) {
         try {
           await getUseCacheTransform()
