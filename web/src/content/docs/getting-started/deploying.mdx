@@ -89,6 +89,41 @@ A route's `s-maxage`, or a `max-age` above 0, also sets how long rari's page cac
 
 A page that calls `headers()` or `cookies()` is never stored in rari's page cache: every request renders it again. Search parameters don't prevent caching; each query string gets its own cache entry, after tracking parameters such as `utm_*`, `fbclid` and `gclid` are removed.
 
+To make one page dynamic, read the request in it:
+
+```tsx title="src/app/dashboard/page.tsx"
+import { headers } from 'rari/headers'
+
+export default async function Page() {
+  const requestHeaders = await headers()
+  // ...
+}
+```
+
+### Cache layers
+
+rari keeps several caches. Each `cache.layers` entry accepts `handler`, `maxEntries`, `defaultTtlSecs` and `maxBytes`.
+
+| Layer        | What it holds                                                          | Settings                                                                      |
+| ------------ | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Page         | Full HTML and RSC responses for static pages                           | `cache.layers.response`; `RARI_CACHE_*` environment variables; `cacheControl` |
+| Layout       | Rendered layout HTML, reused between pages                             | `cache.layers.layout`; turned off per route by `no-store` or `no-cache`       |
+| Metadata     | Each route's collected `metadata`, in production                       | Always on in production; skipped for routes with `generateMetadata`           |
+| Module       | Compiled server modules                                                | `cache.layers.module`                                                         |
+| Fetch        | `fetch` responses (see [`fetch`](/docs/api-reference/functions/fetch)) | `cache.layers.fetch`                                                          |
+| Image and OG | Optimized images and generated Open Graph images                       | `cache.layers.image`, `cache.layers.og`                                       |
+
+The `RARI_CACHE_*` environment variables configure only the page cache:
+
+| Variable                 | Effect                                                             | Default                                |
+| ------------------------ | ------------------------------------------------------------------ | -------------------------------------- |
+| `RARI_CACHE_ENABLED`     | `false` turns the page cache off; `true` turns it on in `rari dev` | `true` in production                   |
+| `RARI_CACHE_MAX_ENTRIES` | Maximum pages kept                                                 | `cache.layers.response.maxEntries`     |
+| `RARI_CACHE_DEFAULT_TTL` | Seconds a page is kept                                             | `cache.layers.response.defaultTtlSecs` |
+| `RARI_CACHE_MAX_BYTES`   | Byte budget for cached pages (`0` = unlimited)                     | `cache.layers.response.maxBytes`       |
+
+With `RARI_CACHE_ENABLED=false`, every request renders the page again, but the layout, metadata, module and fetch caches keep working. That makes it a fair setting for benchmarking rendering.
+
 ## OpenTelemetry
 
 rari can export traces, metrics, and logs from your server code to any [OpenTelemetry](https://opentelemetry.io) collector. It's off by default, and turns on when you set an OTLP endpoint:

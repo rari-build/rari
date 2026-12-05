@@ -242,20 +242,32 @@ impl CacheConfig {
         default_ttl: u64,
         max_bytes: usize,
     ) -> Self {
-        let max_entries: usize = env_or("RARI_CACHE_MAX_ENTRIES", max_entries);
+        Self::from_lookup(is_production, max_entries, default_ttl, max_bytes, |name| {
+            env::var(name).ok()
+        })
+    }
+
+    fn from_lookup(
+        is_production: bool,
+        max_entries: usize,
+        default_ttl: u64,
+        max_bytes: usize,
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Self {
+        let max_entries: usize = parse_or(lookup("RARI_CACHE_MAX_ENTRIES"), max_entries);
         Self {
-            enabled: env_or("RARI_CACHE_ENABLED", is_production),
+            enabled: parse_or(lookup("RARI_CACHE_ENABLED"), is_production),
             memory: MemoryConfig {
                 max_entries: max_entries.max(1),
-                default_ttl: env_or("RARI_CACHE_DEFAULT_TTL", default_ttl),
-                max_bytes: env_or("RARI_CACHE_MAX_BYTES", max_bytes),
+                default_ttl: parse_or(lookup("RARI_CACHE_DEFAULT_TTL"), default_ttl),
+                max_bytes: parse_or(lookup("RARI_CACHE_MAX_BYTES"), max_bytes),
             },
         }
     }
 }
 
-fn env_or<T: FromStr>(name: &str, default: T) -> T {
-    env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+fn parse_or<T: FromStr>(value: Option<String>, default: T) -> T {
+    value.and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 
 #[derive(Clone, Debug)]
@@ -701,7 +713,10 @@ mod tests {
     use tokio::time;
 
     use super::*;
-    use crate::server::cache::handler::{CacheError, SetOutcome};
+    use crate::{
+        rendering::layout::route_exports,
+        server::cache::handler::{CacheError, SetOutcome},
+    };
 
     fn create_test_response(body: &str, ttl: u64) -> CachedResponse {
         CachedResponse {
@@ -1023,6 +1038,39 @@ mod tests {
 
         let config = CacheConfig::from_env(false);
         assert!(!config.enabled);
+    }
+
+    #[test]
+    fn test_cache_enabled_env_turns_off_only_the_page_cache() {
+        let lookup = |name: &str| (name == "RARI_CACHE_ENABLED").then(|| "false".to_string());
+        let layer = CacheLayerConfig::default();
+        let config = CacheConfig::from_lookup(
+            true,
+            layer.max_entries,
+            layer.default_ttl_secs,
+            layer.max_bytes,
+            lookup,
+        );
+        assert!(!config.enabled);
+        assert_eq!(config.memory.max_entries, layer.max_entries);
+
+        let metadata_key =
+            route_exports::metadata_key(["app/layout.tsx"], "app/rari-24-cache-scope/page.tsx");
+        route_exports::remember_metadata(
+            metadata_key.clone(),
+            serde_json::json!({ "title": "still cached" }),
+        );
+        assert_eq!(
+            route_exports::cached_metadata(&metadata_key),
+            Some(serde_json::json!({ "title": "still cached" })),
+        );
+    }
+
+    #[test]
+    fn test_cache_enabled_env_can_turn_on_the_page_cache_in_development() {
+        let lookup = |name: &str| (name == "RARI_CACHE_ENABLED").then(|| "true".to_string());
+        let config = CacheConfig::from_lookup(false, 1000, 60, 0, lookup);
+        assert!(config.enabled);
     }
 
     #[test]
