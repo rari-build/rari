@@ -1,12 +1,9 @@
-#!/usr/bin/env node
-
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import process from 'node:process'
-import { fileURLToPath } from 'node:url'
 import { parseArgs, styleText } from 'node:util'
 import { logError, logInfo, logSuccess, logWarn } from '@rari/logger'
 import {
@@ -439,8 +436,8 @@ async function startRustServer(): Promise<void> {
 
   try {
     binaryPath = getBinaryPath()
-  } catch {
-    logError('Failed to obtain rari binary')
+  } catch (error) {
+    logError(normalizeError(error))
     logError(getInstallationInstructions())
     process.exit(1)
   }
@@ -679,18 +676,14 @@ async function main() {
   }
 }
 
-function isCliMainModule(): boolean {
-  const invokedPath = process.argv[1] ? realpathSync(resolve(process.argv[1])) : ''
-  const currentPath = realpathSync(fileURLToPath(import.meta.url))
-  return Boolean(invokedPath) && currentPath === invokedPath
-}
-
-if (isCliMainModule()) {
-  main().catch((error: unknown) => {
+async function runCli(): Promise<void> {
+  try {
+    await main()
+  } catch (error: unknown) {
     logError(`CLI Error: ${normalizeError(error)}`)
     console.error(error)
     process.exit(1)
-  })
+  }
 }
 
 export {
@@ -699,6 +692,7 @@ export {
   isFlyEnvironment,
   isRailwayEnvironment,
   isRenderEnvironment,
+  runCli,
 }
 export {
   findImageConfigPath,
