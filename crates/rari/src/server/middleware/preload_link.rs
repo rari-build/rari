@@ -19,7 +19,7 @@ pub fn font_preload_link_header(head: &str) -> Option<String> {
         if attribute(tag, "rel") != Some("preload") || attribute(tag, "as") != Some("font") {
             continue;
         }
-        let Some(href) = attribute(tag, "href").filter(|href| is_safe_link_target(href)) else {
+        let Some(href) = attribute(tag, "href").and_then(link_target) else {
             continue;
         };
 
@@ -91,9 +91,17 @@ fn has_boolean_attribute(tag: &str, name: &str) -> bool {
         .any(|part| part == name || part.starts_with(&format!("{name}=")))
 }
 
-fn is_safe_link_target(href: &str) -> bool {
-    !href.is_empty()
-        && href.chars().all(|c| c.is_ascii_graphic() && !matches!(c, '<' | '>' | '"' | ',' | ';'))
+fn link_target(href: &str) -> Option<String> {
+    let trimmed = href.trim_matches(|c: char| c.is_ascii_control() || c == ' ');
+    let mut target = String::with_capacity(trimmed.len());
+    for byte in trimmed.bytes().filter(|byte| !matches!(byte, b'\t' | b'\n' | b'\r')) {
+        if byte.is_ascii_graphic() && !matches!(byte, b'"' | b'<' | b'>' | b'`' | b'{' | b'}') {
+            target.push(char::from(byte));
+        } else {
+            let _ = write!(target, "%{byte:02X}");
+        }
+    }
+    (!target.is_empty()).then_some(target)
 }
 
 fn is_safe_token(value: &str) -> bool {
@@ -143,9 +151,44 @@ mod tests {
     }
 
     #[test]
-    fn skips_hrefs_that_would_break_the_header() {
-        let head = r#"<link rel="preload" href="/assets/a>b.woff2" as="font" crossorigin />
-<link rel="preload" href="/assets/a,b.woff2" as="font" crossorigin />"#;
+    fn keeps_commas_and_semicolons_in_the_target() {
+        let head = r#"<link rel="preload" href="/assets/Brand,Bold;v2-abcd1234.woff2" as="font" crossorigin />"#;
+        assert_eq!(
+            font_preload_link_header(head).as_deref(),
+            Some("</assets/Brand,Bold;v2-abcd1234.woff2>; rel=preload; as=font; crossorigin"),
+        );
+    }
+
+    #[test]
+    fn encodes_the_target_like_a_browser_parsing_the_href() {
+        let head =
+            "<link rel=\"preload\" href=\"/assets/Inter Variable-ü-abcd1234.woff2\" as=\"font\" />";
+        assert_eq!(
+            font_preload_link_header(head).as_deref(),
+            Some("</assets/Inter%20Variable-%C3%BC-abcd1234.woff2>; rel=preload; as=font"),
+        );
+    }
+
+    #[test]
+    fn cannot_break_out_of_the_target_or_the_header() {
+        let head = "<link rel=\"preload\" href=\"/assets/a\r\nX-Evil: 1\" as=\"font\" />";
+        assert_eq!(
+            font_preload_link_header(head).as_deref(),
+            Some("</assets/aX-Evil:%201>; rel=preload; as=font"),
+        );
+
+        assert_eq!(
+            link_target(r#"/assets/a">b<c`{d}.woff2"#).as_deref(),
+            Some("/assets/a%22%3Eb%3Cc%60%7Bd%7D.woff2"),
+        );
+
+        let header = font_preload_link_header(head);
+        assert!(header.is_some_and(|value| HeaderValue::from_str(&value).is_ok()));
+    }
+
+    #[test]
+    fn skips_an_empty_href() {
+        let head = r#"<link rel="preload" href="  " as="font" />"#;
         assert_eq!(font_preload_link_header(head), None);
     }
 
