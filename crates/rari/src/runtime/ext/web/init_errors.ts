@@ -7,8 +7,6 @@ import {
   lazyEvent,
 } from './shared_loaders.ts'
 
-const { BadResource, Interrupted, NotCapable } = core
-
 const { Error, ErrorPrototype, ObjectPrototypeIsPrototypeOf } = primordials
 
 class NotFound extends Error {
@@ -319,32 +317,4 @@ function formatException(errorParam: unknown): string | null {
   } else {
     return `Uncaught ${inspectArgs([errorParam], { colors: !getStderrNoColor() })}`
   }
-}
-
-const errors = {
-  NotFound,
-  PermissionDenied,
-  ConnectionRefused,
-  ConnectionReset,
-  ConnectionAborted,
-  NotConnected,
-  AddrInUse,
-  AddrNotAvailable,
-  BrokenPipe,
-  AlreadyExists,
-  InvalidData,
-  TimedOut,
-  Interrupted,
-  WriteZero,
-  WouldBlock,
-  UnexpectedEof,
-  BadResource,
-  Http,
-  Busy,
-  NotSupported,
-  FilesystemLoop,
-  IsADirectory,
-  NetworkUnreachable,
-  NotADirectory,
-  NotCapable,
 }

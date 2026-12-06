@@ -1,28 +1,23 @@
 use std::{
     env,
     fmt::Write,
-    future,
     path::{Path, PathBuf},
     string::ToString,
-    sync::{Arc, atomic::Ordering},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use cow_utils::CowUtils;
-use dashmap::DashMap;
 use parking_lot::Mutex;
 use rustc_hash::FxHashSet;
-use serde_json::Value;
-use tokio::{fs, time};
+use tokio::fs;
 
 use super::{
     constants::{
-        BATCH_ERROR_COLLECTION, CACHE_CLEANUP_INTERVAL, EXTENSION_CHECKS,
-        LOAD_FULL_REACT_VENDORS_SCRIPT, LOAD_RSC_VENDORS_SCRIPT, SERVER_FUNCTION_RESOLVER,
-        module_registration_script_from_import, resolve_server_functions_for_component,
+        EXTENSION_CHECKS, LOAD_FULL_REACT_VENDORS_SCRIPT, LOAD_RSC_VENDORS_SCRIPT,
+        module_registration_script_from_import,
     },
     pipelines::RenderPipelines,
-    types::{ResourceLimits, ResourceTracker},
     utils::transform_imports_for_hmr,
 };
 use crate::{
@@ -30,7 +25,7 @@ use crate::{
     rendering::base::loader::{RscJsLoader, RscModuleOperation},
     rsc::{self, ComponentRegistry},
     runtime::{JsExecutionRuntime, factory::JsRuntimeInterface},
-    server::{config::Config, middleware::request_context::RequestContext},
+    server::config::Config,
 };
 
 pub struct RscRenderer {
@@ -38,175 +33,24 @@ pub struct RscRenderer {
     pub(crate) timeout_ms: u64,
     pub(crate) initialized: bool,
     pub(crate) component_registry: Arc<Mutex<ComponentRegistry>>,
-    pub(crate) script_cache: DashMap<String, String>,
-    pub(crate) resource_limits: ResourceLimits,
-    pub(crate) resource_tracker: Arc<ResourceTracker>,
     pub(crate) pipelines: Arc<RenderPipelines>,
 }
 
 impl RscRenderer {
     pub fn new(runtime: Arc<JsExecutionRuntime>) -> Self {
-        Self::with_resource_limits(runtime, ResourceLimits::default())
-    }
-
-    pub fn with_resource_limits(
-        runtime: Arc<JsExecutionRuntime>,
-        resource_limits: ResourceLimits,
-    ) -> Self {
         Self {
             pipelines: Arc::new(RenderPipelines::new(Arc::clone(&runtime))),
             runtime,
             timeout_ms: 30000,
             initialized: false,
             component_registry: Arc::new(Mutex::new(ComponentRegistry::new())),
-            script_cache: DashMap::new(),
-            resource_limits,
-            resource_tracker: Arc::new(ResourceTracker::new()),
         }
-    }
-
-    pub async fn shutdown(&self) -> Result<(), RariError> {
-        let shutdown_timeout = Duration::from_millis(self.resource_limits.max_render_time_ms * 2);
-        let start_time = Instant::now();
-
-        while self.resource_tracker.active_renders.load(Ordering::Relaxed) > 0 {
-            if start_time.elapsed() > shutdown_timeout {
-                break;
-            }
-            time::sleep(CACHE_CLEANUP_INTERVAL).await;
-        }
-
-        self.clear_script_cache();
-
-        Ok(())
     }
 
     #[must_use]
     pub fn with_timeout(mut self, timeout_ms: u64) -> Self {
         self.timeout_ms = timeout_ms;
         self
-    }
-
-    fn get_cached_script(&self, cache_key: &str) -> Option<String> {
-        let result = self.script_cache.get(cache_key).map(|entry| entry.value().clone());
-        if result.is_some() {
-            self.resource_tracker.cache_hits.fetch_add(1, Ordering::Relaxed);
-        } else {
-            self.resource_tracker.cache_misses.fetch_add(1, Ordering::Relaxed);
-        }
-        result
-    }
-
-    fn cache_script(&self, cache_key: String, script: String) {
-        if self.script_cache.len() > self.resource_limits.max_cache_size {
-            self.script_cache.clear();
-            self.resource_tracker.memory_pressure_events.fetch_add(1, Ordering::Relaxed);
-        }
-
-        self.script_cache.insert(cache_key, script);
-    }
-
-    pub fn clear_script_cache(&self) {
-        self.script_cache.clear();
-    }
-
-    async fn execute_script_with_timeout(
-        &self,
-        script_name: String,
-        script: String,
-    ) -> Result<Value, RariError> {
-        let timeout_duration =
-            Duration::from_millis(self.resource_limits.max_script_execution_time_ms);
-
-        match time::timeout(
-            timeout_duration,
-            self.runtime.execute_script(script_name.clone(), script),
-        )
-        .await
-        {
-            Ok(result) => result,
-            Err(_) => {
-                self.resource_tracker.timeout_errors.fetch_add(1, Ordering::Relaxed);
-                Err(RariError::js_execution(format!(
-                    "Script '{}' execution timed out after {}ms",
-                    script_name, self.resource_limits.max_script_execution_time_ms
-                )))
-            }
-        }
-    }
-
-    fn create_batch_script_section(index: usize, name: &str, script: &str) -> String {
-        format!(
-            r#"
-            // === Batch Script {}: {} ===
-            try {{
-                {}
-            }} catch (batchError_{}) {{
-                if (!globalThis['~errors']) globalThis['~errors'] = {{}};
-                if (!globalThis['~errors'].batch) globalThis['~errors'].batch = [];
-globalThis['~errors'].batch.push({{
-                    script: "{}",
-                    error: batchError_{}.message || String(batchError_{})
-                }});
-            }}
-            "#,
-            index + 1,
-            name,
-            script,
-            index,
-            name,
-            index,
-            index
-        )
-    }
-
-    async fn execute_batched_scripts(
-        &self,
-        scripts: Vec<(&str, String)>,
-    ) -> Result<Value, RariError> {
-        if scripts.is_empty() {
-            return Ok(serde_json::json!({}));
-        }
-
-        let batch_sections: Vec<String> = scripts
-            .iter()
-            .enumerate()
-            .map(|(i, (name, script))| Self::create_batch_script_section(i, name, script))
-            .collect();
-
-        let combined_script = batch_sections.join("\n");
-
-        let final_script = format!("{combined_script}\n\n{BATCH_ERROR_COLLECTION}");
-
-        let batch_name = format!("batch_execution_{}", scripts.len());
-        let result = self.execute_script_with_timeout(batch_name, final_script).await?;
-
-        Self::handle_batch_script_result(result, scripts.len())
-    }
-
-    fn handle_batch_script_result(result: Value, _script_count: usize) -> Result<Value, RariError> {
-        if let Some(success) = result.get("success").and_then(serde_json::Value::as_bool)
-            && !success
-            && let Some(errors) = result.get("errors").and_then(|e| e.as_array())
-        {
-            let error_details = errors
-                .iter()
-                .filter_map(|e| {
-                    e.get("script").and_then(|s| s.as_str()).map(|script| {
-                        let error_msg =
-                            e.get("error").and_then(|m| m.as_str()).unwrap_or("Unknown error");
-                        format!("  - {script}: {error_msg}")
-                    })
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-
-            return Err(RariError::js_execution(format!(
-                "Batch script execution failed:\n{error_details}"
-            )));
-        }
-
-        Ok(result)
     }
 
     pub async fn initialize(&mut self) -> Result<(), RariError> {
@@ -305,11 +149,6 @@ globalThis['~errors'].batch.push({{
         };
 
         for (component_id, transformed_source, dependencies) in components {
-            let isolation_script = RscJsLoader::create_isolation_init_script(&component_id);
-            runtime
-                .execute_script(format!("resync_isolation_{component_id}.js"), isolation_script)
-                .await?;
-
             let module_specifier_js = format!("file:///rari_component/{component_id}.js");
             runtime.add_module_to_loader(&module_specifier_js, transformed_source).await?;
 
@@ -359,27 +198,10 @@ globalThis['~errors'].batch.push({{
         Ok(())
     }
 
-    pub fn clear_component_cache(&self, component_id: &str) {
-        let cache_keys_to_remove: Vec<String> = self
-            .script_cache
-            .iter()
-            .filter_map(|entry| {
-                let key = entry.key();
-                if key.contains(component_id) { Some(key.clone()) } else { None }
-            })
-            .collect();
-
-        for key in cache_keys_to_remove {
-            self.script_cache.remove(&key);
-        }
-    }
-
     pub async fn clear_component_module_cache(
         &mut self,
         component_id: &str,
     ) -> Result<(), RariError> {
-        self.clear_component_cache(component_id);
-
         {
             let mut registry = self.component_registry.lock();
             registry.remove_component(component_id);
@@ -561,12 +383,6 @@ globalThis['~errors'].batch.push({{
         }
 
         for component_id in &components_to_load {
-            let isolation_script = RscJsLoader::create_isolation_init_script(component_id);
-
-            self.runtime
-                .broadcast_script(&format!("isolation_{component_id}.js"), &isolation_script)
-                .await?;
-
             let (transformed_source, dependencies) = {
                 let registry = self.component_registry.lock();
                 let component = registry.get_component(component_id).ok_or_else(|| {
@@ -662,11 +478,6 @@ globalThis['~errors'].batch.push({{
         registry.get_component(component_id).is_some()
     }
 
-    pub fn is_client_reference(&self, component_id: &str) -> impl Future<Output = bool> {
-        let registry = self.component_registry.lock();
-        future::ready(registry.is_client_reference(component_id))
-    }
-
     pub fn register_client_component(
         &self,
         component_id: &str,
@@ -680,183 +491,6 @@ globalThis['~errors'].batch.push({{
     pub fn list_components(&self) -> Vec<String> {
         let registry = self.component_registry.lock();
         registry.list_component_ids()
-    }
-
-    pub async fn render_to_string(
-        &self,
-        component_id: &str,
-        props: Option<&str>,
-    ) -> Result<String, RariError> {
-        self.render_to_string_with_context(component_id, props, None).await
-    }
-
-    pub async fn render_to_string_with_context(
-        &self,
-        component_id: &str,
-        props: Option<&str>,
-        request_context: Option<Arc<RequestContext>>,
-    ) -> Result<String, RariError> {
-        self.resource_tracker.increment_active_renders();
-        let result =
-            self.internal_render_to_string_with_context(component_id, props, request_context).await;
-        self.resource_tracker.decrement_active_renders();
-        result
-    }
-
-    async fn internal_render_to_string_with_context(
-        &self,
-        component_id: &str,
-        props: Option<&str>,
-        _request_context: Option<Arc<RequestContext>>,
-    ) -> Result<String, RariError> {
-        self.internal_render_to_string(component_id, props).await
-    }
-
-    #[expect(clippy::too_many_lines)]
-    async fn internal_render_to_string(
-        &self,
-        component_id: &str,
-        props: Option<&str>,
-    ) -> Result<String, RariError> {
-        if !self.initialized {
-            return Err(RariError::internal("RSC renderer not initialized"));
-        }
-
-        if self.is_client_reference(component_id).await {
-            return Self::handle_client_reference(component_id, props).await;
-        }
-
-        let is_app_router_component = component_id.starts_with("app/");
-
-        if !is_app_router_component {
-            let component_found = self.component_exists(component_id);
-            if !component_found {
-                return Err(RariError::not_found(format!("Component not found: {component_id}")));
-            }
-        }
-
-        let clear_environment_script = {
-            let cache_key = format!("clear_env_{component_id}");
-            if let Some(cached) = self.get_cached_script(&cache_key) {
-                cached
-            } else {
-                let script = RscJsLoader::create_component_environment_setup(component_id);
-                self.cache_script(cache_key, script.clone());
-                script
-            }
-        };
-
-        let server_function_resolver_script = {
-            let cache_key = "server_function_resolver".to_string();
-            if let Some(cached) = self.get_cached_script(&cache_key) {
-                cached
-            } else {
-                let script = SERVER_FUNCTION_RESOLVER.to_string();
-                self.cache_script(cache_key, script.clone());
-                script
-            }
-        };
-
-        let isolation_init_script = {
-            let cache_key = format!("isolation_init_{component_id}");
-            if let Some(cached) = self.get_cached_script(&cache_key) {
-                cached
-            } else {
-                let script = RscJsLoader::create_isolation_init_script(component_id);
-                self.cache_script(cache_key, script.clone());
-                script
-            }
-        };
-
-        let setup_scripts = vec![
-            ("clear_environment", clear_environment_script),
-            ("server_function_resolver", server_function_resolver_script),
-            ("isolation_init", isolation_init_script),
-        ];
-
-        self.execute_batched_scripts(setup_scripts).await?;
-
-        let resolve_server_functions_script = resolve_server_functions_for_component(component_id);
-
-        self.execute_script_with_timeout(
-            format!("resolve_server_functions_{component_id}.js"),
-            resolve_server_functions_script,
-        )
-        .await?;
-
-        let component_hash = rsc::hash_string(component_id);
-        let props_json = props.filter(|p| !p.trim().is_empty()).unwrap_or("{}");
-
-        let render_script =
-            RscJsLoader::load_component_render_with_data(component_id, &component_hash, props_json)
-                .map_err(|e| {
-                    RariError::js_execution(format!("Failed to load component render script: {e}"))
-                })?;
-
-        self.execute_script_with_timeout(format!("render_html_{component_id}.ts"), render_script)
-            .await?;
-
-        let html_extraction_script = {
-            let cache_key = format!("extract_html_{component_id}");
-            if let Some(cached) = self.get_cached_script(&cache_key) {
-                cached
-            } else {
-                let script = RscJsLoader::create_html_extraction_script(component_id);
-                self.cache_script(cache_key, script.clone());
-                script
-            }
-        };
-
-        let extraction_result = self
-            .execute_script_with_timeout(
-                format!("extract_html_{component_id}.js"),
-                html_extraction_script,
-            )
-            .await;
-
-        match extraction_result {
-            Ok(value) => {
-                let html =
-                    value.get("html").and_then(|h| h.as_str()).unwrap_or_default().to_string();
-
-                if html == "<div></div>" || html.trim() == "" || html == "<div/>" {
-                    return Ok(format!(
-                        r"<div data-component-id='{}' data-diagnostic='true'>
-                            <h2>Component: {}</h2>
-                            <p>This component rendered with no content.</p>
-                            <p>This may indicate the component doesn't return JSX or has a rendering issue.</p>
-                            <p>Server time: {}</p>
-                        </div>",
-                        component_id,
-                        component_id,
-                        SystemTime::now()
-                            .duration_since(UNIX_EPOCH)
-                            .map(|d| d.as_secs())
-                            .unwrap_or(0)
-                    ));
-                }
-
-                Ok(html)
-            }
-            Err(e) => Ok(format!(
-                r"<div>
-                        <h2>Error Rendering {}</h2>
-                        <p>There was an error rendering this component: {}</p>
-                        <p>Server time: {}</p>
-                    </div>",
-                component_id,
-                e,
-                SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
-            )),
-        }
-    }
-
-    fn handle_client_reference(
-        component_id: &str,
-        _props: Option<&str>,
-    ) -> impl Future<Output = Result<String, RariError>> {
-        let encoded_id = urlencoding::encode(component_id);
-        future::ready(Ok(format!(r"<!-- rari:client-component-ref:{encoded_id} -->")))
     }
 
     pub async fn ensure_component_loaded(&self, component_id: &str) -> Result<(), RariError> {
@@ -924,11 +558,6 @@ globalThis['~errors'].batch.push({{
             })?;
             (component.transformed_source.clone(), component.dependencies.clone())
         };
-
-        let isolation_script = RscJsLoader::create_isolation_init_script(component_id);
-        self.runtime
-            .broadcast_script(&format!("isolation_{component_id}.js"), &isolation_script)
-            .await?;
 
         let timestamp =
             SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();

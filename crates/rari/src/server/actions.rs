@@ -710,7 +710,7 @@ async fn handle_server_action_at_path(
     };
 
     let mut value = match leased
-        .execute_script("run_server_action".to_string(), ACTION_CALL_SCRIPT.to_string())
+        .execute_script_in_request("run_server_action".to_string(), ACTION_CALL_SCRIPT.to_string())
         .await
     {
         Ok(value) => value,
@@ -741,6 +741,16 @@ async fn handle_server_action_at_path(
     };
 
     apply_revalidations(&state, &request_context.revalidations(), Some(leased.runtime())).await;
+
+    if !is_document_form_post && is_failed_action_result(&value) {
+        let _ = leased.release().await;
+        tracing::error!("Server action failed: {}", value);
+        return Ok(rpc_action_error_response(
+            &RariError::internal("Server action failed"),
+            state.config.is_development(),
+            Some(&request_context.pending_cookies),
+        ));
+    }
 
     let redirect_config = state.config.redirect_config();
     if is_document_form_post {

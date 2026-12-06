@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import { stripTypeScriptTypes } from 'node:module'
+import { createRequire, stripTypeScriptTypes } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
@@ -15,12 +15,18 @@ interface Reader {
 interface Destination {
   write: (chunk: Uint8Array | string) => boolean
   end: () => void
+  flush: () => void
   destroy: (error?: unknown) => void
+}
+
+interface ChunkSource {
+  getReader: () => Reader
+  atFlushBoundary: () => boolean
 }
 
 interface ChunkPipe {
   destination: Destination
-  source: { getReader: () => Reader }
+  source: ChunkSource
 }
 
 interface FizzCallbacks {
@@ -34,7 +40,7 @@ type RenderHtml = (
   element: unknown,
   onError: (error: unknown) => void,
   waitForAll?: boolean,
-) => Promise<{ source: { getReader: () => Reader } }>
+) => Promise<{ source: ChunkSource; allReady: Promise<void> }>
 
 const source = stripTypeScriptTypes(
   fs.readFileSync(
@@ -46,6 +52,10 @@ const source = stripTypeScriptTypes(
   ),
 )
 
+const requireFromRari = createRequire(
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../packages/rari/package.json'),
+)
+
 function isCreatePipe(value: unknown): value is CreatePipe {
   return typeof value === 'function'
 }
@@ -54,11 +64,13 @@ function isRenderHtml(value: unknown): value is RenderHtml {
   return typeof value === 'function'
 }
 
-function load(fizz?: (callbacks: Readonly<FizzCallbacks>) => void) {
+function load(fizz?: ((callbacks: Readonly<FizzCallbacks>) => void) | 'react') {
   const sandbox: Record<string, unknown> = { console, Promise, TextEncoder }
   sandbox.g = sandbox
   const piped: Readonly<Destination>[] = []
-  if (fizz) {
+  if (fizz === 'react') {
+    sandbox['~reactServer'] = requireFromRari('react-dom/server.node')
+  } else if (fizz) {
     sandbox['~reactServer'] = {
       renderToPipeableStream: (_element: unknown, callbacks: Readonly<FizzCallbacks>) => {
         queueMicrotask(() => {
@@ -189,6 +201,78 @@ describe('rariCreateChunkPipe', () => {
 
     expect(reasons).toEqual(['client left'])
     expect(await reader.read()).toEqual({ done: true })
+  })
+})
+
+describe('atFlushBoundary', () => {
+  it('holds only once React has flushed and every byte has been read', async () => {
+    const { createPipe } = load()
+    const { destination, source: chunks } = createPipe(() => {})
+    const reader = chunks.getReader()
+    expect(chunks.atFlushBoundary()).toBe(false)
+
+    destination.write('<div>')
+    destination.flush()
+    expect(chunks.atFlushBoundary()).toBe(false)
+
+    await reader.read()
+    expect(chunks.atFlushBoundary()).toBe(true)
+
+    destination.write('<p>')
+    expect(chunks.atFlushBoundary()).toBe(false)
+  })
+
+  it('only marks points between complete markup when React streams a boundary', async () => {
+    const React = requireFromRari('react') as typeof import('react') // oxlint-disable-line typescript/no-unsafe-type-assertion
+    let resolveData: (value: string) => void = () => {}
+    const data = new Promise<string>(resolve => {
+      resolveData = resolve
+    })
+    function Slow() {
+      return React.createElement('p', null, React.use(data))
+    }
+    const element = React.createElement(
+      'html',
+      null,
+      React.createElement('head', null),
+      React.createElement(
+        'body',
+        null,
+        React.createElement('main', null, 'shell'),
+        React.createElement(
+          React.Suspense,
+          { fallback: React.createElement('span', null, 'loading') },
+          React.createElement(Slow),
+        ),
+      ),
+    )
+
+    const { renderHtml } = load('react')
+    const { source: chunks } = await renderHtml(element, () => {})
+    const reader = chunks.getReader()
+    const boundaries: string[] = []
+    let html = ''
+    let resolved = false
+    for (;;) {
+      const result = await reader.read()
+      if (result.done) break
+      html += new TextDecoder().decode(result.value)
+      if (chunks.atFlushBoundary()) boundaries.push(html)
+      if (!resolved) {
+        resolved = true
+        setTimeout(() => {
+          resolveData('late')
+        }, 0)
+      }
+    }
+
+    expect(html).toContain('late')
+    expect(boundaries.length).toBeGreaterThanOrEqual(2)
+    for (const prefix of boundaries) {
+      expect(prefix.endsWith('>')).toBe(true)
+      expect(prefix.split('<script').length).toBe(prefix.split('</script>').length)
+      expect(prefix.split('<template').length).toBe(prefix.split('</template>').length)
+    }
   })
 })
 

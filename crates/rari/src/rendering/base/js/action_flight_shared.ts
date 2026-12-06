@@ -1,10 +1,3 @@
-async function readStreamToLastRscBinary(source: Readonly<RariChunkSource>): Promise<Uint8Array> {
-  const rari = (g['~rari'] ??= {})
-  const bytes = await readChunksToUint8Array(source)
-  rari.lastRscBinary = bytes
-  return bytes
-}
-
 async function encodeActionFlightResponse(
   actionResult: unknown,
   refreshElement?: unknown,
@@ -30,7 +23,7 @@ async function encodeActionFlightResponse(
     },
   })
 
-  return readStreamToLastRscBinary(source)
+  return readChunksToUint8Array(source)
 }
 
 function isObjectResult(result: unknown): result is Readonly<Record<string, unknown>> {

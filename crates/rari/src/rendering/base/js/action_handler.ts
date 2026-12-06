@@ -82,19 +82,24 @@ async function handleReplyActionMode(
   serverManifest: ServerManifest,
   call: Readonly<ServerActionCall>,
 ): Promise<Record<string, unknown>> {
-  const body = takeActionBody()
-  const decoded =
-    call.mode === 'reply-multipart'
-      ? await flightServer.decodeReply(
-          await actionBodyFormData(call.contentType, body),
-          serverManifest,
-        )
-      : await flightServer.decodeReply(new TextDecoder().decode(body), serverManifest)
+  try {
+    const body = takeActionBody()
+    const decoded =
+      call.mode === 'reply-multipart'
+        ? await flightServer.decodeReply(
+            await actionBodyFormData(call.contentType, body),
+            serverManifest,
+          )
+        : await flightServer.decodeReply(new TextDecoder().decode(body), serverManifest)
 
-  const args: readonly unknown[] = Array.isArray(decoded) ? decoded : [decoded]
-  const actionFn = resolveActionFn(call.actionId, serverManifest)
-  const result = await actionFn(...args)
-  return stashRpcActionResult(result)
+    const args: readonly unknown[] = Array.isArray(decoded) ? decoded : [decoded]
+    const actionFn = resolveActionFn(call.actionId, serverManifest)
+    return stashRpcActionResult(await actionFn(...args))
+  } catch (error: unknown) {
+    const rejected = Promise.reject(error instanceof Error ? error : new Error(String(error)))
+    rejected.catch(() => {})
+    return stashRpcActionResult(rejected)
+  }
 }
 
 function takeActionCall(): ServerActionCall {
@@ -108,6 +113,7 @@ async function runServerAction(): Promise<Record<string, unknown>> {
     const call = takeActionCall()
     const rari = g['~rari']
     if (rari) {
+      delete rari.pendingActionResult
       rari.isActionRefreshCompose = undefined
       rari.actionRefreshElement = undefined
       rari.actionRefreshSearch = undefined

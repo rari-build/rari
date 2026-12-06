@@ -278,8 +278,6 @@ async fn handle_invalidate(
                 registry.mark_module_stale(&component_id);
             }
 
-            renderer.clear_component_cache(&component_id);
-
             if let Err(e) = renderer.runtime.clear_module_loader_caches(&component_id).await {
                 tracing::error!("Failed to clear module loader caches for {}: {}", component_id, e);
             }

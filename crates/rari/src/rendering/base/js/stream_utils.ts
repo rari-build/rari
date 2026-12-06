@@ -8,11 +8,13 @@ interface RariChunkReader {
 
 interface RariChunkSource {
   getReader: () => RariChunkReader
+  atFlushBoundary: () => boolean
 }
 
 interface RariPipeDestination {
   write: (chunk: Uint8Array | string) => boolean
   end: () => void
+  flush: () => void
   destroy: (error?: unknown) => void
   on: () => RariPipeDestination
 }
@@ -24,6 +26,7 @@ function rariCreateChunkPipe(onCancel: (reason: unknown) => void): {
   const encoder = new TextEncoder()
   const queue: Uint8Array[] = []
   let ended = false
+  let flushed = false
   let failure: { error: unknown } | null = null
   const waiting: PromiseWithResolvers<RariChunkReadResult>[] = []
 
@@ -54,10 +57,14 @@ function rariCreateChunkPipe(onCancel: (reason: unknown) => void): {
   const destination: RariPipeDestination = {
     write(chunk) {
       if (!ended) {
+        flushed = false
         queue.push(typeof chunk === 'string' ? encoder.encode(chunk) : chunk)
         settle()
       }
       return true
+    },
+    flush() {
+      flushed = true
     },
     end() {
       ended = true
@@ -97,7 +104,13 @@ function rariCreateChunkPipe(onCancel: (reason: unknown) => void): {
     releaseLock() {},
   }
 
-  return { destination, source: { getReader: () => reader } }
+  return {
+    destination,
+    source: {
+      getReader: () => reader,
+      atFlushBoundary: () => flushed && queue.length === 0,
+    },
+  }
 }
 
 function rariRenderFlightChunks(

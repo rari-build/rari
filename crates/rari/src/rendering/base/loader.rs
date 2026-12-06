@@ -1,5 +1,3 @@
-use cow_utils::CowUtils;
-
 #[non_exhaustive]
 pub struct RscJsLoader;
 
@@ -18,74 +16,6 @@ fn create_js_wrapper(js_code: &str) -> String {
 }
 
 impl RscJsLoader {
-    pub fn load_component_render_with_data(
-        component_id: &str,
-        component_hash: &str,
-        props_json: &str,
-    ) -> Result<String, &'static str> {
-        let template = include_str!("js/component_render.ts");
-        let props_literal =
-            serde_json::to_string(props_json).map_err(|_| "Failed to encode component props")?;
-        let script = template
-            .cow_replace("{component_id}", component_id)
-            .cow_replace("{component_hash}", component_hash)
-            .cow_replace("{ props_json }", &format!("JSON.parse({props_literal})"))
-            .into_owned();
-        Ok(script)
-    }
-
-    pub fn create_component_environment_setup(component_id: &str) -> String {
-        let setup_code = format!(
-            r#"
-            if (!globalThis['~render']) globalThis['~render'] = {{}};
-            globalThis['~render'].currentComponent = "{component_id}";
-
-            return {{
-                componentId: "{component_id}",
-                environmentSetup: true,
-                timestamp: Date.now(),
-                source: 'component_specific_setup'
-            }};
-            "#
-        );
-
-        create_js_wrapper(&setup_code)
-    }
-
-    pub fn create_stub_via_js_function(component_id: &str, stub_type: &StubType) -> String {
-        let function_name = match stub_type {
-            StubType::Component => "createComponentStub",
-            StubType::Loader => "createLoaderStub",
-        };
-
-        format!(
-            r"
-            (function() {{
-                if (typeof globalThis.RscModuleManager?.stubs?.{} === 'function') {{
-                    return globalThis.RscModuleManager.stubs.{}('{}');
-                }} else if (typeof globalThis.{} === 'function') {{
-                    return globalThis.{}('{}');
-                }} else {{
-                    throw new Error('Stub creation function {} not available - RSC modules extension may not be loaded');
-                }}
-            }})()
-            ",
-            match stub_type {
-                StubType::Component => "component",
-                StubType::Loader => "loader",
-            },
-            match stub_type {
-                StubType::Component => "component",
-                StubType::Loader => "loader",
-            },
-            component_id,
-            function_name,
-            function_name,
-            component_id,
-            function_name
-        )
-    }
-
     #[expect(clippy::too_many_lines)]
     pub fn create_module_operation_script(
         component_id: &str,
@@ -304,32 +234,6 @@ impl RscJsLoader {
         }
     }
 
-    pub fn create_html_extraction_script(component_id: &str) -> String {
-        let extraction_code = format!(
-            r#"
-            if (typeof globalThis['~render']?.lastResult === 'undefined') {{
-                return {{
-                    error: true,
-                    message: "No rendered HTML available. The component may have suspended.",
-                    html: "<div><h2>Component: {component_id}</h2><p>Component suspended or failed to render</p></div>"
-                }};
-            }}
-
-            const extractedHtml = globalThis['~render']?.lastResult && globalThis['~render'].lastResult.html
-                ? globalThis['~render'].lastResult.html
-                : "<div><h2>{component_id}</h2><p>Failed to extract HTML content</p></div>";
-
-            return {{
-                success: true,
-                html: extractedHtml,
-                debug: {{ component_id: "{component_id}", extractedLength: extractedHtml.length }}
-            }};
-            "#
-        );
-
-        create_js_wrapper(&extraction_code)
-    }
-
     pub fn create_component_verification_script(
         component_id: &str,
         hashed_component_id: &str,
@@ -378,35 +282,6 @@ impl RscJsLoader {
 
         create_js_wrapper(&verification_code)
     }
-
-    pub fn create_module_loader_check_script() -> String {
-        r"
-        (function() {
-            return globalThis.RariModuleLoader ? true : false;
-        })()
-        "
-        .to_string()
-    }
-
-    pub fn create_isolation_init_script(component_id: &str) -> String {
-        format!(
-            r#"
-            (function() {{
-                if (!globalThis['~render']) globalThis['~render'] = {{}};
-                globalThis['~render'].currentComponent = "{component_id}";
-
-                return true;
-            }})();
-            "#
-        )
-    }
-}
-
-#[derive(Debug, Clone)]
-#[non_exhaustive]
-pub enum StubType {
-    Component,
-    Loader,
 }
 
 #[derive(Debug, Clone)]
@@ -415,18 +290,4 @@ pub enum RscModuleOperation {
     Load { module_specifier: String },
     PostRegister,
     Register { dependencies_json: String },
-}
-
-#[cfg(test)]
-mod tests {
-    use super::RscJsLoader;
-
-    #[test]
-    fn component_render_parses_the_props_as_json() -> Result<(), &'static str> {
-        let script =
-            RscJsLoader::load_component_render_with_data("Card", "h1", r#"{"__proto__":{"a":1}}"#)?;
-        assert!(script.contains(r#"const props = JSON.parse("{\"__proto__\":{\"a\":1}}")"#));
-        assert!(!script.contains("props_json"));
-        Ok(())
-    }
 }

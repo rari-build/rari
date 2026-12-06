@@ -140,7 +140,7 @@ pub trait JsRuntimeInterface: Send + Sync {
         script_name: String,
         script_code: String,
         stream: Option<RequestStream>,
-        timeout: Duration,
+        timeout: Option<Duration>,
     ) -> Pin<Box<dyn Future<Output = Result<Value, RariError>> + Send>> {
         let _ = (request_context, script_name, script_code, stream, timeout);
         Box::pin(async {

@@ -55,6 +55,41 @@ test.describe('Server action values', () => {
     await expect(page.locator('[data-testid="render-id"]')).toHaveText(renderId ?? '')
   })
 
+  test('an action that throws rejects on the client', async ({ page }) => {
+    await page.goto('/action-values')
+    await page.click('[data-testid="throw-error"]')
+    await expect(page.locator('[data-testid="thrown-result"]')).toHaveText('rejected', {
+      timeout: 15_000,
+    })
+  })
+
+  test('an action slower than the render timeout still resolves', async ({ page }) => {
+    test.setTimeout(30_000)
+    await page.goto('/action-values')
+    await page.click('[data-testid="slow-action"]')
+    await expect(page.locator('[data-testid="slow-result"]')).toHaveText('slept 6000', {
+      timeout: 20_000,
+    })
+  })
+
+  test('an unknown action id fails instead of resolving to undefined', async ({ page }) => {
+    await page.goto('/action-values')
+    const origin = new URL(page.url()).origin
+    for (const actionId of ['missing/module#action', 'app/action-values/page#default']) {
+      const response = await page.request.post('/action-values', {
+        headers: {
+          'Origin': origin,
+          'Content-Type': 'text/plain;charset=UTF-8',
+          'rsc-action-id': actionId,
+        },
+        data: '[]',
+      })
+      const body = await response.text()
+      expect(body).not.toContain('"$undefined"')
+      expect(body).toMatch(/^1:E/m)
+    }
+  })
+
   for (const kind of ['path', 'tag']) {
     test(`revalidate${kind === 'path' ? 'Path' : 'Tag'} in an action clears another page's cached response`, async ({
       page,

@@ -54,6 +54,16 @@ impl LeasedRequestRuntime {
         }
     }
 
+    pub async fn execute_script_in_request(
+        &self,
+        script_name: String,
+        script_code: String,
+    ) -> Result<Value, RariError> {
+        self.runtime
+            .execute_script_in_request(Arc::clone(&self.ctx), script_name, script_code, None, None)
+            .await
+    }
+
     pub async fn release(mut self) -> Result<(), RariError> {
         self.released = true;
         let cleanup = time::timeout(

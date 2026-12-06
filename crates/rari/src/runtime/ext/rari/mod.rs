@@ -12,7 +12,6 @@ extension!(
         dir "src/runtime/ext/rari",
         "core/rari.ts",
         "http/api_handler.ts",
-        "rsc/client_registry.ts",
         "react/component_loader.ts",
         "react/vendor_loaders.ts",
         "http/cookies.ts",
@@ -21,7 +20,6 @@ extension!(
         "react/metadata_collector.ts",
         "react/metadata_head.ts",
         "rsc/rsc_modules.ts",
-        "rsc/server_functions.ts"
     ],
     lazy_loaded_esm = [
         dir "src/runtime/ext/rari",
@@ -35,7 +33,6 @@ extension!(
         "react/vendor/react-dom.js",
         "react/vendor/react-server-dom-webpack-client.js",
         "react/vendor/react-server-dom-webpack-server.js",
-        "react/vendor/index.js",
     ],
 );
 

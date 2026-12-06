@@ -28,7 +28,7 @@ use types::{FallbackHtmlCache, ServerState};
 use crate::{
     RscHtmlRenderer, RscRenderer,
     error::RariError,
-    rendering::{base::ResourceLimits, layout::LayoutRenderer},
+    rendering::layout::LayoutRenderer,
     runtime::JsExecutionRuntime,
     server::{
         actions::{handle_page_server_action, handle_server_action},
@@ -114,19 +114,13 @@ impl Server {
 
         Self::log_cache_layer_budgets(&config);
 
-        let resource_limits = ResourceLimits {
-            max_script_execution_time_ms: config.rsc.script_execution_timeout_ms,
-            ..ResourceLimits::default()
-        };
-
         let env_vars: rustc_hash::FxHashMap<String, String> = env::vars().collect();
         let js_runtime = Arc::new(JsExecutionRuntime::with_pool_size(
             Some(env_vars),
             config.server.js_pool_size,
         ));
         js_runtime.set_setup_mode(true);
-        let mut renderer =
-            RscRenderer::with_resource_limits(Arc::clone(&js_runtime), resource_limits);
+        let mut renderer = RscRenderer::new(Arc::clone(&js_runtime));
         renderer.initialize().await?;
 
         let inject_image_size_config = config.images.runtime_size_config_inject_script();

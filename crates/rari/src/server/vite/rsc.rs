@@ -290,9 +290,6 @@ pub async fn reload_component_from_dist(
         }
 
         if is_esm {
-            renderer.clear_component_cache(&component_id);
-            renderer.clear_script_cache();
-
             let dependencies = extract_dependencies(&dist_code);
 
             {
@@ -356,8 +353,6 @@ pub async fn immediate_component_reregistration(
         let renderer = Arc::clone(&state.renderer);
         let component_name = component_name.to_string();
         run_with_renderer_result(renderer, move |mut renderer| async move {
-            renderer.clear_script_cache();
-
             if let Err(e) = renderer.clear_component_module_cache(&component_name).await {
                 tracing::error!(
                     "Failed to clear component module cache for {}: {}",

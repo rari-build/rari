@@ -360,8 +360,6 @@ declare module 'ext:rari/react/component_loader.ts' {}
 declare module 'ext:rari/react/metadata_collector.ts' {}
 declare module 'ext:rari/react/metadata_head.ts' {}
 declare module 'ext:rari/rsc/rsc_modules.ts' {}
-declare module 'ext:rari/rsc/server_functions.ts' {}
-declare module 'ext:rari/rsc/client_registry.ts' {}
 
 declare module 'ext:rari/react/vendor_loaders.ts' {
   export function loadFullReactVendors(): boolean

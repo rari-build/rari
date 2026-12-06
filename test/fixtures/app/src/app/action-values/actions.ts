@@ -41,3 +41,15 @@ export async function setActionValuesCookie(): Promise<void> {
 }
 
 export async function doNothing(): Promise<void> {}
+
+// oxlint-disable-next-line typescript/require-await server actions must be async
+export async function throwActionError(): Promise<void> {
+  throw new Error('action failed on purpose')
+}
+
+export async function slowAction(ms: number): Promise<string> {
+  await new Promise<void>(resolve => {
+    setTimeout(resolve, ms)
+  })
+  return `slept ${ms}`
+}

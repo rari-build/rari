@@ -7,8 +7,6 @@ export interface RegisterResult {
   exportCount: number
 }
 
-const EXPORT_FUNCTION_REGEX = /^export\s+(?:async\s+)?function\s+(\w+)/gm
-
 const rsc = (g['~rsc'] ??= {})
 rsc.modules ??= {}
 const rari = (g['~rari'] ??= {})
@@ -223,97 +221,10 @@ g.registerModule = function registerModule(
   return { success: true, exportCount }
 }
 
-g.discoverModuleExports = function discoverModuleExports(code: string): string[] {
-  const exportRegex = EXPORT_FUNCTION_REGEX
-  const exports: string[] = []
-
-  const matches = code.matchAll(exportRegex)
-
-  for (const match of matches) {
-    if (match[1]) exports.push(match[1])
-  }
-
-  return exports
-}
-
 g.getServerFunction = function getServerFunction(
   name: string,
 ): ((...args: readonly any[]) => any) | null {
   return resolveServerFunctionExport(name)
-}
-
-g.createServerFunctionPromise = async function createServerFunctionPromise(
-  functionName: string,
-  args: readonly unknown[] = [],
-): Promise<unknown> {
-  let argsJson = 'unknown'
-  let promise: Promise<unknown> & { toString?: () => string }
-  try {
-    argsJson = JSON.stringify(args)
-
-    const serverFunction = g.getServerFunction?.(functionName)
-    if (!serverFunction) {
-      const error = new Error(`Server function '${functionName}' not found`)
-      promise = Promise.reject(error)
-      promise.toString = () => `ServerFunctionPromise(${functionName}(${argsJson}))`
-      return await promise
-    }
-
-    const result = serverFunction(...args)
-    promise = Promise.resolve(result)
-  } catch (error) {
-    promise = Promise.reject(error instanceof Error ? error : new Error(String(error)))
-  }
-
-  promise.toString = () => `ServerFunctionPromise(${functionName}(${argsJson}))`
-
-  return promise
-}
-
-g.createLoaderStub = function createLoaderStub(componentId: string): string {
-  return `
-// Auto-generated loader stub for ${componentId}
-
-if (typeof globalThis.registerModule === 'function') {
-    globalThis.registerModule({}, '${componentId}');
-}
-
-if (typeof globalThis['~rsc'] === 'undefined') {
-    globalThis['~rsc'] = {};
-}
-
-if (typeof globalThis['~rsc'].modules === 'undefined') {
-    globalThis['~rsc'].modules = {};
-}
-
-globalThis['~rsc'].modules['${componentId}'] = {};
-
-export default {};
-`
-}
-
-g.createComponentStub = function createComponentStub(componentName: string): string {
-  return `
-// Auto-generated stub for component: ${componentName}
-
-const moduleExports = {};
-
-if (typeof globalThis.registerModule === 'function') {
-    globalThis.registerModule(moduleExports, '${componentName}');
-}
-
-if (typeof globalThis['~rsc'] === 'undefined') {
-    globalThis['~rsc'] = {};
-}
-
-if (typeof globalThis['~rsc'].modules === 'undefined') {
-    globalThis['~rsc'].modules = {};
-}
-
-globalThis['~rsc'].modules['${componentName}'] = moduleExports;
-
-export default moduleExports;
-`
 }
 
 function deleteGlobalIfPresent(key: string): boolean {
@@ -355,19 +266,6 @@ function clearManifestStoresForComponent(componentId: string): boolean {
   return hadManifest
 }
 
-function clearRegisteredServerFunctionsForComponent(componentId: string): boolean {
-  const registered = ensureRariManifestStores().registeredServerFunctions
-  if (registered == null) return false
-
-  let deleted = false
-  for (const key of registered) {
-    if (!keyBelongsToComponent(key, componentId)) continue
-    registered.delete(key)
-    deleted = true
-  }
-  return deleted
-}
-
 function clearHmrComponent(componentId: string): { success: boolean; deleted: boolean } {
   let deleted = deleteGlobalIfPresent(componentId)
 
@@ -381,7 +279,6 @@ function clearHmrComponent(componentId: string): { success: boolean; deleted: bo
   }
 
   if (clearManifestStoresForComponent(componentId)) deleted = true
-  if (clearRegisteredServerFunctionsForComponent(componentId)) deleted = true
 
   if (rsc.modules?.[componentId] != null) {
     delete rsc.modules[componentId]
@@ -397,17 +294,5 @@ rariStore.clearHmrComponent = clearHmrComponent
 g.RscModuleManager = {
   register: g.registerModule,
   getFunction: g.getServerFunction,
-  createPromise: g.createServerFunctionPromise,
-  discoverExports: g.discoverModuleExports,
   unregister: clearHmrComponent,
-  stubs: {
-    loader: g.createLoaderStub,
-    component: g.createComponentStub,
-  },
-}
-
-export const rscModulesInitialization = {
-  initialized: true,
-  timestamp: Date.now(),
-  extension: 'rsc_modules',
 }

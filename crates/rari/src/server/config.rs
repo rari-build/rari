@@ -483,18 +483,6 @@ impl Default for LoadingConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct RscConfig {
-    pub script_execution_timeout_ms: u64,
-}
-
-impl Default for RscConfig {
-    fn default() -> Self {
-        Self { script_execution_timeout_ms: 3000 }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[non_exhaustive]
 pub struct Config {
@@ -502,7 +490,6 @@ pub struct Config {
     pub server: ServerConfig,
     pub vite: ViteConfig,
     pub static_files: StaticConfig,
-    pub rsc: RscConfig,
     pub rsc_html: RscHtmlConfig,
     pub caching: CacheControlConfig,
     pub loading: LoadingConfig,
@@ -582,7 +569,6 @@ impl Config {
                 host: default_config.server.host.clone(),
                 ..default_config.vite
             },
-            rsc: default_config.rsc,
             rsc_html: default_config.rsc_html,
             caching: CacheControlConfig {
                 server_components: Self::server_components_cache_control_for_mode(mode),
@@ -637,11 +623,6 @@ impl Config {
 
         if let Ok(dist_dir) = env::var("RARI_DIST_DIR") {
             config.static_files.prod_public_dir = PathBuf::from(dist_dir);
-        }
-
-        if let Ok(timeout_str) = env::var("RARI_SCRIPT_EXECUTION_TIMEOUT_MS") {
-            config.rsc.script_execution_timeout_ms =
-                timeout_str.parse().map_err(|_| ConfigError::Timeout(timeout_str.clone()))?;
         }
 
         if let Ok(rsc_html_cache_template_str) = env::var("RARI_RSC_HTML_CACHE_TEMPLATE") {
@@ -1157,8 +1138,6 @@ pub enum ConfigError {
     Port(String),
     #[error("Invalid Vite port: {0}")]
     VitePort(String),
-    #[error("Invalid timeout: {0}")]
-    Timeout(String),
     #[error("Invalid config value for {0}")]
     Config(String),
 }
