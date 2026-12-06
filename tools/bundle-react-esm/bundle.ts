@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'rolldown'
 import { patchBrowserClientForFormActions } from '../../packages/rari/src/shared/patch-flight-browser-client.ts'
 import { isRecord } from '../../packages/rari/src/shared/utils/type-guards.ts'
+import { patchFizzNodeForRari } from './patch-fizz-node.ts'
 import { assertExternalsRewritten, rewriteExternalRequires } from './rewrite-external-requires.ts'
 
 const require = createRequire(import.meta.url)
@@ -66,6 +67,10 @@ const loadCrypto = core.createLazyLoader('node:crypto');
 const loadStream = core.createLazyLoader('node:stream');
 
 export const TextEncoder = globalThis.TextEncoder;
+
+export function byteLengthUtf8(string) {
+  return core.byteLength(string);
+}
 
 export const AsyncLocalStorage =
   globalThis['~rari']?.requestStorage?.constructor ?? loadAsyncHooks().AsyncLocalStorage;
@@ -334,6 +339,7 @@ const entries: BundleEntry[] = [
   {
     name: 'react-dom-server-node',
     cjsFile: resolveReactCjs('react-dom', 'react-dom-server.node'),
+    patchCjsSource: patchFizzNodeForRari,
     namedExports: ['renderToPipeableStream', 'renderToReadableStream', 'version'],
     externals: {
       'react': 'ext:rari/react/vendor/react.js',
