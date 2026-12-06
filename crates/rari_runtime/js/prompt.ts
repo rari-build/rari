@@ -42,32 +42,31 @@ function prompt(message: string = 'Prompt', defaultValue?: string): string | nul
   core.print(`${formattedMessage}${hint}`, false)
 
   const answer = readLineFromStdinSync()
+  if (answer === null) return null
   return answer.length === 0 ? defaultValue : answer
 }
 
-function readLineFromStdinSync() {
-  const c = new Uint8Array(1)
-  const buf: number[] = []
+const byte = new Uint8Array(1)
 
-  for (;;) {
-    const n = stdin.readSync(c)
-    if (n === null || n === 0) {
-      break
-    }
-    if (c[0] === CR) {
-      const n = stdin.readSync(c)
-      if (c[0] === LF) {
-        break
-      }
+function readByte(): number | null {
+  const n = stdin.readSync(byte)
+  return n === null || n === 0 ? null : byte[0]
+}
+
+function readLineFromStdinSync(): string | null {
+  const buf: number[] = []
+  let next = readByte()
+  if (next === null) return null
+
+  while (next !== null && next !== LF) {
+    if (next === CR) {
+      next = readByte()
+      if (next === LF) break
       ArrayPrototypePush(buf, CR)
-      if (n === null || n === 0) {
-        break
-      }
+      continue
     }
-    if (c[0] === LF) {
-      break
-    }
-    ArrayPrototypePush(buf, c[0])
+    ArrayPrototypePush(buf, next)
+    next = readByte()
   }
   return core.decode(new Uint8Array(buf))
 }
