@@ -60,7 +60,7 @@ test.describe('Server action values', () => {
       page,
     }) => {
       const targetRenderId = async () => {
-        await page.goto('/action-values/target')
+        await page.goto('/action-values/other')
         return page.locator('[data-testid="target-render-id"]').textContent()
       }
 

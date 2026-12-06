@@ -28,7 +28,7 @@ export async function revalidateActionValues(): Promise<void> {
 }
 
 export async function revalidateTargetPath(): Promise<void> {
-  await revalidatePath('/action-values/target')
+  await revalidatePath('/action-values/other')
 }
 
 export async function revalidateTargetTag(): Promise<void> {

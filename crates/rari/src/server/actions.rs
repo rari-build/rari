@@ -1687,5 +1687,9 @@ mod tests {
         assert!(ACTION_SCRIPT.contains(".runServerAction = runServerAction"));
         assert!(ACTION_SCRIPT.contains(".encodeActionFlight = encodeActionFlight"));
         assert!(!ACTION_SCRIPT.contains("validateActionArgs"));
+        assert!(
+            !ACTION_SCRIPT.contains("?.capturedElement"),
+            "the action response must only carry the refresh this action composed"
+        );
     }
 }

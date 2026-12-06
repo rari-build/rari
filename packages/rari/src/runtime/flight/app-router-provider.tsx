@@ -1081,6 +1081,7 @@ export function AppRouterProvider({
     }
 
     const handleRscInvalidate = async () => {
+      actionRefreshGenerationRef.current += 1
       try {
         const applied = await refetchAndCacheIfCurrent()
         if (!applied) return
