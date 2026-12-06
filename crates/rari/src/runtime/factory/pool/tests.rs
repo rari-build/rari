@@ -448,6 +448,7 @@ fn healthy_count_tracks_marks() {
 
 struct BroadcastingRuntime {
     fail_next: Arc<AtomicBool>,
+    fail_clear: bool,
 }
 
 impl JsRuntimeInterface for BroadcastingRuntime {
@@ -545,7 +546,14 @@ impl JsRuntimeInterface for BroadcastingRuntime {
         &self,
         _expected_context: Arc<RequestContext>,
     ) -> Pin<Box<dyn Future<Output = Result<(), RariError>> + Send>> {
-        Box::pin(async move { Ok(()) })
+        let fail = self.fail_clear;
+        Box::pin(async move {
+            if fail {
+                Err(RariError::js_runtime("simulated clear failure".to_string()))
+            } else {
+                Ok(())
+            }
+        })
     }
 
     fn execute_script_for_streaming(
@@ -595,12 +603,34 @@ fn build_pool_with_fail_flags(size: usize) -> (Arc<JsRuntimePool>, Vec<Arc<Atomi
     for _ in 0..size {
         let flag = Arc::new(AtomicBool::new(false));
         flags.push(Arc::clone(&flag));
-        runtimes.push(Arc::new(BroadcastingRuntime { fail_next: Arc::clone(&flag) }));
+        runtimes.push(Arc::new(BroadcastingRuntime {
+            fail_next: Arc::clone(&flag),
+            fail_clear: false,
+        }));
     }
 
     let pool = pool_from_runtimes(runtimes, DEFAULT_TIMEOUT_MS, HEAL_DISABLED);
 
     (pool, flags)
+}
+
+#[tokio::test]
+#[expect(clippy::expect_used)]
+async fn failed_release_of_a_replaced_runtime_leaves_the_slot_alone() {
+    let (pool, _) = build_pool_with_fail_flags(1);
+    let replaced: Arc<dyn JsRuntimeInterface> = Arc::new(BroadcastingRuntime {
+        fail_next: Arc::new(AtomicBool::new(false)),
+        fail_clear: true,
+    });
+    let ctx = Arc::new(RequestContext::new("/replaced".to_string()));
+
+    let leased = pool
+        .acquire_request_runtime_on(0, replaced, ctx)
+        .await
+        .expect("lease the replaced runtime");
+    assert!(leased.release().await.is_err(), "release fails on the replaced runtime");
+    assert!(pool.is_healthy(0), "the installed runtime stays healthy");
+    assert!(!pool.needs_rebuild(0), "the installed runtime is not queued for rebuild");
 }
 
 #[tokio::test]
