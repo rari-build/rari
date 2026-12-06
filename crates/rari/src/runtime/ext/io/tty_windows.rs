@@ -3,14 +3,11 @@
 use std::{io::Error, sync::Arc};
 
 use deno_core::{OpState, op2, parking_lot::Mutex};
-use deno_error::{JsErrorBox, JsErrorClass, builtin_classes::GENERIC_ERROR};
+use deno_error::JsErrorBox;
 use deno_io::WinTtyState;
-use rustyline::{
-    Cmd, Editor, KeyCode, KeyEvent, Modifiers, config::Configurer, error::ReadlineError,
-};
 use windows_sys::Win32::{Foundation::FALSE, System::Console as wincon};
 
-deno_core::extension!(deno_tty, ops = [op_set_raw, op_console_size, op_read_line_prompt],);
+deno_core::extension!(deno_tty, ops = [op_set_raw, op_console_size],);
 
 #[derive(Debug, deno_error::JsError)]
 pub enum TtyError {
@@ -226,37 +223,5 @@ fn console_size_from_fd(
                 as u32;
 
         Ok(ConsoleSize { cols, rows })
-    }
-}
-
-deno_error::js_error_wrapper!(ReadlineError, JsReadlineError, |err| {
-    match err {
-        ReadlineError::Io(e) => e.get_class(),
-        ReadlineError::Eof
-        | ReadlineError::Interrupted
-        | ReadlineError::Decode(_)
-        | ReadlineError::SystemError(_)
-        | _ => GENERIC_ERROR.into(),
-    }
-});
-
-#[op2]
-#[string]
-pub fn op_read_line_prompt(
-    #[string] prompt_text: &str,
-    #[string] default_value: &str,
-) -> Result<Option<String>, JsReadlineError> {
-    let mut editor =
-        Editor::<(), rustyline::history::DefaultHistory>::new().expect("Failed to create editor.");
-
-    editor.set_keyseq_timeout(Some(1));
-    editor.bind_sequence(KeyEvent(KeyCode::Esc, Modifiers::empty()), Cmd::Interrupt);
-
-    let read_result = editor.readline_with_initial(prompt_text, (default_value, ""));
-    match read_result {
-        Ok(line) => Ok(Some(line)),
-        Err(ReadlineError::Interrupted) => Ok(None),
-        Err(ReadlineError::Eof) => Ok(None),
-        Err(err) => Err(JsReadlineError(err)),
     }
 }

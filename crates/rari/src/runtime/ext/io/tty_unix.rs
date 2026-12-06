@@ -13,16 +13,12 @@ use std::{
 };
 
 use deno_core::{OpState, ResourceId, error::ResourceError, op2};
-use deno_error::{JsErrorBox, JsErrorClass, builtin_classes::GENERIC_ERROR};
+use deno_error::JsErrorBox;
 use libc::{atexit, tcgetattr, tcsetattr, termios as LibcTermios};
 use nix::sys::termios;
 use rustc_hash::FxHashMap;
-use rustyline::{
-    Cmd, Editor, KeyCode, KeyEvent, Modifiers, config::Configurer, error::ReadlineError,
-    history::DefaultHistory,
-};
 
-deno_core::extension!(deno_tty, ops = [op_set_raw, op_console_size, op_read_line_prompt],);
+deno_core::extension!(deno_tty, ops = [op_set_raw, op_console_size],);
 
 #[derive(Default, Clone)]
 pub struct TtyModeStore(Rc<RefCell<FxHashMap<ResourceId, termios::Termios>>>);
@@ -218,39 +214,5 @@ fn console_size_from_fd(fd: RawFd) -> Result<ConsoleSize, io::Error> {
             return Err(Error::last_os_error());
         }
         Ok(ConsoleSize { cols: u32::from(size.ws_col), rows: u32::from(size.ws_row) })
-    }
-}
-
-deno_error::js_error_wrapper!(ReadlineError, JsReadlineError, |err| {
-    match err {
-        ReadlineError::Io(e) => e.get_class(),
-        ReadlineError::Errno(e) => JsNixError(*e).get_class(),
-        _ => GENERIC_ERROR.into(),
-    }
-});
-
-#[op2]
-#[string]
-pub fn op_read_line_prompt(
-    #[string] prompt_text: &str,
-    #[string] default_value: &str,
-) -> Result<Option<String>, JsReadlineError> {
-    let mut editor = Editor::<(), DefaultHistory>::new()?;
-
-    editor.set_keyseq_timeout(Some(1));
-    editor.bind_sequence(KeyEvent(KeyCode::Esc, Modifiers::empty()), Cmd::Interrupt);
-
-    let read_result = editor.readline_with_initial(prompt_text, (default_value, ""));
-    match read_result {
-        Ok(line) => Ok(Some(line)),
-        Err(ReadlineError::Interrupted) => {
-            // SAFETY: Disable raw mode and raise SIGINT.
-            unsafe {
-                libc::raise(libc::SIGINT);
-            }
-            Ok(None)
-        }
-        Err(ReadlineError::Eof) => Ok(None),
-        Err(err) => Err(JsReadlineError(err)),
     }
 }
