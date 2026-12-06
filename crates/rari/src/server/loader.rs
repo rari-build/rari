@@ -158,10 +158,9 @@ impl ComponentLoader {
                 }
 
                 if !is_server_action {
-                    let skip_global_binding = component_id.starts_with("lib/");
                     let registration_script = format!(
                         r"(async function() {{
-                            const result = await globalThis['~rari'].componentLoader.registerComponent({specifier_json}, {component_id_json}, {skip_global_binding});
+                            const result = await globalThis['~rari'].componentLoader.registerComponent({specifier_json}, {component_id_json});
                             if (!result || result.success !== true) {{
                                 throw new Error((result && result.error) || 'Component registration failed');
                             }}
@@ -620,7 +619,6 @@ impl ComponentLoader {
                                 e
                             );
                         } else {
-                            let skip_global_binding = component_id.starts_with("lib/");
                             let module_specifier_json = serde_json::to_string(&module_specifier)
                                 .map_err(|e| {
                                     tracing::error!(
@@ -645,7 +643,7 @@ impl ComponentLoader {
                                 })?;
                             let registration_script = format!(
                                 r"(async function() {{
-                                    const result = await globalThis['~rari'].componentLoader.registerComponent({module_specifier_json}, {component_id_json}, {skip_global_binding});
+                                    const result = await globalThis['~rari'].componentLoader.registerComponent({module_specifier_json}, {component_id_json});
                                     if (!result || result.success !== true) {{
                                         throw new Error((result && result.error) || 'Component registration failed');
                                     }}
@@ -674,32 +672,19 @@ impl ComponentLoader {
                                             );
                                             "\"\"".to_string()
                                         });
-                                        let mark_client_script = if skip_global_binding {
-                                            format!(
-                                                r"(function() {{
-                                                            const module = globalThis['~rsc']?.modules?.[{component_id_json}];
-                                                            if (module) {{
-                                                                const comp = module.default || Object.values(module).find(v => typeof v === 'function');
-                                                                if (comp && typeof comp === 'function') {{
-                                                                    comp['~isClientComponent'] = true;
-                                                                    comp['~clientComponentId'] = {component_id_json};
-                                                                }}
-                                                            }}
-                                                            return {{ componentId: {component_id_json}, isClient: true }};
-                                                        }})()"
-                                            )
-                                        } else {
-                                            format!(
-                                                r"(function() {{
-                                                            const comp = globalThis[{component_id_json}];
+                                        let mark_client_script = format!(
+                                            r"(function() {{
+                                                        const module = globalThis['~rsc']?.modules?.[{component_id_json}];
+                                                        if (module) {{
+                                                            const comp = module.default || Object.values(module).find(v => typeof v === 'function');
                                                             if (comp && typeof comp === 'function') {{
                                                                 comp['~isClientComponent'] = true;
                                                                 comp['~clientComponentId'] = {component_id_json};
                                                             }}
-                                                            return {{ componentId: {component_id_json}, isClient: true }};
-                                                        }})()"
-                                            )
-                                        };
+                                                        }}
+                                                        return {{ componentId: {component_id_json}, isClient: true }};
+                                                    }})()"
+                                        );
 
                                         if let Err(e) = renderer
                                             .runtime
