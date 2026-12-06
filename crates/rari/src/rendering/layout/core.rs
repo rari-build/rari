@@ -448,7 +448,7 @@ async fn run_stream_composition(
         check_name,
         wrap_streaming_script(check_script),
         Some(RequestStream::id_only(stream_id.to_string())),
-        timeout,
+        Some(timeout),
     );
     if let Ok(result) = time::timeout(timeout + COMPOSITION_TIMEOUT_GRACE, composition).await {
         return result;

@@ -100,7 +100,6 @@ declare global {
         body?: string
       }
     }>
-    'registerClientComponent'?: (key: string, id: string, reference: unknown) => void
     '__rari_rsc_require__'?: (id: string) => unknown
     '__rari_client_ready'?: boolean
     '__rari_f'?: ReadonlyArray<0 | string | readonly [2, string]>

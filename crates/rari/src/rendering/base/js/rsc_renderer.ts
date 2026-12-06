@@ -16,9 +16,6 @@ async function renderToRscPayload(element: unknown): Promise<RscPayload> {
 
   const fullBuffer = await readChunksToUint8Array(source)
 
-  const rari = (g['~rari'] ??= {})
-  rari.lastRscBinary = fullBuffer
-
   try {
     return { text: exactUtf8.decode(fullBuffer) }
   } catch {

@@ -3,7 +3,6 @@ import {
   createTemporaryReferenceSet,
   encodeReply,
 } from 'virtual:react-flight-client'
-import { isError } from '@/shared/utils/type-guards'
 import { serializeRouterState } from '../flight/route-cache'
 import { markActionRevalidation, scheduleActionFlightRefresh } from './flight-refresh'
 
@@ -11,8 +10,6 @@ interface ActionFlightResponse {
   a: unknown
   f?: unknown
 }
-
-const ACTION_REQUEST_TIMEOUT_MS = 30_000
 
 function actionPostUrl(): string {
   if (typeof window !== 'undefined') return window.location.pathname + window.location.search
@@ -49,7 +46,7 @@ export async function callServer(id: string, args: readonly unknown[]): Promise<
   headers['rsc-action-id'] = id
   headers['rari-router-state'] = serializeRouterState()
 
-  const response = await fetchActionResponse(id, headers, body)
+  const response = await fetchActionResponse(headers, body)
 
   const redirectResult = tryActionRedirect(response)
   if (redirectResult != null) return redirectResult
@@ -83,26 +80,10 @@ function buildActionRequestBody(encoded: string | FormData): {
 }
 
 async function fetchActionResponse(
-  id: string,
   headers: Readonly<Record<string, string>>,
   body: BodyInit,
 ): Promise<Response> {
-  try {
-    return await fetch(actionPostUrl(), {
-      method: 'POST',
-      headers,
-      body,
-      signal: AbortSignal.timeout(ACTION_REQUEST_TIMEOUT_MS),
-    })
-  } catch (error) {
-    if (
-      (error instanceof DOMException && error.name === 'TimeoutError') ||
-      (isError(error) && error.name === 'AbortError')
-    ) {
-      throw new Error(`Server action "${id}" timed out after ${ACTION_REQUEST_TIMEOUT_MS}ms`)
-    }
-    throw error
-  }
+  return fetch(actionPostUrl(), { method: 'POST', headers, body })
 }
 
 function tryActionRedirect(response: Response): { redirect: string } | null {

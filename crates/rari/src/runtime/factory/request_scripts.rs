@@ -35,12 +35,12 @@ pub(super) struct PendingRequestScript {
     stream_sender_id: Option<String>,
     result_tx: Option<oneshot::Sender<Result<Value, RariError>>>,
     start: Instant,
-    timeout: Duration,
+    timeout: Option<Duration>,
 }
 
 impl PendingRequestScript {
-    pub(super) fn deadline(&self) -> Instant {
-        self.start + self.timeout
+    pub(super) fn deadline(&self) -> Option<Instant> {
+        self.timeout.map(|timeout| self.start + timeout)
     }
 }
 
@@ -128,7 +128,7 @@ pub(super) fn start_request_script(
     script_code: &str,
     request_context: Arc<RequestContext>,
     stream: Option<RequestStream>,
-    timeout: Duration,
+    timeout: Option<Duration>,
     result_tx: oneshot::Sender<Result<Value, RariError>>,
 ) -> Result<Option<PendingRequestScript>, RariError> {
     let request_id = request_context.request_id().to_string();
@@ -239,11 +239,12 @@ pub(super) fn check_pending_request_scripts(
         let outcome = match settled_state(js_runtime, script) {
             Some(Settled::Fulfilled(result)) => result,
             Some(Settled::Rejected(message)) => Err(RariError::js_execution(message)),
-            None if script.start.elapsed() >= script.timeout => Err(RariError::timeout(format!(
-                "Request script timed out after {} ms",
-                script.timeout.as_millis()
-            ))),
-            None => return true,
+            None => match script.timeout {
+                Some(timeout) if script.start.elapsed() >= timeout => Err(RariError::timeout(
+                    format!("Request script timed out after {} ms", timeout.as_millis()),
+                )),
+                _ => return true,
+            },
         };
         if script.owns_context {
             unregister_context(js_runtime, &script.request_id);
@@ -253,11 +254,23 @@ pub(super) fn check_pending_request_scripts(
             script.stream_sender_id.as_deref(),
             outcome.as_ref().err().cloned(),
         );
-        if let Some(tx) = script.result_tx.take() {
-            let _ = tx.send(outcome);
+        if let Some(tx) = script.result_tx.take()
+            && tx.send(outcome).is_err()
+        {
+            discard_request_results(js_runtime, &script.request_id);
         }
         false
     });
+}
+
+fn discard_request_results(js_runtime: &mut JsRuntime, request_id: &str) {
+    let Ok(request_id) = serde_json::to_string(request_id) else {
+        return;
+    };
+    let _ = js_runtime.execute_script(
+        "discard_request_results",
+        format!("globalThis['~rari']?.discardActionResult?.({request_id})"),
+    );
 }
 
 pub(super) fn fail_pending_request_scripts(

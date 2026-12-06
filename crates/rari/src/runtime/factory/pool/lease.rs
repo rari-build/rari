@@ -64,13 +64,11 @@ impl LeasedRequestRuntime {
         match cleanup {
             Ok(Ok(())) => Ok(()),
             Ok(Err(e)) => {
-                self.pool.mark_unhealthy_if_runtime_matches(self.idx, &self.runtime);
-                self.pool.mark_needs_rebuild(self.idx);
+                self.pool.quarantine_if_runtime_matches(self.idx, &self.runtime);
                 Err(e)
             }
             Err(_) => {
-                self.pool.mark_unhealthy_if_runtime_matches(self.idx, &self.runtime);
-                self.pool.mark_needs_rebuild(self.idx);
+                self.pool.quarantine_if_runtime_matches(self.idx, &self.runtime);
                 Err(RariError::timeout(format!(
                     "clear_request_context timed out after {} ms",
                     self.timeout_ms
@@ -103,7 +101,26 @@ impl JsRuntimePool {
         let idx = handle.idx();
         let runtime = Arc::clone(handle.runtime());
         let lease = self.acquire_owned_slot_lease_for_execute(idx, &runtime).await?;
+        self.lease_request_runtime(idx, runtime, ctx, lease).await
+    }
 
+    pub async fn acquire_request_runtime_on(
+        self: &Arc<Self>,
+        idx: usize,
+        runtime: Arc<dyn JsRuntimeInterface>,
+        ctx: Arc<RequestContext>,
+    ) -> Result<LeasedRequestRuntime, RariError> {
+        let lease = self.acquire_owned_slot_lease(idx).await?;
+        self.lease_request_runtime(idx, runtime, ctx, lease).await
+    }
+
+    async fn lease_request_runtime(
+        self: &Arc<Self>,
+        idx: usize,
+        runtime: Arc<dyn JsRuntimeInterface>,
+        ctx: Arc<RequestContext>,
+        lease: OwnedMutexGuard<()>,
+    ) -> Result<LeasedRequestRuntime, RariError> {
         match time::timeout(
             Duration::from_millis(self.timeout_ms),
             runtime.set_request_context(Arc::clone(&ctx)),
@@ -113,8 +130,7 @@ impl JsRuntimePool {
             Ok(Ok(())) => {}
             Ok(Err(e)) => return Err(e),
             Err(_) => {
-                self.mark_unhealthy_if_runtime_matches(idx, &runtime);
-                self.mark_needs_rebuild(idx);
+                self.quarantine_if_runtime_matches(idx, &runtime);
                 return Err(RariError::timeout(format!(
                     "set_request_context timed out after {} ms",
                     self.timeout_ms

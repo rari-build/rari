@@ -292,6 +292,15 @@ impl JsExecutionRuntime {
     ) -> Result<factory::LeasedRequestRuntime, RariError> {
         self.pool.acquire_request_runtime(request_context).await
     }
+
+    pub async fn acquire_request_runtime_on(
+        self: &Arc<Self>,
+        idx: usize,
+        runtime: Arc<dyn factory::JsRuntimeInterface>,
+        request_context: Arc<RequestContext>,
+    ) -> Result<factory::LeasedRequestRuntime, RariError> {
+        self.pool.acquire_request_runtime_on(idx, runtime, request_context).await
+    }
 }
 
 #[cfg(test)]

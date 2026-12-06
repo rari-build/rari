@@ -31,10 +31,6 @@ interface GlobalThis {
     modules?: Record<string, { default?: unknown; [key: string]: unknown }>
     functions?: Record<string, unknown>
   }
-  '~render'?: {
-    lastResult?: unknown
-    currentComponent?: string
-  }
   '~suspense'?: {
     discoveredBoundaries?: unknown[]
     pendingPromises?: unknown[]
@@ -102,50 +98,9 @@ interface GlobalThis {
     resolvedValue?: unknown
     resolutionComplete?: boolean
   }
-  '~clientComponents'?: Record<
-    string,
-    { id: string; path: string; type: 'client'; component: unknown; registered: boolean }
-  >
-  '~clientComponentNames'?: Record<string, string>
-  '~clientComponentPaths'?: Record<string, string>
-  'registerClientComponent'?: (
-    componentId: string,
-    componentPath: string,
-    component?: unknown,
-  ) => void
-  'isClientComponent'?: (
-    componentType: unknown,
-    registry?: {
-      readonly [key: string]: Readonly<{
-        readonly id: string
-        readonly path: string
-        readonly type: 'client'
-        readonly component: unknown
-        readonly registered: boolean
-      }>
-    },
-  ) => boolean
-  'getClientComponentInfo'?: (componentType: unknown) => {
-    id: string
-    path: string
-    type: 'client'
-    component: unknown
-    registered: boolean
-  } | null
-  'getClientComponentId'?: (componentType: unknown) => string | null
-  'listClientComponents'?: () => Record<
-    string,
-    { id: string; path: string; type: 'client'; component: unknown; registered: boolean }
-  >
-  'listClientComponentNames'?: () => Record<string, string>
-  'clearClientComponents'?: () => void
-  'registerClientComponentFromModule'?: (componentPath: string, moduleExports: unknown) => void
-  'markAsClientComponent'?: (component: unknown, componentId?: string) => void
-  'createClientReference'?: (componentId: string, componentPath: string) => unknown
   'getServerFunction'?: (name: string) => ((...args: readonly unknown[]) => Promise<unknown>) | null
   'renderToRsc'?: (element: unknown) => Promise<string>
   'renderToRscPayload'?: (element: unknown) => Promise<{ text: string; binary?: Uint8Array }>
-  'renderToHtmlFizz'?: (element: unknown) => Promise<string>
   'React'?: {
     createElement: (component: unknown, props: unknown, ...children: readonly unknown[]) => unknown
     cloneElement: (element: unknown, props?: unknown, ...children: readonly unknown[]) => unknown
@@ -154,23 +109,11 @@ interface GlobalThis {
     use: <T>(usable: T | Promise<T>) => T
     cache: <T extends (...args: readonly any[]) => any>(fn: T) => T
   }
-  'resolveServerFunctionsForComponent'?: (componentId?: string) => Promise<unknown>
-  'clearServerFunctionCache'?: () => void
-  'isServerFunctionRegistered'?: (functionName: string) => boolean
   'registerModule'?: (
     moduleKeyOrModule: any,
     moduleNameOrMainExport: any,
     exportedFunctions?: Readonly<{ readonly [key: string]: (...args: readonly any[]) => any }>,
   ) => { success: boolean; exportCount: number }
-  'executeServerFunction'?: (functionName: string, args?: readonly any[]) => Promise<any>
-  'createEnhancedServerFunctionPromise'?: (
-    functionName: string,
-    args?: readonly any[],
-  ) => Promise<any>
-  'discoverModuleExports'?: (code: string) => string[]
-  'createServerFunctionPromise'?: (functionName: string, args?: readonly any[]) => Promise<any>
-  'createLoaderStub'?: (componentId: string) => string
-  'createComponentStub'?: (componentName: string) => string
   'RscModuleManager'?: {
     register: (
       moduleKeyOrModule: any,
@@ -178,20 +121,7 @@ interface GlobalThis {
       exportedFunctions?: Readonly<{ readonly [key: string]: (...args: readonly any[]) => any }>,
     ) => { success: boolean; exportCount: number }
     getFunction: (name: string) => ((...args: readonly any[]) => any) | null
-    createPromise: (functionName: string, args?: readonly any[]) => Promise<any>
-    discoverExports: (code: string) => string[]
     unregister: (componentId: string) => { success: boolean; deleted: boolean }
-    stubs: {
-      loader: (componentId: string) => string
-      component: (componentName: string) => string
-    }
-  }
-  'ServerFunctions'?: {
-    resolve: (componentId?: string) => Promise<unknown>
-    execute: (functionName: string, args?: readonly any[]) => Promise<any>
-    createPromise: (functionName: string, args?: readonly any[]) => Promise<any>
-    isRegistered: (functionName: string) => boolean
-    clear: () => void
   }
   '__RARI_DEV__'?: boolean
   '__rariInvalidateUseCache'?: (tag: string) => Promise<number>
@@ -204,9 +134,7 @@ interface GlobalThis {
     }
     ssrModules?: Partial<Record<string, { default?: unknown; [key: string]: unknown }>>
     serverManifest?: Partial<Record<string, { id: string; name?: string; chunks: string[] }>>
-    registeredServerFunctions?: Set<string>
     clientReferenceManifest?: Record<string, { id: string; chunks: string; name: string }>
-    lastRscBinary?: Uint8Array
     actionPostUrl?: string
     actionRefreshSearch?: string
     isActionRefreshCompose?: boolean
@@ -214,9 +142,13 @@ interface GlobalThis {
     actionFormState?: unknown
     capturedElement?: unknown
     capturedByStream?: Record<string, unknown>
-    pendingActionResult?: unknown
+    pendingActionResults?: Map<string, unknown>
+    discardActionResult?: (requestId: string) => void
     runServerAction?: () => Promise<Record<string, unknown>>
-    encodeActionFlight?: (binaryKey: string) => Promise<{ '~actionFlight': true }>
+    encodeActionFlight?: (
+      binaryKey: string,
+      requestId: string,
+    ) => Promise<{ '~actionFlight': true }>
     exportOwners?: Record<string, string>
     metadataCollector?: {
       collect: (

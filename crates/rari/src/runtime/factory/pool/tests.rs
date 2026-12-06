@@ -448,6 +448,7 @@ fn healthy_count_tracks_marks() {
 
 struct BroadcastingRuntime {
     fail_next: Arc<AtomicBool>,
+    fail_clear: bool,
 }
 
 impl JsRuntimeInterface for BroadcastingRuntime {
@@ -545,7 +546,14 @@ impl JsRuntimeInterface for BroadcastingRuntime {
         &self,
         _expected_context: Arc<RequestContext>,
     ) -> Pin<Box<dyn Future<Output = Result<(), RariError>> + Send>> {
-        Box::pin(async move { Ok(()) })
+        let fail = self.fail_clear;
+        Box::pin(async move {
+            if fail {
+                Err(RariError::js_runtime("simulated clear failure".to_string()))
+            } else {
+                Ok(())
+            }
+        })
     }
 
     fn execute_script_for_streaming(
@@ -595,12 +603,34 @@ fn build_pool_with_fail_flags(size: usize) -> (Arc<JsRuntimePool>, Vec<Arc<Atomi
     for _ in 0..size {
         let flag = Arc::new(AtomicBool::new(false));
         flags.push(Arc::clone(&flag));
-        runtimes.push(Arc::new(BroadcastingRuntime { fail_next: Arc::clone(&flag) }));
+        runtimes.push(Arc::new(BroadcastingRuntime {
+            fail_next: Arc::clone(&flag),
+            fail_clear: false,
+        }));
     }
 
     let pool = pool_from_runtimes(runtimes, DEFAULT_TIMEOUT_MS, HEAL_DISABLED);
 
     (pool, flags)
+}
+
+#[tokio::test]
+#[expect(clippy::expect_used)]
+async fn failed_release_of_a_replaced_runtime_leaves_the_slot_alone() {
+    let (pool, _) = build_pool_with_fail_flags(1);
+    let replaced: Arc<dyn JsRuntimeInterface> = Arc::new(BroadcastingRuntime {
+        fail_next: Arc::new(AtomicBool::new(false)),
+        fail_clear: true,
+    });
+    let ctx = Arc::new(RequestContext::new("/replaced".to_string()));
+
+    let leased = pool
+        .acquire_request_runtime_on(0, replaced, ctx)
+        .await
+        .expect("lease the replaced runtime");
+    assert!(leased.release().await.is_err(), "release fails on the replaced runtime");
+    assert!(pool.is_healthy(0), "the installed runtime stays healthy");
+    assert!(!pool.needs_rebuild(0), "the installed runtime is not queued for rebuild");
 }
 
 #[tokio::test]
@@ -1076,6 +1106,24 @@ async fn acquire_request_runtime_is_sticky_across_scripts() {
     assert!(leased.execute_script("b".into(), "2".into()).await.is_ok(), "second script");
     assert!(Arc::ptr_eq(&first, &second), "sticky lease must keep the same isolate across scripts");
     assert!(leased.release().await.is_ok(), "release");
+}
+
+#[tokio::test]
+#[expect(clippy::expect_used)]
+async fn acquire_request_runtime_on_keeps_the_runtime_after_the_slot_turns_unhealthy() {
+    let (pool, _) = build_pool_with_distinct_request_context_runtimes(2);
+    let ctx = Arc::new(RequestContext::new("/after_action".to_string()));
+    let runtime = pool.runtime_at(0).expect("runtime");
+    pool.mark_unhealthy(0);
+    pool.mark_needs_rebuild(0);
+
+    let leased = pool
+        .acquire_request_runtime_on(0, Arc::clone(&runtime), Arc::clone(&ctx))
+        .await
+        .expect("lease the runtime the action ran on");
+    assert!(Arc::ptr_eq(leased.runtime(), &runtime), "lease must use the action's runtime");
+    assert!(leased.execute_script("a".into(), "1".into()).await.is_ok(), "script");
+    let _ = leased.release().await;
 }
 
 #[tokio::test]

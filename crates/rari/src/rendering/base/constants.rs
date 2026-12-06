@@ -1,13 +1,3 @@
-use std::time::Duration;
-
-pub const CACHE_CLEANUP_INTERVAL: Duration = Duration::from_millis(10);
-
-pub const DEFAULT_MAX_CONCURRENT_RENDERS: usize = 50;
-pub const DEFAULT_MAX_RENDER_TIME_MS: u64 = 8000;
-pub const DEFAULT_MAX_SCRIPT_EXECUTION_TIME_MS: u64 = 3000;
-pub const DEFAULT_MAX_MEMORY_PER_COMPONENT_MB: usize = 50;
-pub const DEFAULT_MAX_CACHE_SIZE: usize = 1000;
-
 pub const ACTION_SCRIPT: &str = concat!(
     include_str!("js/stream_utils.ts"),
     include_str!("js/action_fn_resolver.ts"),
@@ -16,18 +6,12 @@ pub const ACTION_SCRIPT: &str = concat!(
     include_str!("js/action_flight_encode.ts"),
 );
 
-pub const FIZZ_RENDER_SCRIPT: &str =
-    concat!(include_str!("js/stream_utils.ts"), include_str!("../layout/js/fizz_render.ts"),);
 pub const ROUTE_COMPOSER_SCRIPT: &str = concat!(
     include_str!("../layout/js/layout_reuse.ts"),
     "\n",
     include_str!("../layout/js/route_composer.ts"),
 );
-pub const STREAMING_FIZZ_SCRIPT: &str = concat!(
-    include_str!("../layout/js/html_boundaries.ts"),
-    "\n",
-    include_str!("../layout/js/streaming_fizz.ts"),
-);
+pub const STREAMING_FIZZ_SCRIPT: &str = include_str!("../layout/js/streaming_fizz.ts");
 pub const RSC_RENDERER_SCRIPT: &str =
     concat!(include_str!("js/stream_utils.ts"), include_str!("js/rsc_renderer.ts"),);
 
@@ -66,38 +50,6 @@ pub const EXTENSION_CHECKS: &str = r"(function () {
     timestamp: Date.now(),
   };
 })();";
-
-pub const BATCH_ERROR_COLLECTION: &str = r"(function () {
-  if (!globalThis['~errors'])
-    globalThis['~errors'] = {};
-  const errors = globalThis['~errors'].batch || [];
-  globalThis['~errors'].batch = [];
-  return {
-    success: errors.length === 0,
-    errors,
-    timestamp: Date.now(),
-  };
-})();";
-
-pub const SERVER_FUNCTION_RESOLVER: &str = r"(function () {
-  if (!globalThis.ServerFunctions)
-    throw new Error('ServerFunctions extension not loaded');
-  return globalThis.ServerFunctions.resolve();
-})();";
-
-pub fn resolve_server_functions_for_component(component_id: &str) -> String {
-    format!(
-        r"(async function () {{
-  try {{
-    if (typeof globalThis.resolveServerFunctionsForComponent === 'function')
-      await globalThis.resolveServerFunctionsForComponent('{component_id}');
-    return {{ success: true, resolved: true }};
-  }} catch (error) {{
-    return {{ success: false, error: error.message }};
-  }}
-}})()"
-    )
-}
 
 pub fn module_registration_script_from_import(
     module_specifier: &str,

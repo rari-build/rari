@@ -18,7 +18,6 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::{
     error::RariError,
-    rendering::base,
     server::{
         actions,
         host::utils::client,
@@ -562,7 +561,6 @@ pub fn get_streaming_ops() -> Vec<OpDecl> {
         op_streaming_page_metadata(),
         op_stream_promise_settled(),
         op_internal_log(),
-        op_sanitize_html(),
         op_get_cookies(),
         op_get_request_headers(),
         op_get_csp_nonce(),
@@ -664,12 +662,6 @@ pub fn op_stream_promise_settled(
 #[op2(fast)]
 pub fn op_internal_log(#[string] message: &str) {
     tracing::debug!("[rari] {message}");
-}
-
-#[op2]
-#[string]
-pub fn op_sanitize_html(#[string] html: &str, #[string] _component_id: &str) -> String {
-    base::sanitize_html_output(html)
 }
 
 fn http_status_text(status: u16) -> &'static str {

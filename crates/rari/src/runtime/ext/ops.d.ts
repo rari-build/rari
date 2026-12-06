@@ -3,7 +3,6 @@
 declare namespace Deno {
   namespace core {
     namespace ops {
-      function op_sanitize_html(html: string, componentId: string): string
       function op_fizz_chunk_try(streamId: string, text: string): number
       function op_fizz_chunk(streamId: string, text: string): Promise<void>
       function op_fizz_done(streamId: string): void

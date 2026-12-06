@@ -2,19 +2,26 @@
 
 import { useState } from 'react'
 import {
+  aliasedAction,
   describeActionArgs,
   doNothing,
+  reexportedAction,
   returnActionDate,
   revalidateActionValues,
   revalidateTargetPath,
   revalidateTargetTag,
   setActionValuesCookie,
+  slowAction,
+  throwActionError,
 } from './actions'
 
 export default function ActionValuesClient() {
   const [args, setArgs] = useState('')
   const [result, setResult] = useState('')
   const [localClicks, setLocalClicks] = useState(0)
+  const [thrown, setThrown] = useState('')
+  const [slow, setSlow] = useState('')
+  const [exportsResult, setExportsResult] = useState('')
 
   return (
     <div>
@@ -108,6 +115,52 @@ export default function ActionValuesClient() {
       >
         Do nothing
       </button>
+      <button
+        data-testid="throw-error"
+        type="button"
+        onClick={() => {
+          throwActionError().then(
+            () => {
+              setThrown('resolved')
+            },
+            () => {
+              setThrown('rejected')
+            },
+          )
+        }}
+      >
+        Throw error
+      </button>
+      <p data-testid="thrown-result">{thrown}</p>
+      <button
+        data-testid="slow-action"
+        type="button"
+        onClick={() => {
+          slowAction().then(setSlow, () => {
+            setSlow('rejected')
+          })
+        }}
+      >
+        Slow action
+      </button>
+      <p data-testid="slow-result">{slow}</p>
+      <button
+        data-testid="aliased-exports"
+        type="button"
+        onClick={() => {
+          Promise.all([aliasedAction(), reexportedAction()]).then(
+            results => {
+              setExportsResult(results.join(' '))
+            },
+            () => {
+              setExportsResult('rejected')
+            },
+          )
+        }}
+      >
+        Aliased exports
+      </button>
+      <p data-testid="exports-result">{exportsResult}</p>
     </div>
   )
 }

@@ -1,7 +1,7 @@
 import type { ChildProcess } from 'node:child_process'
 import type { IncomingMessage } from 'node:http'
 import type { CSSModulesOptions, Plugin, UserConfig, ViteDevServer } from 'vite-plus'
-import type { ModuleAnalysis } from './analysis/directives'
+import type { ExportBinding, ModuleAnalysis } from './analysis/directives'
 import type { MdxPluginOptions } from './mdx/registry'
 import type { RariPlugin } from './plugin/types'
 import type { ServerBuildOptions } from './server/build'
@@ -48,6 +48,7 @@ import { readViteAliases, resolvePluginPaths } from '@/shared/utils/vite-aliases
 import { getComponentId } from './analysis/component-ids'
 import {
   analyzeModuleSource,
+  collectExportBindings,
   collectExportNames,
   hasDefaultExport,
   rewriteExportDefaultAsBinding,
@@ -1456,11 +1457,57 @@ if (import.meta.hot) {
     newCode: string,
     name: string,
     idJson: string,
+    local = name,
   ): string {
     newCode += `\n// Register server reference for ${name}\n`
-    newCode += `if (typeof ${name} === "function") {\n`
-    newCode += `  registerServerReference(${name}, ${idJson}, ${JSON.stringify(name)});\n`
+    newCode += `if (typeof ${local} === "function") {\n`
+    newCode += `  registerServerReference(${local}, ${idJson}, ${JSON.stringify(name)});\n`
     newCode += `}\n`
+    return newCode
+  }
+
+  function registerBoundServerExport(
+    newCode: string,
+    binding: ExportBinding,
+    idJson: string,
+    index: number,
+  ): string {
+    if (binding.from === undefined)
+      return appendNamedServerExportRegistration(newCode, binding.exported, idJson, binding.local)
+
+    let local = `__rari_server_reexport_${index}`
+    while (newCode.includes(local)) local += '_'
+    const register = `${local}_register`
+    newCode += `import { ${binding.local} as ${local} } from ${binding.from};\n`
+    newCode += `\n// Register server reference for ${binding.exported}\n`
+    newCode += `const ${register} = () => {\n`
+    newCode += `  if (typeof ${local} === "function") registerServerReference(${local}, ${idJson}, ${JSON.stringify(binding.exported)});\n`
+    newCode += `};\n`
+    newCode += `try { ${register}(); } catch { queueMicrotask(${register}); }\n`
+    return newCode
+  }
+
+  function registerServerExports(
+    code: string,
+    exportedNames: readonly string[],
+    idJson: string,
+    inlineRewritten: readonly string[],
+  ): string {
+    const bindings = new Map(
+      collectExportBindings(code).map(binding => [binding.exported, binding]),
+    )
+    let newCode = code
+    let reexportCount = 0
+    for (const name of exportedNames) {
+      const binding = bindings.get(name)
+      if (binding && (binding.from !== undefined || binding.local !== name)) {
+        newCode = registerBoundServerExport(newCode, binding, idJson, reexportCount++)
+      } else if (name === 'default') {
+        newCode = registerDefaultServerExport(newCode, idJson)
+      } else if (!inlineRewritten.includes(name)) {
+        newCode = appendNamedServerExportRegistration(newCode, name, idJson)
+      }
+    }
     return newCode
   }
 
@@ -1491,15 +1538,12 @@ if (import.meta.hot) {
       newCode += '\n'
     }
 
-    for (const name of exportedNames) {
-      if (name === 'default') {
-        newCode = registerDefaultServerExport(newCode, idJson)
-      } else if (inlineTransformed?.rewrittenExportNames.includes(name)) {
-        continue
-      } else {
-        newCode = appendNamedServerExportRegistration(newCode, name, idJson)
-      }
-    }
+    newCode = registerServerExports(
+      newCode,
+      exportedNames,
+      idJson,
+      inlineTransformed?.rewrittenExportNames ?? [],
+    )
 
     newCode = stripTopLevelDirective(newCode, 'use server')
     return appendHmrAcceptStub(newCode)

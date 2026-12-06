@@ -171,7 +171,7 @@ enum JsRequest {
         script_code: String,
         request_context: Arc<RequestContext>,
         stream: Option<RequestStream>,
-        timeout: Duration,
+        timeout: Option<Duration>,
         result_tx: oneshot::Sender<Result<Value, RariError>>,
     },
     UnregisterRequestContext {
@@ -187,13 +187,12 @@ pub struct RariRuntime {
 }
 
 fn is_priority_js_request(req: &JsRequest) -> bool {
-    match req {
+    matches!(
+        req,
         JsRequest::ExecuteScriptForStreaming { .. }
-        | JsRequest::RegisterRequestContext { .. }
-        | JsRequest::UnregisterRequestContext { .. } => true,
-        JsRequest::ExecuteScript { script_name, .. } => script_name.starts_with("execute_action_"),
-        _ => false,
-    }
+            | JsRequest::RegisterRequestContext { .. }
+            | JsRequest::UnregisterRequestContext { .. }
+    )
 }
 
 /// After this many consecutive request receives while work is pending, force an
@@ -1214,7 +1213,7 @@ fn earliest_pending_deadline(
         .iter()
         .map(|batch| batch.start + batch.timeout)
         .chain(streams.iter().map(|stream| stream.start + stream.timeout))
-        .chain(scripts.iter().map(PendingRequestScript::deadline))
+        .chain(scripts.iter().filter_map(PendingRequestScript::deadline))
         .chain([Instant::now() + IDLE_RECHECK])
         .min()
         .unwrap_or_else(Instant::now)
@@ -1731,7 +1730,7 @@ impl JsRuntimeInterface for RariRuntime {
         script_name: String,
         script_code: String,
         stream: Option<RequestStream>,
-        timeout: Duration,
+        timeout: Option<Duration>,
     ) -> Pin<Box<dyn Future<Output = Result<Value, RariError>> + Send>> {
         let runtime = Self {
             request_sender: self.request_sender.clone(),

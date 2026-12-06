@@ -1,12 +1,5 @@
 // oxlint-disable typescript/prefer-readonly-parameter-types
 
-declare function rariCreateHtmlBoundaryTracker(): {
-  reset: () => void
-  safeToInjectFlight: () => boolean
-  trackHtmlBoundaries: (text: string) => boolean
-  getState: () => string
-}
-
 ;(() => {
   if (typeof g['~rari']?.renderStreamingDocument === 'function') return
 
@@ -161,26 +154,13 @@ declare function rariCreateHtmlBoundaryTracker(): {
   interface RariFizzSession {
     streamId: string
     disconnected: boolean
-    resetHtmlState: () => void
-    safeToInjectFlight: () => boolean
-    trackHtmlBoundaries: (text: string) => boolean
     pumpFizzChunk: (text: string) => Promise<boolean>
   }
 
   function rariCreateFizzSession(streamId: string): RariFizzSession {
-    const boundaries = rariCreateHtmlBoundaryTracker()
     const session: RariFizzSession = {
       streamId,
       disconnected: false,
-      resetHtmlState() {
-        boundaries.reset()
-      },
-      safeToInjectFlight() {
-        return boundaries.safeToInjectFlight()
-      },
-      trackHtmlBoundaries(text: string) {
-        return boundaries.trackHtmlBoundaries(text)
-      },
       async pumpFizzChunk(text: string) {
         if (!text || session.disconnected) return false
         try {
@@ -714,7 +694,7 @@ declare function rariCreateHtmlBoundaryTracker(): {
 
     const collectPendingFlight = (): string => {
       const items: RariFlightItem[] = []
-      while (session.safeToInjectFlight()) {
+      while (fizzSource.atFlushBoundary()) {
         const item = liveFlight.tryDrainNext()
         if (!item) break
         flightPumpCount++
@@ -752,9 +732,7 @@ declare function rariCreateHtmlBoundaryTracker(): {
         }
       }
       if (!pending || session.disconnected) return true
-      if (!(await session.pumpFizzChunk(pending))) return false
-      session.trackHtmlBoundaries(pending)
-      return true
+      return session.pumpFizzChunk(pending)
     }
 
     const pumpPendingFlight = async (): Promise<boolean> => {
@@ -791,11 +769,7 @@ declare function rariCreateHtmlBoundaryTracker(): {
       if (!chunk) return true
 
       const bodyClose = chunk.indexOf('</body>')
-      if (bodyClose === -1) {
-        if (!(await session.pumpFizzChunk(chunk))) return false
-        session.trackHtmlBoundaries(chunk)
-        return true
-      }
+      if (bodyClose === -1) return session.pumpFizzChunk(chunk)
 
       const before = chunk.slice(0, bodyClose)
       const after = chunk.slice(bodyClose)
@@ -803,7 +777,6 @@ declare function rariCreateHtmlBoundaryTracker(): {
       // "tail", that yield lets HTTP flush a penultimate chunk alone.
       if (ensureSourceComplete) await ensureSourceComplete()
       const flight = takeFlightBootstrap() + (await liveFlight.collectAllRemainingText(nonce))
-      if (before) session.trackHtmlBoundaries(before)
       const combined = before + flight + takeErrorHtml() + takeCompleteScript() + after
       if (!combined) return true
 
@@ -822,7 +795,7 @@ declare function rariCreateHtmlBoundaryTracker(): {
       const tail = decoder.decode()
       if (tail && !(await pumpFizzText(tail))) return false
       if (!(await flushHeadPending())) return false
-      if (!finalPackageSent && session.safeToInjectFlight() && !(await pumpPendingFlight())) {
+      if (!finalPackageSent && fizzSource.atFlushBoundary() && !(await pumpPendingFlight())) {
         return false
       }
       rariStreamLog('mux.fizzLoop.done', `htmlChunks=${htmlChunkCount}`)
@@ -832,7 +805,6 @@ declare function rariCreateHtmlBoundaryTracker(): {
     const drainRemainingFlight = async (): Promise<void> => {
       if (finalPackageSent) return
       rariStreamLog('mux.drainRemaining.start')
-      if (!session.safeToInjectFlight()) session.resetHtmlState()
       if (ensureSourceComplete) await ensureSourceComplete()
       const flight = takeFlightBootstrap() + (await liveFlight.collectAllRemainingText(nonce))
       const complete = takeCompleteScript()
@@ -864,7 +836,7 @@ declare function rariCreateHtmlBoundaryTracker(): {
         if (
           !finalPackageSent &&
           !headPending &&
-          session.safeToInjectFlight() &&
+          fizzSource.atFlushBoundary() &&
           !(await pumpPendingFlight())
         ) {
           return
@@ -907,7 +879,6 @@ declare function rariCreateHtmlBoundaryTracker(): {
     const nonce = rariGetCurrentNonce()
     const session = rariCreateFizzSession(streamId)
 
-    session.resetHtmlState()
     rariStreamLog('render.start')
 
     const bundlerConfig = g['~rari']?.clientReferenceManifest ?? {}
@@ -1067,7 +1038,6 @@ declare function rariCreateHtmlBoundaryTracker(): {
         rariThrowIfCaughtNotFound(caughtErrors)
         options.onStream?.()
         const session = rariCreateFizzSession(streamId)
-        session.resetHtmlState()
         await rariPumpLiveMux(
           session,
           fizzSource,

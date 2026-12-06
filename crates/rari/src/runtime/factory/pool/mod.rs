@@ -42,7 +42,6 @@ use crate::server::middleware::request_context::RequestContext;
 /// `broadcast_script`, request-context helpers, etc.).
 ///
 /// Overridable via `RARI_JS_POOL_TIMEOUT_MS`. Distinct from:
-/// - `RARI_SCRIPT_EXECUTION_TIMEOUT_MS` RSC `ResourceLimits` interrupt budget
 /// - `RARI_STREAMING_SCRIPT_TIMEOUT_MS` streaming promise wait
 /// - `RARI_PROMISE_RESOLUTION_TIMEOUT_MS` non-streaming promise resolution
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
@@ -365,18 +364,25 @@ impl JsRuntimePool {
         Ok(guard)
     }
 
-    /// Owned lease for work that must outlive `&self` (e.g. spawned batch forwarding).
-    pub(super) async fn acquire_owned_slot_lease_for_execute(
+    pub(super) async fn acquire_owned_slot_lease(
         &self,
         idx: usize,
-        expected: &Arc<dyn JsRuntimeInterface>,
     ) -> Result<OwnedMutexGuard<()>, RariError> {
         let Some(lease) = self.slot_leases.get(idx).cloned() else {
             return Err(RariError::js_runtime(format!(
                 "No lease available for JS runtime pool slot {idx}"
             )));
         };
-        let guard = lease.lock_owned().await;
+        Ok(lease.lock_owned().await)
+    }
+
+    /// Owned lease for work that must outlive `&self` (e.g. spawned batch forwarding).
+    pub(super) async fn acquire_owned_slot_lease_for_execute(
+        &self,
+        idx: usize,
+        expected: &Arc<dyn JsRuntimeInterface>,
+    ) -> Result<OwnedMutexGuard<()>, RariError> {
+        let guard = self.acquire_owned_slot_lease(idx).await?;
         if !self.slot_admissible_for_execute(idx, expected) {
             return Err(RariError::js_runtime(format!(
                 "JS runtime pool slot {idx} is no longer admissible for execution"
@@ -728,7 +734,8 @@ impl JsRuntimePool {
         let idx = handle.idx();
         let runtime = Arc::clone(handle.runtime());
         let timeout = Duration::from_millis(self.timeout_ms);
-        let run = runtime.execute_script_in_request(ctx, script_name, script_code, stream, timeout);
+        let run =
+            runtime.execute_script_in_request(ctx, script_name, script_code, stream, Some(timeout));
         match time::timeout(timeout + REQUEST_SCRIPT_TIMEOUT_GRACE, run).await {
             Ok(result) => result,
             Err(_) => {
