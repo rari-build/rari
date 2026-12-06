@@ -128,6 +128,7 @@ interface NavigationDetail {
   readonly rscResponse?: Response
   readonly rscResponsePromise?: Promise<Response>
   readonly isStreaming?: boolean
+  readonly revalidationMark?: number
   readonly pendingHistory?: {
     readonly url: string
     readonly state: object
@@ -241,6 +242,7 @@ async function mergeNavigatedFlightPayload(
   toPathname: string,
   search: string,
   fromSearch: string,
+  revalidationMark: number,
 ): Promise<
   | { readonly kind: 'payload'; readonly payload: RscPayload }
   | { readonly kind: 'hard-nav' }
@@ -281,7 +283,7 @@ async function mergeNavigatedFlightPayload(
       }
     }
     flightRouteCache.set(toPathname, search, resolvedElement)
-    flightRouteCache.discardPendingRevalidation()
+    flightRouteCache.discardRevalidationsCoveredBy(revalidationMark)
     const fullDocumentPayload = await refineMaySuspendAfterSettle(
       {
         ...parsedPayload,
@@ -302,6 +304,7 @@ async function mergeNavigatedFlightPayload(
     toPathname,
     fromSearch,
     search,
+    revalidationMark,
   })
   if (patched.kind === 'hard-nav') return { kind: 'hard-nav' }
 
@@ -741,6 +744,7 @@ export function AppRouterProvider({
     const resolveNavigatedPayload = async (
       detail: NavigationDetail,
       parsedPayload: RscPayload,
+      revalidationMark: number,
     ): Promise<RscPayload | null> => {
       try {
         const merged = await mergeNavigatedFlightPayload(
@@ -752,6 +756,7 @@ export function AppRouterProvider({
           detail.to,
           searchFromNavigationDetail(detail),
           routeLocationRef.current.search,
+          revalidationMark,
         )
         if (merged.kind === 'superseded') return null
         if (merged.kind === 'hard-nav') {
@@ -850,6 +855,13 @@ export function AppRouterProvider({
       }
       saveFormState()
 
+      const fetchesHere =
+        detail.rscResponsePromise == null &&
+        detail.rscResponse == null &&
+        (detail.rscFlightProtocol == null || detail.rscFlightProtocol === '')
+      const revalidationMark =
+        detail.revalidationMark ?? (fetchesHere ? flightRouteCache.currentRevalidationMark() : 0)
+
       const loaded = await loadParsedNavigationPayload(detail)
       if (loaded.kind === 'aborted') return
       if (loaded.kind === 'error') {
@@ -869,7 +881,7 @@ export function AppRouterProvider({
 
       if (parsedPayload == null || currentNavigationIdRef.current !== detail.navigationId) return
 
-      const resolvedPayload = await resolveNavigatedPayload(detail, parsedPayload)
+      const resolvedPayload = await resolveNavigatedPayload(detail, parsedPayload, revalidationMark)
       if (resolvedPayload == null) return
       commitSuccessfulNavigation(detail, resolvedPayload)
     }

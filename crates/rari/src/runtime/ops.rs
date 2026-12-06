@@ -317,6 +317,14 @@ pub fn op_rari_take_action_body(state: &OpState, #[string] request_id: &str) -> 
         .unwrap_or_default()
 }
 
+#[op2]
+#[string]
+pub fn op_rari_take_action_call(state: &OpState, #[string] request_id: &str) -> String {
+    resolve_request_context(state, Some(request_id))
+        .and_then(|ctx| ctx.take_action_call())
+        .unwrap_or_default()
+}
+
 #[op2(fast)]
 pub fn op_rari_record_revalidation(
     state: &OpState,
@@ -543,6 +551,7 @@ pub fn get_streaming_ops() -> Vec<OpDecl> {
         op_rari_put_static_html(),
         op_rari_take_route_data(),
         op_rari_take_action_body(),
+        op_rari_take_action_call(),
         op_rari_record_revalidation(),
         op_main_module(),
         op_ppid(),

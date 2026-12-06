@@ -215,7 +215,7 @@ interface GlobalThis {
     capturedElement?: unknown
     capturedByStream?: Record<string, unknown>
     pendingActionResult?: unknown
-    runServerAction?: (call: Readonly<ServerActionCall>) => Promise<Record<string, unknown>>
+    runServerAction?: () => Promise<Record<string, unknown>>
     encodeActionFlight?: (binaryKey: string) => Promise<{ '~actionFlight': true }>
     exportOwners?: Record<string, string>
     metadataCollector?: {

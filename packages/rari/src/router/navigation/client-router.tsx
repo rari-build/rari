@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import type { NavigationError } from './error-handler'
 import type { NavigationOptions } from './types'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { navigationRouterState } from '@/runtime/flight/route-cache'
+import { flightRouteCache, navigationRouterState } from '@/runtime/flight/route-cache'
 import { normalizePath } from '@/shared/utils/path'
 import {
   getCustomEventDetail,
@@ -366,6 +366,7 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
         }
 
         const routerState = navigationRouterState()
+        const revalidationMark = flightRouteCache.currentRevalidationMark()
         const response = await fetch(fetchUrl, {
           headers: {
             'Accept': 'text/x-component',
@@ -417,6 +418,7 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
               options,
               abortSignal: abortController.signal,
               rscResponse: response,
+              revalidationMark,
               pendingHistory: {
                 url: settledUrl,
                 state: settledHistoryState,

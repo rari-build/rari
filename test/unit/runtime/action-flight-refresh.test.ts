@@ -1,5 +1,6 @@
 import type { ActionFlightRefreshDetail } from '@rari/runtime/actions/flight-refresh'
 import { scheduleActionFlightRefresh } from '@rari/runtime/actions/flight-refresh'
+import { flightRouteCache } from '@rari/runtime/flight/route-cache'
 import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { castMock } from '../../helpers/mock-cast'
@@ -31,6 +32,17 @@ describe('action-flight-refresh', () => {
     scheduleActionFlightRefresh(response, { f: refreshElement }, { redirect: '/elsewhere' })
 
     expect(globalThis.dispatchEvent).not.toHaveBeenCalled()
+  })
+
+  it('marks cached routes stale when the action revalidated but sent no refresh', () => {
+    flightRouteCache.clear()
+    const response = new Response('', { headers: { 'x-action-revalidated': '1' } })
+
+    scheduleActionFlightRefresh(response, {}, undefined)
+
+    expect(globalThis.dispatchEvent).not.toHaveBeenCalled()
+    expect(flightRouteCache.hasPendingRevalidation()).toBe(true)
+    flightRouteCache.clear()
   })
 
   it('refreshes after an action that returns an object', async () => {

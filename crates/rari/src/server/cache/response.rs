@@ -127,6 +127,7 @@ impl StaticFastCache {
     }
 
     fn remove_observed(&self, key: &str, observed: &Arc<PrebuiltResponse>) {
+        let _guard = self.insert_lock.lock();
         if self.map.remove_if(key, |_, current| Arc::ptr_eq(current, observed)).is_some() {
             self.entry_count.fetch_sub(1, Ordering::Relaxed);
         }

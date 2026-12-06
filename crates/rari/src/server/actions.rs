@@ -207,7 +207,9 @@ fn action_mode(
     }
 }
 
-fn action_call_script(
+const ACTION_CALL_SCRIPT: &str = "globalThis['~rari'].runServerAction()";
+
+fn action_call_json(
     mode: ActionMode,
     action_id: Option<&str>,
     content_type: &str,
@@ -217,9 +219,8 @@ fn action_call_script(
         "actionId": action_id.unwrap_or_default(),
         "contentType": content_type,
     });
-    let call_json = serde_json::to_string(&call)
-        .map_err(|e| RariError::serialization(format!("Failed to serialize action call: {e}")))?;
-    Ok(format!("globalThis['~rari'].runServerAction({call_json})"))
+    serde_json::to_string(&call)
+        .map_err(|e| RariError::serialization(format!("Failed to serialize action call: {e}")))
 }
 
 fn redirect_target_path(redirect_url: &str) -> String {
@@ -414,7 +415,8 @@ fn rpc_action_error_response(
 fn rpc_action_flight_response(
     body: Vec<u8>,
     redirect: Option<&str>,
-    revalidated: Option<(ActionRevalidation, &str)>,
+    revalidation: Option<ActionRevalidation>,
+    refreshed_path: Option<&str>,
     pending_cookies: &dashmap::DashMap<PendingCookieKey, PendingCookie>,
 ) -> Response {
     let mut builder = Response::builder()
@@ -426,10 +428,11 @@ fn rpc_action_flight_response(
         builder = builder.header("x-action-redirect", format!("{redirect_url};push"));
     }
 
-    if let Some((revalidation, path)) = revalidated {
-        builder = builder
-            .header("x-action-revalidated", revalidation.header_value())
-            .header("x-action-revalidated-path", path);
+    if let Some(revalidation) = revalidation {
+        builder = builder.header("x-action-revalidated", revalidation.header_value());
+    }
+    if let Some(path) = refreshed_path {
+        builder = builder.header("x-action-revalidated-path", path);
     }
 
     #[expect(clippy::expect_used, reason = "Response::builder() with valid components never fails")]
@@ -655,10 +658,10 @@ async fn handle_server_action_at_path(
 
     let runtime = Arc::clone(state.pipelines.runtime());
 
-    let script = match action_mode(action_id, content_type, &body)
-        .and_then(|mode| action_call_script(mode, action_id, content_type))
+    let call_json = match action_mode(action_id, content_type, &body)
+        .and_then(|mode| action_call_json(mode, action_id, content_type))
     {
-        Ok(script) => script,
+        Ok(call_json) => call_json,
         Err(e) => {
             tracing::error!("Failed to build action script: {}", e);
             return Ok(rpc_action_error_response(
@@ -670,6 +673,7 @@ async fn handle_server_action_at_path(
     };
 
     request_context.set_action_body(Vec::from(body));
+    request_context.set_action_call(call_json);
 
     if let Err(e) = state.pipelines.ensure_rsc_pipeline().await {
         tracing::error!("Failed to ensure RSC pipeline for server action: {}", e);
@@ -705,11 +709,15 @@ async fn handle_server_action_at_path(
         }
     };
 
-    let mut value = match leased.execute_script("run_server_action".to_string(), script).await {
+    let mut value = match leased
+        .execute_script("run_server_action".to_string(), ACTION_CALL_SCRIPT.to_string())
+        .await
+    {
         Ok(value) => value,
         Err(e) => {
             tracing::error!("Server action execution failed: {}", e);
             let _ = leased.release().await;
+            apply_revalidations(&state, &request_context.revalidations(), None).await;
             if is_document_form_post {
                 #[expect(
                     clippy::expect_used,
@@ -732,7 +740,7 @@ async fn handle_server_action_at_path(
         }
     };
 
-    apply_revalidations(&state, &request_context.revalidations(), leased.runtime()).await;
+    apply_revalidations(&state, &request_context.revalidations(), Some(leased.runtime())).await;
 
     let redirect_config = state.config.redirect_config();
     if is_document_form_post {
@@ -804,10 +812,8 @@ async fn handle_server_action_at_path(
     }
 
     let revalidation = ActionRevalidation::of(&request_context);
-    let mut revalidated_path = None;
-    if redirect.is_none()
-        && let Some(revalidation) = revalidation
-    {
+    let mut refreshed_path = None;
+    if redirect.is_none() && revalidation.is_some() {
         let refresh_result = compose_action_refresh_route(
             &state,
             &headers,
@@ -815,8 +821,8 @@ async fn handle_server_action_at_path(
             Some(leased.runtime()),
         )
         .await;
-        revalidated_path = match refresh_result {
-            Ok(path) => path.map(|path| (revalidation, path)),
+        refreshed_path = match refresh_result {
+            Ok(path) => path,
             Err(error) => {
                 tracing::warn!(error = %error, "action refresh route composition failed");
                 None
@@ -863,7 +869,8 @@ async fn handle_server_action_at_path(
     Ok(rpc_action_flight_response(
         flight_body,
         redirect.as_deref(),
-        revalidated_path.as_ref().map(|(revalidation, path)| (*revalidation, path.as_str())),
+        revalidation,
+        refreshed_path.as_deref(),
         &request_context.pending_cookies,
     ))
 }
@@ -1635,17 +1642,14 @@ mod tests {
     }
 
     #[test]
-    fn test_action_call_script_passes_no_body() {
-        let script = action_call_script(
-            ActionMode::Reply,
-            Some("actions/foo#bar'); evil('"),
-            "text/plain;charset=UTF-8",
-        )
-        .expect("script");
+    fn test_action_call_stays_out_of_the_script_source() {
+        let call_json = action_call_json(ActionMode::Reply, Some("use module"), "use module")
+            .expect("call json");
         assert_eq!(
-            script,
-            r#"globalThis['~rari'].runServerAction({"mode":"reply","actionId":"actions/foo#bar'); evil('","contentType":"text/plain;charset=UTF-8"})"#
+            call_json,
+            r#"{"mode":"reply","actionId":"use module","contentType":"use module"}"#
         );
+        assert_eq!(ACTION_CALL_SCRIPT, "globalThis['~rari'].runServerAction()");
     }
 
     #[test]

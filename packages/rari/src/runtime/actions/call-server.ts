@@ -5,7 +5,7 @@ import {
 } from 'virtual:react-flight-client'
 import { isError } from '@/shared/utils/type-guards'
 import { serializeRouterState } from '../flight/route-cache'
-import { scheduleActionFlightRefresh } from './flight-refresh'
+import { markActionRevalidation, scheduleActionFlightRefresh } from './flight-refresh'
 
 interface ActionFlightResponse {
   a: unknown
@@ -22,14 +22,20 @@ function actionPostUrl(): string {
 
 const ALLOWED_REDIRECT_PROTOCOLS = new Set(['http:', 'https:'])
 
-function applyRedirect(redirect: string) {
+function applyRedirect(redirect: string, response: Response) {
   if (typeof window === 'undefined') return
 
   try {
     const absoluteRedirect = new URL(redirect, window.location.href)
     if (!ALLOWED_REDIRECT_PROTOCOLS.has(absoluteRedirect.protocol)) return
 
-    if (absoluteRedirect.href !== window.location.href) window.location.href = absoluteRedirect.href
+    if (absoluteRedirect.href !== window.location.href) {
+      window.location.href = absoluteRedirect.href
+      return
+    }
+
+    markActionRevalidation(response)
+    window.dispatchEvent(new CustomEvent('rari:rsc-invalidate'))
   } catch {
     // Ignore malformed redirect targets.
   }
@@ -103,7 +109,7 @@ function tryActionRedirect(response: Response): { redirect: string } | null {
   const redirectHeader = response.headers.get('x-action-redirect')
   if (redirectHeader == null || redirectHeader === '') return null
   const [location = ''] = redirectHeader.split(';')
-  if (location !== '') applyRedirect(location)
+  if (location !== '') applyRedirect(location, response)
   return { redirect: location }
 }
 

@@ -110,12 +110,16 @@ async fn invalidate_route_caches_inner(
 pub(crate) async fn apply_revalidations(
     state: &ServerState,
     revalidations: &[Revalidation],
-    sticky_runtime: &Arc<dyn JsRuntimeInterface>,
+    sticky_runtime: Option<&Arc<dyn JsRuntimeInterface>>,
 ) {
     for revalidation in revalidations {
         match revalidation {
             Revalidation::Path(path) => {
-                if let Err(error) = invalidate_route_caches_on(state, path, sticky_runtime).await {
+                let result = match sticky_runtime {
+                    Some(runtime) => invalidate_route_caches_on(state, path, runtime).await,
+                    None => invalidate_route_caches(state, path).await,
+                };
+                if let Err(error) = result {
                     tracing::warn!(error = %error, path = %path, "revalidatePath cache invalidation failed");
                 }
             }

@@ -21,6 +21,7 @@ vi.mock('virtual:react-flight-client', () => flightClientMocks)
 
 vi.mock('@rari/runtime/actions/flight-refresh', () => ({
   scheduleActionFlightRefresh: vi.fn(),
+  markActionRevalidation: vi.fn(() => true),
 }))
 
 describe('callServer', () => {
@@ -117,7 +118,12 @@ describe('callServer', () => {
     expect(contentType).toBeUndefined()
   })
 
-  it('follows x-action-redirect without decoding Flight', async () => {
+  it('refetches the page when x-action-redirect targets the current URL', async () => {
+    const windowDispatch = vi.fn<(event: Event) => boolean>()
+    vi.stubGlobal('window', {
+      location: { pathname: '/actions', search: '', href: 'http://localhost/actions' },
+      dispatchEvent: windowDispatch,
+    })
     vi.mocked(globalThis.fetch).mockResolvedValueOnce(
       new Response('', {
         status: 200,
@@ -132,7 +138,8 @@ describe('callServer', () => {
 
     expect(result).toEqual({ redirect: '/actions' })
     expect(flightClientMocks.createFromFetch).not.toHaveBeenCalled()
-    expect(globalThis.dispatchEvent).not.toHaveBeenCalled()
+    expect(windowDispatch).toHaveBeenCalledOnce()
+    expect(windowDispatch.mock.calls[0]?.[0].type).toBe('rari:rsc-invalidate')
   })
 
   it('throws when the server returns a plain text error', async () => {

@@ -258,6 +258,7 @@ pub struct RequestContext {
     render_cache_info: Mutex<Option<RenderCacheInfo>>,
     route_data: Mutex<Option<String>>,
     action_body: Mutex<Option<Vec<u8>>>,
+    action_call: Mutex<Option<String>>,
     revalidations: Mutex<Vec<Revalidation>>,
     fetch_cache: Arc<GlobalFetchCache>,
     in_flight_fetches: InFlightFetches,
@@ -279,6 +280,7 @@ impl RequestContext {
             render_cache_info: Mutex::new(None),
             route_data: Mutex::new(None),
             action_body: Mutex::new(None),
+            action_call: Mutex::new(None),
             revalidations: Mutex::new(Vec::new()),
             fetch_cache: global_fetch_cache(),
             in_flight_fetches: global_in_flight_fetches(),
@@ -345,6 +347,14 @@ impl RequestContext {
 
     pub fn take_action_body(&self) -> Option<Vec<u8>> {
         self.action_body.lock().take()
+    }
+
+    pub fn set_action_call(&self, call_json: String) {
+        *self.action_call.lock() = Some(call_json);
+    }
+
+    pub fn take_action_call(&self) -> Option<String> {
+        self.action_call.lock().take()
     }
 
     pub fn record_revalidation(&self, revalidation: Revalidation) {

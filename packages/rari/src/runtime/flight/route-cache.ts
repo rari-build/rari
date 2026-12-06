@@ -266,7 +266,11 @@ class FlightRouteCache {
   private version = 0
   private readonly listeners = new Set<CacheListener>()
   private documentSnapshot: DocumentSnapshot | null = null
-  private pendingRevalidations: RouteRevalidation[] = []
+  private pendingRevalidations: {
+    readonly revalidation: RouteRevalidation
+    readonly mark: number
+  }[] = []
+  private revalidationMark = 0
 
   subscribe = (listener: CacheListener): (() => void) => {
     this.listeners.add(listener)
@@ -439,9 +443,12 @@ class FlightRouteCache {
   }
 
   markRevalidated(revalidation: RouteRevalidation): void {
-    if (this.pendingRevalidations.some(pending => pending.kind === 'all')) return
-    if (revalidation.kind === 'all') this.pendingRevalidations = [revalidation]
-    else this.pendingRevalidations.push(revalidation)
+    this.revalidationMark += 1
+    this.pendingRevalidations.push({ revalidation, mark: this.revalidationMark })
+  }
+
+  currentRevalidationMark(): number {
+    return this.revalidationMark
   }
 
   hasPendingRevalidation(): boolean {
@@ -451,14 +458,16 @@ class FlightRouteCache {
   applyPendingRevalidation(): void {
     const pending = this.pendingRevalidations
     this.pendingRevalidations = []
-    for (const revalidation of pending) {
+    for (const { revalidation } of pending) {
       if (revalidation.kind === 'all') this.clear()
       else this.invalidate(revalidation.pathname, revalidation.search)
     }
   }
 
-  discardPendingRevalidation(): void {
-    this.pendingRevalidations = []
+  discardRevalidationsCoveredBy(requestMark: number): void {
+    this.pendingRevalidations = this.pendingRevalidations.filter(
+      pending => pending.mark > requestMark,
+    )
   }
 
   getElement(pathname: string, search: string): ReactNode | undefined {

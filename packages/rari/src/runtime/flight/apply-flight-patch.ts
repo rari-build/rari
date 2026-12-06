@@ -49,6 +49,7 @@ export function applySoftNavFlightPatch(options: {
   readonly toPathname: string
   readonly fromSearch: string
   readonly search: string
+  readonly revalidationMark?: number
 }): SoftNavFlightPatchResult {
   if (flightRouteCache.hasPendingRevalidation() && !isDocumentRoot(options.refresh)) {
     return { kind: 'hard-nav' }
@@ -60,7 +61,7 @@ export function applySoftNavFlightPatch(options: {
     if (!flightRouteCache.ingest(options.refresh, options.toPathname, options.search)) {
       return { kind: 'hard-nav' }
     }
-    flightRouteCache.discardPendingRevalidation()
+    flightRouteCache.discardRevalidationsCoveredBy(options.revalidationMark ?? 0)
   } else if (isValidElement(options.refresh)) {
     const ok = flightRouteCache.ingestSegment(options.refresh, options.toPathname, options.search)
     if (!ok) return { kind: 'hard-nav' }

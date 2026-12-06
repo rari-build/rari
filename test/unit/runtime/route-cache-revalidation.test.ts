@@ -28,10 +28,11 @@ function reuse(text: string): ReactElement {
   )
 }
 
-function softNav(refresh: ReactNode, previousDocument: ReactElement) {
+function softNav(refresh: ReactNode, previousDocument: ReactElement, revalidationMark = 0) {
   return applySoftNavFlightPatch({
     previousDocument,
     refresh,
+    revalidationMark,
     fromPathname: '/',
     toPathname: '/about',
     fromSearch: '',
@@ -80,13 +81,27 @@ describe('route cache revalidation after a server action', () => {
     expect(flightRouteCache.hasPendingRevalidation()).toBe(true)
   })
 
-  it('takes a whole fresh document and drops the pending revalidation', () => {
+  it('drops only the revalidations queued before the navigation request', () => {
+    const home = doc('home')
+    flightRouteCache.set('/', '', home)
+    flightRouteCache.markRevalidated({ kind: 'all' })
+    const requestMark = flightRouteCache.currentRevalidationMark()
+    flightRouteCache.markRevalidated({ kind: 'route', pathname: '/', search: '' })
+
+    expect(softNav(doc('about'), home, requestMark).kind).toBe('merged')
+    expect(flightRouteCache.hasRoute('/about', '')).toBe(true)
+    expect(flightRouteCache.hasPendingRevalidation()).toBe(true)
+
+    flightRouteCache.discardRevalidationsCoveredBy(flightRouteCache.currentRevalidationMark())
+    expect(flightRouteCache.hasPendingRevalidation()).toBe(false)
+  })
+
+  it('keeps the queue when a document does not say when it was requested', () => {
     const home = doc('home')
     flightRouteCache.set('/', '', home)
     flightRouteCache.markRevalidated({ kind: 'all' })
 
     expect(softNav(doc('about'), home).kind).toBe('merged')
-    expect(flightRouteCache.hasPendingRevalidation()).toBe(false)
-    expect(flightRouteCache.hasRoute('/about', '')).toBe(true)
+    expect(flightRouteCache.hasPendingRevalidation()).toBe(true)
   })
 })

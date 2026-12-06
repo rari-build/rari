@@ -97,8 +97,15 @@ async function handleReplyActionMode(
   return stashRpcActionResult(result)
 }
 
-async function runServerAction(call: Readonly<ServerActionCall>): Promise<Record<string, unknown>> {
+function takeActionCall(): ServerActionCall {
+  const json = Deno.core.ops.op_rari_take_action_call(g['~rari']?.currentRequestId?.() ?? '')
+  if (json === '') throw new Error('Server action call missing from the request')
+  return JSON.parse(json) as ServerActionCall // oxlint-disable-line typescript/no-unsafe-type-assertion
+}
+
+async function runServerAction(): Promise<Record<string, unknown>> {
   try {
+    const call = takeActionCall()
     if (typeof g['~rari']?.loadRscReactVendors === 'function') g['~rari'].loadRscReactVendors()
 
     const flightServer = g['~reactServerRenderer'] as FlightServerActions | undefined // oxlint-disable-line typescript/no-unsafe-type-assertion

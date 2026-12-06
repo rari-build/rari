@@ -1,7 +1,12 @@
 import type { ActionRevalidationKind } from './revalidation-kind'
 import { isValidElement } from 'react'
 import { isFlightThenable, isRecord } from '@/shared/utils/type-guards'
-import { ActionDidNotRevalidate, parseActionRevalidationKind } from './revalidation-kind'
+import { currentRouteLocation, flightRouteCache } from '../flight/route-cache'
+import {
+  ActionDidNotRevalidate,
+  ActionDidRevalidateStaticAndDynamic,
+  parseActionRevalidationKind,
+} from './revalidation-kind'
 
 export interface ActionFlightRefreshDetail {
   element: unknown
@@ -27,6 +32,24 @@ function resolveRefreshElement(refreshFlight: ActionFlightResponseShape['f']): u
   return refreshFlight
 }
 
+export function markActionRevalidation(response: Response): boolean {
+  const revalidationKind = parseActionRevalidationKind(response.headers.get('x-action-revalidated'))
+  if (revalidationKind === ActionDidNotRevalidate) return false
+
+  const { pathname, search } = currentRouteLocation()
+  const revalidatedPath = response.headers.get('x-action-revalidated-path')
+  flightRouteCache.markRevalidated(
+    revalidationKind === ActionDidRevalidateStaticAndDynamic
+      ? { kind: 'all' }
+      : {
+          kind: 'route',
+          pathname: revalidatedPath != null && revalidatedPath !== '' ? revalidatedPath : pathname,
+          search,
+        },
+  )
+  return true
+}
+
 export function scheduleActionFlightRefresh(
   response: Response,
   flightResponse: ActionFlightResponseShape,
@@ -34,13 +57,18 @@ export function scheduleActionFlightRefresh(
 ): void {
   if (typeof globalThis.dispatchEvent !== 'function') return
 
-  if (isRedirectResult(actionResult)) return
-
-  const refreshElement = resolveRefreshElement(flightResponse.f)
-  if (refreshElement == null || !isActionRefreshRoot(refreshElement)) return
-
   const revalidationKind = parseActionRevalidationKind(response.headers.get('x-action-revalidated'))
   if (revalidationKind === ActionDidNotRevalidate) return
+
+  const refreshElement = resolveRefreshElement(flightResponse.f)
+  if (
+    isRedirectResult(actionResult) ||
+    refreshElement == null ||
+    !isActionRefreshRoot(refreshElement)
+  ) {
+    markActionRevalidation(response)
+    return
+  }
 
   const revalidatedPath = response.headers.get('x-action-revalidated-path') ?? undefined
 
