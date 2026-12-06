@@ -33,24 +33,25 @@ async function encodeActionFlightResponse(
   return readStreamToLastRscBinary(source)
 }
 
-function withSkipRefreshMarker(result: unknown): unknown {
-  if (result == null || typeof result !== 'object' || Array.isArray(result)) return result
+function isObjectResult(result: unknown): result is Readonly<Record<string, unknown>> {
+  return result != null && typeof result === 'object' && !Array.isArray(result)
+}
 
-  return {
-    ...Object.fromEntries(Object.entries(result)),
-    '~rariSkipRefresh': true,
-  }
+function actionResultMetadata(result: unknown): Record<string, unknown> {
+  const metadata: Record<string, unknown> = {}
+  if (!isObjectResult(result)) return metadata
+
+  for (const key of ['redirect', 'success', 'error']) if (key in result) metadata[key] = result[key]
+
+  return metadata
 }
 
 function stashRpcActionResult(result: unknown): Record<string, unknown> {
   const rari = (g['~rari'] ??= {})
-
-  rari.pendingActionResult = withSkipRefreshMarker(result)
+  rari.pendingActionResult = result
 
   const metadata: Record<string, unknown> = { '~actionFlightPending': true }
-  if (result != null && typeof result === 'object' && 'redirect' in result) {
-    metadata.redirect = (result as { redirect?: unknown }).redirect
-  }
-
+  const { redirect } = actionResultMetadata(result)
+  if (redirect !== undefined) metadata.redirect = redirect
   return metadata
 }

@@ -329,6 +329,17 @@ function formatLoadedModule(
   }
 }
 
+const suspenseModules = new WeakMap<LazyComponentInfo, Map<string, unknown>>()
+
+function cachedSuspenseModule(componentInfo: LazyComponentInfo, exportName?: string): unknown {
+  return suspenseModules.get(componentInfo)?.get(suspenseExportKey(componentInfo, exportName))
+}
+
+function suspenseExportKey(componentInfo: LazyComponentInfo, exportName?: string): string {
+  const resolvedExport = resolveExportName(componentInfo, exportName)
+  return resolvedExport != null && resolvedExport !== '' ? resolvedExport : 'default'
+}
+
 function createSuspenseModule(
   componentInfo: LazyComponentInfo,
   id: string,
@@ -336,7 +347,7 @@ function createSuspenseModule(
   exportName?: string,
 ): any {
   const resolvedExport = resolveExportName(componentInfo, exportName)
-  const exportKey = resolvedExport != null && resolvedExport !== '' ? resolvedExport : 'default'
+  const exportKey = suspenseExportKey(componentInfo, exportName)
 
   const SuspendingComponent = (props: any) => {
     if (componentInfo.loadError != null) throw toError(componentInfo.loadError)
@@ -352,15 +363,22 @@ function createSuspenseModule(
       return createElement(Component, props)
     }
     // oxlint-disable-next-line typescript/only-throw-error
-    throw loadPromise
+    throw startComponentLoad(componentInfo) ?? loadPromise
   }
   SuspendingComponent.displayName = `Lazy(${componentInfo.displayName ?? componentInfo.exportName ?? id})`
 
-  return {
+  const suspenseModule = {
     default: SuspendingComponent,
     [exportKey]: SuspendingComponent,
     __esModule: true,
   }
+  let byExport = suspenseModules.get(componentInfo)
+  if (byExport == null) {
+    byExport = new Map()
+    suspenseModules.set(componentInfo, byExport)
+  }
+  byExport.set(exportKey, suspenseModule)
+  return suspenseModule
 }
 
 export function requireClientComponent(id: string): any {
@@ -373,6 +391,9 @@ export function requireClientComponent(id: string): any {
   }
 
   const { info: componentInfo, exportName } = lookup
+
+  const suspenseModule = cachedSuspenseModule(componentInfo, exportName)
+  if (suspenseModule != null) return suspenseModule
 
   if (componentInfo.component != null)
     return formatLoadedModule(componentInfo, componentInfo.component, exportName)

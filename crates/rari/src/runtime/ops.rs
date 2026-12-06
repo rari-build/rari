@@ -22,7 +22,9 @@ use crate::{
     server::{
         actions,
         host::utils::client,
-        middleware::request_context::{PendingCookie, PendingCookieKey, RequestContext},
+        middleware::request_context::{
+            PendingCookie, PendingCookieKey, RequestContext, Revalidation,
+        },
     },
 };
 
@@ -307,6 +309,31 @@ pub fn op_rari_put_rsc_binary(#[string] key: &str, #[buffer] bytes: &[u8]) {
     put_rsc_binary(key, bytes);
 }
 
+#[op2]
+#[buffer]
+pub fn op_rari_take_action_body(state: &OpState, #[string] request_id: &str) -> Vec<u8> {
+    resolve_request_context(state, Some(request_id))
+        .and_then(|ctx| ctx.take_action_body())
+        .unwrap_or_default()
+}
+
+#[op2(fast)]
+pub fn op_rari_record_revalidation(
+    state: &OpState,
+    #[string] request_id: &str,
+    #[string] kind: &str,
+    #[string] value: &str,
+) {
+    let revalidation = match kind {
+        "tag" => Revalidation::Tag(value.to_string()),
+        "path" => Revalidation::Path(value.to_string()),
+        _ => return,
+    };
+    if let Some(ctx) = resolve_request_context(state, Some(request_id)) {
+        ctx.record_revalidation(revalidation);
+    }
+}
+
 pub fn static_html_slot_key(request_id: &str) -> String {
     format!("static-html:{request_id}")
 }
@@ -515,6 +542,8 @@ pub fn get_streaming_ops() -> Vec<OpDecl> {
         op_rari_put_rsc_binary(),
         op_rari_put_static_html(),
         op_rari_take_route_data(),
+        op_rari_take_action_body(),
+        op_rari_record_revalidation(),
         op_main_module(),
         op_ppid(),
         op_send_chunk_to_rust(),

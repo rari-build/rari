@@ -8,18 +8,12 @@ pub const DEFAULT_MAX_SCRIPT_EXECUTION_TIME_MS: u64 = 3000;
 pub const DEFAULT_MAX_MEMORY_PER_COMPONENT_MB: usize = 50;
 pub const DEFAULT_MAX_CACHE_SIZE: usize = 1000;
 
-pub const ACTION_FLIGHT_ENCODE_SCRIPT: &str = concat!(
+pub const ACTION_SCRIPT: &str = concat!(
     include_str!("js/stream_utils.ts"),
-    include_str!("js/action_flight_shared.ts"),
-    include_str!("js/action_flight_encode.ts"),
-);
-pub const ACTION_HANDLER_SCRIPT: &str = concat!(
-    "// rari-action-handler-v3\n",
     include_str!("js/action_fn_resolver.ts"),
-    include_str!("js/action_args_validation.core.ts"),
-    include_str!("js/stream_utils.ts"),
     include_str!("js/action_flight_shared.ts"),
     include_str!("js/action_handler.ts"),
+    include_str!("js/action_flight_encode.ts"),
 );
 
 pub const FIZZ_RENDER_SCRIPT: &str =

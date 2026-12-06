@@ -33,20 +33,27 @@ describe('action-flight-refresh', () => {
     expect(globalThis.dispatchEvent).not.toHaveBeenCalled()
   })
 
-  it('skips refresh when the action result opts out via ~rariSkipRefresh', () => {
+  it('refreshes after an action that returns an object', async () => {
     const response = new Response('', {
       headers: {
-        'x-action-revalidated': '2',
+        'x-action-revalidated': '1',
         'x-action-revalidated-path': '/actions',
       },
     })
 
-    scheduleActionFlightRefresh(
-      response,
-      { f: refreshElement },
-      { 'success': true, '~rariSkipRefresh': true },
-    )
+    scheduleActionFlightRefresh(response, { f: refreshElement }, { success: true })
 
+    await vi.waitFor(() => {
+      expect(globalThis.dispatchEvent).toHaveBeenCalled()
+    })
+  })
+
+  it('does not refresh when the server did not revalidate', async () => {
+    scheduleActionFlightRefresh(new Response(''), { f: refreshElement }, undefined)
+
+    await new Promise(resolve => {
+      setTimeout(resolve, 10)
+    })
     expect(globalThis.dispatchEvent).not.toHaveBeenCalled()
   })
 

@@ -209,13 +209,14 @@ interface GlobalThis {
     lastRscBinary?: Uint8Array
     actionPostUrl?: string
     actionRefreshSearch?: string
-    actionFlightBinaryKey?: string
     isActionRefreshCompose?: boolean
     actionRefreshElement?: unknown
     actionFormState?: unknown
     capturedElement?: unknown
     capturedByStream?: Record<string, unknown>
     pendingActionResult?: unknown
+    runServerAction?: (call: Readonly<ServerActionCall>) => Promise<Record<string, unknown>>
+    encodeActionFlight?: (binaryKey: string) => Promise<{ '~actionFlight': true }>
     exportOwners?: Record<string, string>
     metadataCollector?: {
       collect: (
@@ -345,7 +346,6 @@ interface GlobalThis {
     loadFullReactVendors?: () => boolean
     loadRscReactVendors?: () => boolean
   }
-  '__RARI_ACTION_ARGS_VALIDATION__'?: ActionArgsValidationApi
 }
 
 declare const g: GlobalThis

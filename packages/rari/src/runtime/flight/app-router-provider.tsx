@@ -977,32 +977,39 @@ export function AppRouterProvider({
       }
       saveFormState()
 
-      try {
+      const invalidateRevalidatedRoutes = () => {
         if (detail.revalidationKind === ActionDidRevalidateStaticAndDynamic)
           flightRouteCache.clear()
         else if (detail.revalidatedPath != null && detail.revalidatedPath !== '')
           flightRouteCache.invalidate(detail.revalidatedPath, search)
         else flightRouteCache.invalidate(pathname, search)
+      }
 
+      try {
         const currentPayload = rscPayloadRef.current
         const fallbackElement = currentPayload?.element
-        const cachedElement =
-          flightRouteCache.getElement(pathname, search) ??
-          (fallbackElement != null && isFlightThenable<ReactNode>(fallbackElement)
-            ? null
-            : (fallbackElement ?? null))
         const refreshElement = detail.element
 
         void (async () => {
           try {
             const resolvedRefresh = await unwrapFlightContent(refreshElement)
-            if (
-              refreshGeneration !== actionRefreshGenerationRef.current ||
-              currentNavigationIdRef.current !== expectedNavigationId
-            )
+            if (refreshGeneration !== actionRefreshGenerationRef.current) return
+            if (currentNavigationIdRef.current !== expectedNavigationId) {
+              invalidateRevalidatedRoutes()
               return
+            }
             const { pathname: currentPath, search: currentSearch } = currentRouteLocation()
-            if (`${currentPath}${currentSearch}` !== expectedRoute) return
+            if (`${currentPath}${currentSearch}` !== expectedRoute) {
+              invalidateRevalidatedRoutes()
+              return
+            }
+
+            invalidateRevalidatedRoutes()
+            const cachedElement =
+              flightRouteCache.getElement(pathname, search) ??
+              (fallbackElement != null && isFlightThenable<ReactNode>(fallbackElement)
+                ? null
+                : (fallbackElement ?? null))
 
             const patched = applyActionFlightPatch({
               previousDocument: cachedElement ?? null,

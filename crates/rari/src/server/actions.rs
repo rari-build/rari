@@ -1,14 +1,6 @@
 #![expect(clippy::too_many_lines)]
 
-use std::{
-    env,
-    fmt::Write,
-    str,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
-};
+use std::{env, fmt::Write, str, sync::Arc};
 
 use axum::{
     body::{Body, Bytes},
@@ -23,14 +15,13 @@ use serde_json::Value;
 
 use crate::{
     error::RariError,
-    rendering::{
-        base::constants::{ACTION_FLIGHT_ENCODE_SCRIPT, ACTION_HANDLER_SCRIPT},
-        layout::{LayoutRenderer, create_layout_context},
-    },
+    rendering::layout::{LayoutRenderer, create_layout_context},
     runtime::{factory::JsRuntimeInterface, ops::RscBinarySlot},
     server::{
         ServerState,
-        cache::revalidate::{invalidate_route_caches, invalidate_route_caches_on},
+        cache::revalidate::{
+            apply_revalidations, invalidate_route_caches, invalidate_route_caches_on,
+        },
         config::RedirectConfig,
         error_response,
         host::utils::http::{extract_headers, extract_search_params, is_origin_allowed},
@@ -172,58 +163,21 @@ fn check_origin(headers: &HeaderMap, allowed_origins: &[String]) -> Result<(), R
     Err(RariError::forbidden("Origin or referer required"))
 }
 
-fn build_reply_action_script(action_id: &str, body_text: &str) -> Result<String, RariError> {
-    let action_id_json = serde_json::to_string(action_id)
-        .map_err(|e| RariError::serialization(format!("Failed to serialize action id: {e}")))?;
-    let body_text_json = serde_json::to_string(body_text)
-        .map_err(|e| RariError::serialization(format!("Failed to serialize action body: {e}")))?;
-
-    Ok(ACTION_HANDLER_SCRIPT
-        .cow_replace("__RARI_ACTION_MODE__", "\"reply\"")
-        .cow_replace("__RARI_ACTION_ID__", &action_id_json)
-        .cow_replace("__RARI_ACTION_BODY__", &body_text_json)
-        .cow_replace("__RARI_ACTION_BODY_B64__", "\"\"")
-        .cow_replace("__RARI_ACTION_CONTENT_TYPE__", "\"\"")
-        .cow_replace("__RARI_ACTION_FORM_ENTRIES__", "[]")
-        .into_owned())
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActionMode {
+    Form,
+    Reply,
+    ReplyMultipart,
 }
 
-fn build_multipart_action_script(
-    action_id: &str,
-    body: &[u8],
-    content_type: &str,
-) -> Result<String, RariError> {
-    let action_id_json = serde_json::to_string(action_id)
-        .map_err(|e| RariError::serialization(format!("Failed to serialize action id: {e}")))?;
-    let body_b64_json = serde_json::to_string(&BASE64_STANDARD.encode(body))
-        .map_err(|e| RariError::serialization(format!("Failed to serialize action body: {e}")))?;
-    let content_type_json = serde_json::to_string(content_type)
-        .map_err(|e| RariError::serialization(format!("Failed to serialize content type: {e}")))?;
-
-    Ok(ACTION_HANDLER_SCRIPT
-        .cow_replace("__RARI_ACTION_MODE__", "\"reply-multipart\"")
-        .cow_replace("__RARI_ACTION_ID__", &action_id_json)
-        .cow_replace("__RARI_ACTION_BODY__", "\"\"")
-        .cow_replace("__RARI_ACTION_BODY_B64__", &body_b64_json)
-        .cow_replace("__RARI_ACTION_CONTENT_TYPE__", &content_type_json)
-        .cow_replace("__RARI_ACTION_FORM_ENTRIES__", "[]")
-        .into_owned())
-}
-
-fn build_form_action_script(body: &[u8], content_type: &str) -> Result<String, RariError> {
-    let body_b64_json = serde_json::to_string(&BASE64_STANDARD.encode(body))
-        .map_err(|e| RariError::serialization(format!("Failed to serialize action body: {e}")))?;
-    let content_type_json = serde_json::to_string(content_type)
-        .map_err(|e| RariError::serialization(format!("Failed to serialize content type: {e}")))?;
-
-    Ok(ACTION_HANDLER_SCRIPT
-        .cow_replace("__RARI_ACTION_MODE__", "\"form\"")
-        .cow_replace("__RARI_ACTION_ID__", "\"\"")
-        .cow_replace("__RARI_ACTION_BODY__", "\"\"")
-        .cow_replace("__RARI_ACTION_BODY_B64__", &body_b64_json)
-        .cow_replace("__RARI_ACTION_CONTENT_TYPE__", &content_type_json)
-        .cow_replace("__RARI_ACTION_FORM_ENTRIES__", "[]")
-        .into_owned())
+impl ActionMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Form => "form",
+            Self::Reply => "reply",
+            Self::ReplyMultipart => "reply-multipart",
+        }
+    }
 }
 
 fn is_form_content_type(content_type: &str) -> bool {
@@ -231,39 +185,41 @@ fn is_form_content_type(content_type: &str) -> bool {
         || content_type.starts_with("application/x-www-form-urlencoded")
 }
 
-fn action_script_name(action_id: Option<&str>) -> String {
-    static SCRIPT_COUNTER: AtomicU64 = AtomicU64::new(0);
-    let nonce = SCRIPT_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let base = match action_id {
-        Some(action_id) => {
-            format!("action_{}", action_id.cow_replace('/', "_").cow_replace('#', "_"))
-        }
-        None => "action_form".to_string(),
-    };
-    // Use a request-scoped suffix for cache keys. `#` breaks TypeScript transpilation.
-    format!("{base}_req{nonce}.ts")
-}
-
-fn build_action_script(
+fn action_mode(
     action_id: Option<&str>,
     content_type: &str,
     body: &[u8],
-) -> Result<String, RariError> {
+) -> Result<ActionMode, RariError> {
     match action_id {
-        Some(action_id) if content_type.starts_with("multipart/form-data") => {
-            build_multipart_action_script(action_id, body, content_type)
+        Some(_) if content_type.starts_with("multipart/form-data") => {
+            Ok(ActionMode::ReplyMultipart)
         }
-        Some(action_id) => {
-            let body_text = str::from_utf8(body).map_err(|_| {
+        Some(_) => {
+            str::from_utf8(body).map_err(|_| {
                 RariError::bad_request("Server action body is not valid UTF-8".to_string())
             })?;
-            build_reply_action_script(action_id, body_text)
+            Ok(ActionMode::Reply)
         }
-        None if is_form_content_type(content_type) => build_form_action_script(body, content_type),
+        None if is_form_content_type(content_type) => Ok(ActionMode::Form),
         None => Err(RariError::bad_request(
             "Missing rsc-action-id header for non-form server action request".to_string(),
         )),
     }
+}
+
+fn action_call_script(
+    mode: ActionMode,
+    action_id: Option<&str>,
+    content_type: &str,
+) -> Result<String, RariError> {
+    let call = serde_json::json!({
+        "mode": mode.as_str(),
+        "actionId": action_id.unwrap_or_default(),
+        "contentType": content_type,
+    });
+    let call_json = serde_json::to_string(&call)
+        .map_err(|e| RariError::serialization(format!("Failed to serialize action call: {e}")))?;
+    Ok(format!("globalThis['~rari'].runServerAction({call_json})"))
 }
 
 fn redirect_target_path(redirect_url: &str) -> String {
@@ -312,7 +268,30 @@ fn document_form_redirect_response(
 }
 
 const ACTION_FORM_STATE_COOKIE: &str = "rari-action-form-state";
-const ACTION_REVALIDATION_DYNAMIC_ONLY: &str = "2";
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActionRevalidation {
+    StaticAndDynamic,
+    DynamicOnly,
+}
+
+impl ActionRevalidation {
+    fn of(request_context: &RequestContext) -> Option<Self> {
+        if request_context.was_revalidated() {
+            Some(Self::StaticAndDynamic)
+        } else if !request_context.pending_cookies.is_empty() {
+            Some(Self::DynamicOnly)
+        } else {
+            None
+        }
+    }
+
+    fn header_value(self) -> &'static str {
+        match self {
+            Self::StaticAndDynamic => "1",
+            Self::DynamicOnly => "2",
+        }
+    }
+}
 
 fn action_form_state_cookie_secure() -> bool {
     env::var("NODE_ENV").map(|value| value == "production").unwrap_or(false)
@@ -435,7 +414,7 @@ fn rpc_action_error_response(
 fn rpc_action_flight_response(
     body: Vec<u8>,
     redirect: Option<&str>,
-    revalidated_path: Option<&str>,
+    revalidated: Option<(ActionRevalidation, &str)>,
     pending_cookies: &dashmap::DashMap<PendingCookieKey, PendingCookie>,
 ) -> Response {
     let mut builder = Response::builder()
@@ -447,9 +426,9 @@ fn rpc_action_flight_response(
         builder = builder.header("x-action-redirect", format!("{redirect_url};push"));
     }
 
-    if let Some(path) = revalidated_path {
+    if let Some((revalidation, path)) = revalidated {
         builder = builder
-            .header("x-action-revalidated", ACTION_REVALIDATION_DYNAMIC_ONLY)
+            .header("x-action-revalidated", revalidation.header_value())
             .header("x-action-revalidated-path", path);
     }
 
@@ -676,7 +655,9 @@ async fn handle_server_action_at_path(
 
     let runtime = Arc::clone(state.pipelines.runtime());
 
-    let script = match build_action_script(action_id, content_type, &body) {
+    let script = match action_mode(action_id, content_type, &body)
+        .and_then(|mode| action_call_script(mode, action_id, content_type))
+    {
         Ok(script) => script,
         Err(e) => {
             tracing::error!("Failed to build action script: {}", e);
@@ -688,7 +669,7 @@ async fn handle_server_action_at_path(
         }
     };
 
-    let script_name = action_script_name(action_id);
+    request_context.set_action_body(Vec::from(body));
 
     if let Err(e) = state.pipelines.ensure_rsc_pipeline().await {
         tracing::error!("Failed to ensure RSC pipeline for server action: {}", e);
@@ -724,7 +705,7 @@ async fn handle_server_action_at_path(
         }
     };
 
-    let mut value = match leased.execute_script(script_name, script).await {
+    let mut value = match leased.execute_script("run_server_action".to_string(), script).await {
         Ok(value) => value,
         Err(e) => {
             tracing::error!("Server action execution failed: {}", e);
@@ -750,6 +731,8 @@ async fn handle_server_action_at_path(
             ));
         }
     };
+
+    apply_revalidations(&state, &request_context.revalidations(), leased.runtime()).await;
 
     let redirect_config = state.config.redirect_config();
     if is_document_form_post {
@@ -820,8 +803,11 @@ async fn handle_server_action_at_path(
         return Ok(response);
     }
 
+    let revalidation = ActionRevalidation::of(&request_context);
     let mut revalidated_path = None;
-    if redirect.is_none() {
+    if redirect.is_none()
+        && let Some(revalidation) = revalidation
+    {
         let refresh_result = compose_action_refresh_route(
             &state,
             &headers,
@@ -830,7 +816,7 @@ async fn handle_server_action_at_path(
         )
         .await;
         revalidated_path = match refresh_result {
-            Ok(path) => path,
+            Ok(path) => path.map(|path| (revalidation, path)),
             Err(error) => {
                 tracing::warn!(error = %error, "action refresh route composition failed");
                 None
@@ -838,21 +824,13 @@ async fn handle_server_action_at_path(
         };
     }
 
-    // Request-unique name so the encode script is never served from module cache /
-    // already-evaluated shortcuts (fixed names can leave lastRscBinary stale).
-    let encode_script_name = {
-        static ENCODE_COUNTER: AtomicU64 = AtomicU64::new(0);
-        let nonce = ENCODE_COUNTER.fetch_add(1, Ordering::Relaxed);
-        format!("action_flight_encode_req{nonce}.ts")
-    };
-
     let flight_binary = RscBinarySlot::new();
     let encode_script = format!(
-        "(globalThis['~rari'] ??= {{}}).actionFlightBinaryKey = '{}';\n{ACTION_FLIGHT_ENCODE_SCRIPT}",
-        flight_binary.key()
+        "globalThis['~rari'].encodeActionFlight({})",
+        serde_json::to_string(flight_binary.key()).unwrap_or_default()
     );
     let flight_body = match async {
-        leased.execute_script(encode_script_name, encode_script).await?;
+        leased.execute_script("encode_action_flight".to_string(), encode_script).await?;
         Ok::<_, RariError>(flight_binary.take())
     }
     .await
@@ -885,7 +863,7 @@ async fn handle_server_action_at_path(
     Ok(rpc_action_flight_response(
         flight_body,
         redirect.as_deref(),
-        revalidated_path.as_deref(),
+        revalidated_path.as_ref().map(|(revalidation, path)| (*revalidation, path.as_str())),
         &request_context.pending_cookies,
     ))
 }
@@ -1075,7 +1053,13 @@ pub fn build_set_cookie_header(cookie: &PendingCookie) -> Result<String, RariErr
 #[expect(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::server::{config::RedirectConfig, middleware::request_context::PendingCookie};
+    use crate::{
+        rendering::base::constants::ACTION_SCRIPT,
+        server::{
+            config::RedirectConfig,
+            middleware::request_context::{PendingCookie, Revalidation},
+        },
+    };
 
     #[test]
     fn test_redirect_relative_url_allowed() {
@@ -1621,44 +1605,83 @@ mod tests {
     }
 
     #[test]
-    fn test_build_action_script_reply_mode() {
-        use super::build_action_script;
+    fn test_action_mode() {
+        assert_eq!(
+            action_mode(Some("actions/foo#bar"), "text/plain;charset=UTF-8", b"[\"hello\"]")
+                .expect("mode"),
+            ActionMode::Reply
+        );
+        assert_eq!(
+            action_mode(Some("actions/foo#bar"), "multipart/form-data; boundary=test", b"\xff")
+                .expect("mode"),
+            ActionMode::ReplyMultipart
+        );
+        assert_eq!(
+            action_mode(None, "multipart/form-data; boundary=test", b"--test\r\n").expect("mode"),
+            ActionMode::Form
+        );
+        assert!(
+            action_mode(Some("actions/foo#bar"), "text/plain", b"\xff")
+                .expect_err("invalid UTF-8")
+                .to_string()
+                .contains("UTF-8")
+        );
+    }
 
-        let script = build_action_script(
-            Some("actions/foo#bar"),
+    #[test]
+    fn test_action_mode_requires_form_without_action_id() {
+        let err = action_mode(None, "text/plain", b"{}").expect_err("error");
+        assert!(err.to_string().contains("rsc-action-id"));
+    }
+
+    #[test]
+    fn test_action_call_script_passes_no_body() {
+        let script = action_call_script(
+            ActionMode::Reply,
+            Some("actions/foo#bar'); evil('"),
             "text/plain;charset=UTF-8",
-            b"[\"hello\"]",
         )
         .expect("script");
-
-        assert!(script.contains("\"reply\""));
-        assert!(script.contains("decodeReply"));
+        assert_eq!(
+            script,
+            r#"globalThis['~rari'].runServerAction({"mode":"reply","actionId":"actions/foo#bar'); evil('","contentType":"text/plain;charset=UTF-8"})"#
+        );
     }
 
     #[test]
-    fn test_build_form_action_script_mode() {
-        use super::build_form_action_script;
+    fn test_action_revalidation_follows_what_the_action_changed() {
+        let unchanged = RequestContext::new("/todos".to_string());
+        assert_eq!(ActionRevalidation::of(&unchanged), None);
 
-        let script = build_form_action_script(b"--test\r\n", "multipart/form-data; boundary=test")
-            .expect("script");
+        let cookies = RequestContext::new("/todos".to_string());
+        cookies.pending_cookies.insert(
+            PendingCookieKey::new("theme", Some("/"), None),
+            PendingCookie {
+                name: "theme".to_string(),
+                value: "dark".to_string(),
+                path: Some("/".to_string()),
+                domain: None,
+                max_age: None,
+                expires: None,
+                secure: false,
+                http_only: false,
+                same_site: None,
+                priority: None,
+                partitioned: false,
+            },
+        );
+        assert_eq!(ActionRevalidation::of(&cookies), Some(ActionRevalidation::DynamicOnly));
 
-        assert!(script.contains("\"form\""));
-        assert!(script.contains("decodeAction"));
+        cookies.record_revalidation(Revalidation::Tag("todos".to_string()));
+        assert_eq!(ActionRevalidation::of(&cookies), Some(ActionRevalidation::StaticAndDynamic));
+        assert_eq!(ActionRevalidation::StaticAndDynamic.header_value(), "1");
+        assert_eq!(ActionRevalidation::DynamicOnly.header_value(), "2");
     }
 
     #[test]
-    fn test_action_handler_script_has_isolate_safe_validation() {
-        assert!(ACTION_HANDLER_SCRIPT.contains("rari-action-handler-v3"));
-        assert!(ACTION_HANDLER_SCRIPT.contains("g.__RARI_ACTION_ARGS_VALIDATION__"));
-        assert!(ACTION_HANDLER_SCRIPT.contains("getActionArgsValidationApi"));
-        assert!(ACTION_HANDLER_SCRIPT.contains("initActionArgsValidationCore"));
-    }
-
-    #[test]
-    fn test_build_action_script_requires_form_without_action_id() {
-        use super::build_action_script;
-
-        let err = build_action_script(None, "text/plain", b"{}").expect_err("error");
-        assert!(err.to_string().contains("rsc-action-id"));
+    fn test_action_script_installs_handlers() {
+        assert!(ACTION_SCRIPT.contains(".runServerAction = runServerAction"));
+        assert!(ACTION_SCRIPT.contains(".encodeActionFlight = encodeActionFlight"));
+        assert!(!ACTION_SCRIPT.contains("validateActionArgs"));
     }
 }

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tokio::sync::OnceCell;
 
 use super::constants::{
-    FIZZ_RENDER_SCRIPT, LOAD_FULL_REACT_VENDORS_SCRIPT, LOAD_RSC_VENDORS_SCRIPT,
+    ACTION_SCRIPT, FIZZ_RENDER_SCRIPT, LOAD_FULL_REACT_VENDORS_SCRIPT, LOAD_RSC_VENDORS_SCRIPT,
     ROUTE_COMPOSER_SCRIPT, RSC_RENDERER_SCRIPT, STREAMING_FIZZ_SCRIPT,
     STREAMING_PIPELINE_READY_CHECK,
 };
@@ -124,12 +124,14 @@ impl RenderPipelines {
             PipelineScripts::Rsc => &[
                 ("rsc_renderer.ts", RSC_RENDERER_SCRIPT),
                 ("route_composer.ts", ROUTE_COMPOSER_SCRIPT),
+                ("action.ts", ACTION_SCRIPT),
             ],
             PipelineScripts::Streaming => &[
                 ("fizz_render.ts", FIZZ_RENDER_SCRIPT),
                 ("rsc_renderer.ts", RSC_RENDERER_SCRIPT),
                 ("route_composer.ts", ROUTE_COMPOSER_SCRIPT),
                 ("streaming_fizz.ts", STREAMING_FIZZ_SCRIPT),
+                ("action.ts", ACTION_SCRIPT),
             ],
         }
     }

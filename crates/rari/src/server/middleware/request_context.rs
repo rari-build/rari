@@ -247,9 +247,18 @@ pub struct RenderCacheInfo {
     pub cache_tags: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Revalidation {
+    Tag(String),
+    Path(String),
+}
+
 pub struct RequestContext {
     render_cache_info: Mutex<Option<RenderCacheInfo>>,
     route_data: Mutex<Option<String>>,
+    action_body: Mutex<Option<Vec<u8>>>,
+    revalidations: Mutex<Vec<Revalidation>>,
     fetch_cache: Arc<GlobalFetchCache>,
     in_flight_fetches: InFlightFetches,
     request_id: String,
@@ -269,6 +278,8 @@ impl RequestContext {
         Self {
             render_cache_info: Mutex::new(None),
             route_data: Mutex::new(None),
+            action_body: Mutex::new(None),
+            revalidations: Mutex::new(Vec::new()),
             fetch_cache: global_fetch_cache(),
             in_flight_fetches: global_in_flight_fetches(),
             request_id: Uuid::new_v4().to_string(),
@@ -326,6 +337,29 @@ impl RequestContext {
 
     pub fn take_route_data(&self) -> Option<String> {
         self.route_data.lock().take()
+    }
+
+    pub fn set_action_body(&self, body: Vec<u8>) {
+        *self.action_body.lock() = Some(body);
+    }
+
+    pub fn take_action_body(&self) -> Option<Vec<u8>> {
+        self.action_body.lock().take()
+    }
+
+    pub fn record_revalidation(&self, revalidation: Revalidation) {
+        let mut revalidations = self.revalidations.lock();
+        if !revalidations.contains(&revalidation) {
+            revalidations.push(revalidation);
+        }
+    }
+
+    pub fn was_revalidated(&self) -> bool {
+        !self.revalidations.lock().is_empty()
+    }
+
+    pub fn revalidations(&self) -> Vec<Revalidation> {
+        self.revalidations.lock().clone()
     }
 
     pub fn render_cache_info(&self) -> Option<RenderCacheInfo> {

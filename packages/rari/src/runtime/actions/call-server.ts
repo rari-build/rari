@@ -3,7 +3,7 @@ import {
   createTemporaryReferenceSet,
   encodeReply,
 } from 'virtual:react-flight-client'
-import { isError, isRecord } from '@/shared/utils/type-guards'
+import { isError } from '@/shared/utils/type-guards'
 import { serializeRouterState } from '../flight/route-cache'
 import { scheduleActionFlightRefresh } from './flight-refresh'
 
@@ -13,13 +13,6 @@ interface ActionFlightResponse {
 }
 
 const ACTION_REQUEST_TIMEOUT_MS = 30_000
-
-function stripInternalActionMetadata(result: unknown): unknown {
-  if (!isRecord(result)) return result
-
-  const { '~rariSkipRefresh': _skipRefresh, ...rest } = result
-  return rest
-}
 
 function actionPostUrl(): string {
   if (typeof window !== 'undefined') return window.location.pathname + window.location.search
@@ -68,7 +61,7 @@ export async function callServer(id: string, args: readonly unknown[]): Promise<
 
   scheduleActionFlightRefresh(response, flightResponse, resolvedActionResult)
 
-  return stripInternalActionMetadata(resolvedActionResult)
+  return resolvedActionResult
 }
 
 function buildActionRequestBody(encoded: string | FormData): {

@@ -166,6 +166,12 @@ pub fn invalidate_static_fast_cache_for_path(cache: &StaticFastCache, path: &str
     }
 }
 
+pub fn clear_static_fast_cache(cache: &StaticFastCache) {
+    let _guard = cache.insert_lock.lock();
+    cache.map.clear();
+    cache.entry_count.store(0, Ordering::Relaxed);
+}
+
 pub fn insert_static_fast_cache(
     cache: &StaticFastCache,
     key: &str,

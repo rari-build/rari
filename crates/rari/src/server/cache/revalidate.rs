@@ -4,7 +4,7 @@ use crate::{
     error::RariError,
     rendering::base::RenderPipelines,
     runtime::factory::JsRuntimeInterface,
-    server::{ServerState, cache::response},
+    server::{ServerState, cache::response, middleware::request_context::Revalidation},
 };
 
 pub(crate) async fn invalidate_use_cache_entries(
@@ -105,4 +105,27 @@ async fn invalidate_route_caches_inner(
         );
         RariError::from(format!("layout cache clear error: {e}"))
     })
+}
+
+pub(crate) async fn apply_revalidations(
+    state: &ServerState,
+    revalidations: &[Revalidation],
+    sticky_runtime: &Arc<dyn JsRuntimeInterface>,
+) {
+    for revalidation in revalidations {
+        match revalidation {
+            Revalidation::Path(path) => {
+                if let Err(error) = invalidate_route_caches_on(state, path, sticky_runtime).await {
+                    tracing::warn!(error = %error, path = %path, "revalidatePath cache invalidation failed");
+                }
+            }
+            Revalidation::Tag(tag) => {
+                state.response_cache.invalidate_by_tag(tag).await;
+                response::clear_static_fast_cache(&state.static_fast_cache);
+                if let Err(error) = state.layout_html_cache.clear().await {
+                    tracing::warn!(error = %error, tag = %tag, "revalidateTag layout cache clear failed");
+                }
+            }
+        }
+    }
 }
