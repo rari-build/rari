@@ -1,4 +1,8 @@
 import { loadFullReactVendors, loadRscReactVendors } from 'ext:rari/react/vendor_loaders.ts'
+import 'ext:rari/react/vendor/react.js'
+import 'ext:rari/react/vendor/react-dom-server-node.js'
+import 'ext:rari/react/vendor/react-server-dom-webpack-client.js'
+import 'ext:rari/react/vendor/react-server-dom-webpack-server.js'
 import 'ext:rari/http/cookies.ts'
 import 'ext:rari/http/headers.ts'
 import 'ext:rari/cache/use_cache.ts'
@@ -12,3 +16,5 @@ const rari = (g['~rari'] ??= {})
 
 rari.loadFullReactVendors = loadFullReactVendors
 rari.loadRscReactVendors = loadRscReactVendors
+
+loadFullReactVendors()
