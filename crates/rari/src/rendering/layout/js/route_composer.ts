@@ -84,11 +84,12 @@
     return null
   }
 
-  function resolveTemplateComponent(componentId: string, ssrModuleKey: string): unknown {
-    const direct = g[componentId]
-    if (typeof direct === 'function') return direct
+  function resolveRegisteredComponent(componentId: string): unknown {
+    return resolveTemplateExport(g['~rsc']?.modules?.[componentId])
+  }
 
-    const fromRsc = resolveTemplateExport(g['~rsc']?.modules?.[componentId])
+  function resolveTemplateComponent(componentId: string, ssrModuleKey: string): unknown {
+    const fromRsc = resolveRegisteredComponent(componentId)
     if (typeof fromRsc === 'function') return fromRsc
 
     const ssrModules = g['~rari']?.ssrModules
@@ -116,7 +117,7 @@
     if (reuse) {
       result = requireWrapLayoutReuse()(layout.path, child, expandDocument)
     } else {
-      const LayoutComponent = g[layout.componentId]
+      const LayoutComponent = resolveRegisteredComponent(layout.componentId)
       if (typeof LayoutComponent !== 'function') {
         throw new TypeError(`Layout component ${layout.componentId} not found`)
       }
@@ -404,7 +405,7 @@
     label: 'Page' | 'Loading',
     filePath: string | undefined,
   ): unknown {
-    const Component = g[id]
+    const Component = resolveRegisteredComponent(id)
     if (typeof Component === 'function') return Component
     const hint = filePath != null && filePath !== '' ? ` in route ${filePath}` : ''
     throw new TypeError(`${label} component ${id} not found${hint}`)
