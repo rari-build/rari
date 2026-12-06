@@ -364,18 +364,25 @@ impl JsRuntimePool {
         Ok(guard)
     }
 
-    /// Owned lease for work that must outlive `&self` (e.g. spawned batch forwarding).
-    pub(super) async fn acquire_owned_slot_lease_for_execute(
+    pub(super) async fn acquire_owned_slot_lease(
         &self,
         idx: usize,
-        expected: &Arc<dyn JsRuntimeInterface>,
     ) -> Result<OwnedMutexGuard<()>, RariError> {
         let Some(lease) = self.slot_leases.get(idx).cloned() else {
             return Err(RariError::js_runtime(format!(
                 "No lease available for JS runtime pool slot {idx}"
             )));
         };
-        let guard = lease.lock_owned().await;
+        Ok(lease.lock_owned().await)
+    }
+
+    /// Owned lease for work that must outlive `&self` (e.g. spawned batch forwarding).
+    pub(super) async fn acquire_owned_slot_lease_for_execute(
+        &self,
+        idx: usize,
+        expected: &Arc<dyn JsRuntimeInterface>,
+    ) -> Result<OwnedMutexGuard<()>, RariError> {
+        let guard = self.acquire_owned_slot_lease(idx).await?;
         if !self.slot_admissible_for_execute(idx, expected) {
             return Err(RariError::js_runtime(format!(
                 "JS runtime pool slot {idx} is no longer admissible for execution"

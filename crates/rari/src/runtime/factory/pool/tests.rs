@@ -1079,6 +1079,24 @@ async fn acquire_request_runtime_is_sticky_across_scripts() {
 }
 
 #[tokio::test]
+#[expect(clippy::expect_used)]
+async fn acquire_request_runtime_on_keeps_the_runtime_after_the_slot_turns_unhealthy() {
+    let (pool, _) = build_pool_with_distinct_request_context_runtimes(2);
+    let ctx = Arc::new(RequestContext::new("/after_action".to_string()));
+    let runtime = pool.runtime_at(0).expect("runtime");
+    pool.mark_unhealthy(0);
+    pool.mark_needs_rebuild(0);
+
+    let leased = pool
+        .acquire_request_runtime_on(0, Arc::clone(&runtime), Arc::clone(&ctx))
+        .await
+        .expect("lease the runtime the action ran on");
+    assert!(Arc::ptr_eq(leased.runtime(), &runtime), "lease must use the action's runtime");
+    assert!(leased.execute_script("a".into(), "1".into()).await.is_ok(), "script");
+    let _ = leased.release().await;
+}
+
+#[tokio::test]
 async fn with_request_context_runs_op_and_cleans_up() {
     let (pool, last_seens) = build_pool_with_distinct_request_context_runtimes(2);
 

@@ -100,7 +100,10 @@ impl JsRuntimePool {
     ) -> Result<LeasedRequestRuntime, RariError> {
         self.probe_and_heal().await;
         let handle = self.pick_runtime().await?;
-        self.acquire_request_runtime_on(handle.idx(), Arc::clone(handle.runtime()), ctx).await
+        let idx = handle.idx();
+        let runtime = Arc::clone(handle.runtime());
+        let lease = self.acquire_owned_slot_lease_for_execute(idx, &runtime).await?;
+        self.lease_request_runtime(idx, runtime, ctx, lease).await
     }
 
     pub async fn acquire_request_runtime_on(
@@ -109,8 +112,17 @@ impl JsRuntimePool {
         runtime: Arc<dyn JsRuntimeInterface>,
         ctx: Arc<RequestContext>,
     ) -> Result<LeasedRequestRuntime, RariError> {
-        let lease = self.acquire_owned_slot_lease_for_execute(idx, &runtime).await?;
+        let lease = self.acquire_owned_slot_lease(idx).await?;
+        self.lease_request_runtime(idx, runtime, ctx, lease).await
+    }
 
+    async fn lease_request_runtime(
+        self: &Arc<Self>,
+        idx: usize,
+        runtime: Arc<dyn JsRuntimeInterface>,
+        ctx: Arc<RequestContext>,
+        lease: OwnedMutexGuard<()>,
+    ) -> Result<LeasedRequestRuntime, RariError> {
         match time::timeout(
             Duration::from_millis(self.timeout_ms),
             runtime.set_request_context(Arc::clone(&ctx)),
