@@ -3,10 +3,6 @@ import {
   buildClientReferenceStubModule,
   collectExportNames,
 } from '@rari/vite/transform/client-reference-stub'
-import {
-  buildGlobalClientComponentWrapper,
-  buildGlobalClientNamespaceWrapper,
-} from '@rari/vite/transform/component-global'
 import { transformInlineServerActions } from '@rari/vite/transform/inline-server-action'
 import { describe, expect, it } from 'vite-plus/test'
 
@@ -78,28 +74,6 @@ describe('buildClientReferenceStubModule', () => {
     )
     expect(stub).toContain(
       'export const Card = registerClientReference(null, "src/components/ui.tsx", "Card")',
-    )
-  })
-})
-
-describe('component global wrappers', () => {
-  it('builds a named-export wrapper that reads the export off the registry module', () => {
-    const code = buildGlobalClientComponentWrapper('TheCard', 'components/ui', 'Card')
-
-    expect(code).toContain('Component["Card"]')
-    expect(code).toContain('globalThis[\'~clientComponents\']?.["components/ui"]')
-    expect(code).toContain("typeof Component === 'function'")
-    expect(code).toContain("typeof Component === 'symbol'")
-    expect(code).toContain("'$$typeof' in Component")
-    expect(code).toContain('createElement(Component, props)')
-    expect(code).toContain("Symbol.for('react.element')")
-    expect(code).toContain("key !== 'react.fragment'")
-    expect(code).not.toContain("key.startsWith('react.')")
-  })
-
-  it('builds a namespace wrapper', () => {
-    expect(buildGlobalClientNamespaceWrapper('UI', 'components/ui')).toContain(
-      'globalThis[\'~clientComponents\']?.["components/ui"]',
     )
   })
 })

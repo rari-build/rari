@@ -38,43 +38,18 @@ pub const LOAD_RSC_VENDORS_SCRIPT: &str = r"
 })()
 ";
 
-pub const EXTENSION_CHECKS: &str = r"(function () {
-  const checks = {};
-  checks.rsc_renderer = true;
-  if (!globalThis.registerModule)
-    throw new Error('RSC Modules extension not loaded');
-  checks.rsc_modules = true;
-  return {
-    initialized: true,
-    extensions: checks,
-    timestamp: Date.now(),
-  };
-})();";
-
-pub fn module_registration_script_from_import(
-    module_specifier: &str,
-    component_id: &str,
-) -> String {
+pub fn component_registration_script(module_specifier: &str, component_id: &str) -> String {
     let specifier_json =
         serde_json::to_string(module_specifier).unwrap_or_else(|_| "\"\"".to_string());
     let component_id_json =
         serde_json::to_string(component_id).unwrap_or_else(|_| "\"\"".to_string());
     format!(
         r"(async function () {{
-  try {{
-    const moduleNamespace = await import({specifier_json});
-    if (typeof globalThis.RscModuleManager?.register === 'function') {{
-      const result = globalThis.RscModuleManager.register(moduleNamespace, {component_id_json});
-      return {{ success: true, module: {component_id_json}, exports: result.exportCount }};
-    }} else if (typeof globalThis.registerModule === 'function') {{
-      const result = globalThis.registerModule(moduleNamespace, {component_id_json});
-      return {{ success: true, module: {component_id_json}, exports: result.exportCount }};
-    }} else {{
-      throw new Error('No module registration function available');
-    }}
-  }} catch (error) {{
-    throw error;
+  const result = await globalThis['~rari'].componentLoader.registerComponent({specifier_json}, {component_id_json});
+  if (!result || result.success !== true) {{
+    throw new Error((result && result.error) || 'Component registration failed');
   }}
+  return result;
 }})()"
     )
 }
