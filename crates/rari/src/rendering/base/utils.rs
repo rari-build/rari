@@ -1,30 +1,30 @@
-use std::fmt::Write;
+use std::{fmt::Write, sync::LazyLock};
 
 use regex::Regex;
 
-#[expect(clippy::too_many_lines)]
+fn init_regex(pattern: &str) -> Regex {
+    #[expect(clippy::expect_used, reason = "Infallible operation with valid inputs")]
+    Regex::new(pattern).expect("valid HMR import regex")
+}
+
+static REACT_NAMED_IMPORTS_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    init_regex(r"import\s+React,?\s*\{\s*([^}]+)\s*\}\s+from\s+['\x22]react['\x22]")
+});
+
+static REACT_DEFAULT_IMPORT_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| init_regex(r"import\s+React\s+from\s+['\x22]react['\x22]"));
+
+static NAMED_IMPORTS_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| init_regex(r"import\s+\{\s*([^}]+)\s*\}\s+from\s+['\x22]([^'\x22]+)['\x22]"));
+
+static DEFAULT_IMPORT_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| init_regex(r"import\s+(\w+)\s+from\s+['\x22]([^'\x22]+)['\x22]"));
+
 pub fn transform_imports_for_hmr(source: &str) -> String {
-    let Ok(react_named_imports_regex) =
-        Regex::new(r"import\s+React,?\s*\{\s*([^}]+)\s*\}\s+from\s+['\x22]react['\x22]")
-    else {
-        return source.to_string();
-    };
-
-    let Ok(react_default_import_regex) = Regex::new(r"import\s+React\s+from\s+['\x22]react['\x22]")
-    else {
-        return source.to_string();
-    };
-
-    let Ok(named_imports_regex) =
-        Regex::new(r"import\s+\{\s*([^}]+)\s*\}\s+from\s+['\x22]([^'\x22]+)['\x22]")
-    else {
-        return source.to_string();
-    };
-
-    let Ok(default_import_regex) = Regex::new(r"import\s+(\w+)\s+from\s+['\x22]([^'\x22]+)['\x22]")
-    else {
-        return source.to_string();
-    };
+    let react_named_imports_regex = &*REACT_NAMED_IMPORTS_REGEX;
+    let react_default_import_regex = &*REACT_DEFAULT_IMPORT_REGEX;
+    let named_imports_regex = &*NAMED_IMPORTS_REGEX;
+    let default_import_regex = &*DEFAULT_IMPORT_REGEX;
 
     let mut result = String::new();
     let lines: Vec<&str> = source.lines().collect();
