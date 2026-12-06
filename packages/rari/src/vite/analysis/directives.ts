@@ -1114,7 +1114,7 @@ function readExportFromSpecifier(source: string, pos: number, len: number): stri
   const quotePos = skipTrivia(source, afterList + 4, len)
   const quote = source.charCodeAt(quotePos)
   if (quote !== CH_SINGLE_QUOTE && quote !== CH_DOUBLE_QUOTE) return undefined
-  return source.slice(quotePos + 1, skipString(source, quotePos, len, quote) - 1)
+  return source.slice(quotePos, skipString(source, quotePos, len, quote))
 }
 
 function addExportBraceListBindings(

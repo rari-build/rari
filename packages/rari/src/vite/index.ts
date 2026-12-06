@@ -1475,9 +1475,16 @@ if (import.meta.hot) {
     if (binding.from === undefined)
       return appendNamedServerExportRegistration(newCode, binding.exported, idJson, binding.local)
 
-    const local = `__rari_server_reexport_${index}`
-    newCode += `import { ${binding.local} as ${local} } from ${JSON.stringify(binding.from)};\n`
-    return appendNamedServerExportRegistration(newCode, binding.exported, idJson, local)
+    let local = `__rari_server_reexport_${index}`
+    while (newCode.includes(local)) local += '_'
+    const register = `${local}_register`
+    newCode += `import { ${binding.local} as ${local} } from ${binding.from};\n`
+    newCode += `\n// Register server reference for ${binding.exported}\n`
+    newCode += `const ${register} = () => {\n`
+    newCode += `  if (typeof ${local} === "function") registerServerReference(${local}, ${idJson}, ${JSON.stringify(binding.exported)});\n`
+    newCode += `};\n`
+    newCode += `try { ${register}(); } catch { queueMicrotask(${register}); }\n`
+    return newCode
   }
 
   function registerServerExports(

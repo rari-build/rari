@@ -19,8 +19,8 @@ describe('collectExportBindings', () => {
     ).toEqual([
       { exported: 'b', local: 'a' },
       { exported: 'c', local: 'c' },
-      { exported: 'x', local: 'x', from: './y' },
-      { exported: 'y', local: 'default', from: './y' },
+      { exported: 'x', local: 'x', from: "'./y'" },
+      { exported: 'y', local: 'default', from: "'./y'" },
     ])
   })
 })
