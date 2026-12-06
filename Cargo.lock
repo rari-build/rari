@@ -7450,7 +7450,6 @@ name = "rari_ast"
 version = "0.0.0"
 dependencies = [
  "base64 0.23.1",
- "colored",
  "deno_error",
  "deno_media_type",
  "oxc",
@@ -7470,7 +7469,6 @@ dependencies = [
  "deno_error",
  "deno_path_util",
  "deno_permissions",
- "deno_terminal",
  "deno_web",
  "libc",
  "notify",

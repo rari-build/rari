@@ -16,7 +16,6 @@
 
 #[cfg(feature = "cjs")]
 mod cjs_parse;
-pub mod diagnostics;
 #[cfg(feature = "emit")]
 mod emit;
 mod exports;

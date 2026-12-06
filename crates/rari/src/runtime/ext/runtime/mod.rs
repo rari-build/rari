@@ -8,7 +8,7 @@ use ::deno_permissions::{
 use deno_core::{Extension, ExtensionArguments, extension};
 use deno_process::deno_process;
 use rari_runtime::{
-    BootstrapOptions, colors,
+    BootstrapOptions,
     ops::{
         bootstrap::deno_bootstrap, fs_events::deno_fs_events, permissions::deno_permissions,
         worker_host::deno_worker_host,
@@ -65,7 +65,6 @@ extension!(
 
 impl ExtensionTrait<()> for init_console {
     fn init((): ()) -> Extension {
-        colors::set_use_color(true);
         Self::init()
     }
 }

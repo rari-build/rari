@@ -1,7 +1,6 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 
 use deno_core::{OpState, op2};
-use deno_terminal::colors::ColorLevel;
 
 use crate::BootstrapOptions;
 
@@ -85,16 +84,10 @@ pub fn op_bootstrap_language(state: &OpState) -> String {
 
 #[op2(fast)]
 pub fn op_bootstrap_color_depth(state: &OpState) -> i32 {
-    let options = state.borrow::<BootstrapOptions>();
-    match options.color_level {
-        ColorLevel::None => 1,
-        ColorLevel::Ansi => 4,
-        ColorLevel::Ansi256 => 8,
-        ColorLevel::TrueColor => 24,
-    }
+    state.borrow::<BootstrapOptions>().color_depth
 }
 
 #[op2(fast)]
-pub fn op_bootstrap_no_color() -> bool {
-    !deno_terminal::colors::use_color()
+pub fn op_bootstrap_no_color(state: &OpState) -> bool {
+    state.borrow::<BootstrapOptions>().no_color
 }

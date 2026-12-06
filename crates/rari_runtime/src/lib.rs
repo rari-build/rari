@@ -11,7 +11,6 @@ mod bootstrap_options;
 pub mod ops;
 
 pub use bootstrap_options::BootstrapOptions;
-pub use deno_terminal::colors;
 
 deno_core::extension!(
     runtime,
