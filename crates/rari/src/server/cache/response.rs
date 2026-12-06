@@ -127,6 +127,7 @@ impl StaticFastCache {
     }
 
     fn remove_observed(&self, key: &str, observed: &Arc<PrebuiltResponse>) {
+        let _guard = self.insert_lock.lock();
         if self.map.remove_if(key, |_, current| Arc::ptr_eq(current, observed)).is_some() {
             self.entry_count.fetch_sub(1, Ordering::Relaxed);
         }
@@ -164,6 +165,12 @@ pub fn invalidate_static_fast_cache_for_path(cache: &StaticFastCache, path: &str
             cache.entry_count.fetch_sub(1, Ordering::Relaxed);
         }
     }
+}
+
+pub fn clear_static_fast_cache(cache: &StaticFastCache) {
+    let _guard = cache.insert_lock.lock();
+    cache.map.clear();
+    cache.entry_count.store(0, Ordering::Relaxed);
 }
 
 pub fn insert_static_fast_cache(

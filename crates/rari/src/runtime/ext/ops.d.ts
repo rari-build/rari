@@ -13,6 +13,13 @@ declare namespace Deno {
       function op_rari_put_rsc_binary(key: string, bytes: Uint8Array): void
       function op_rari_put_static_html(requestId: string, bytes: Uint8Array): void
       function op_rari_take_route_data(requestId: string): string | null
+      function op_rari_take_action_body(requestId: string): Uint8Array<ArrayBuffer>
+      function op_rari_take_action_call(requestId: string): string
+      function op_rari_record_revalidation(
+        requestId: string,
+        kind: 'tag' | 'path',
+        value: string,
+      ): void
       function op_get_cookies(requestId?: string): string
       function op_get_request_headers(requestId?: string): string
       function op_set_cookie(

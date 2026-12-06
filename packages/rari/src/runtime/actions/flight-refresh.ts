@@ -1,7 +1,12 @@
 import type { ActionRevalidationKind } from './revalidation-kind'
 import { isValidElement } from 'react'
-import { errorMessage, isFlightThenable, isRecord } from '@/shared/utils/type-guards'
-import { ActionDidNotRevalidate, parseActionRevalidationKind } from './revalidation-kind'
+import { isFlightThenable, isRecord } from '@/shared/utils/type-guards'
+import { currentRouteLocation, flightRouteCache } from '../flight/route-cache'
+import {
+  ActionDidNotRevalidate,
+  ActionDidRevalidateStaticAndDynamic,
+  parseActionRevalidationKind,
+} from './revalidation-kind'
 
 export interface ActionFlightRefreshDetail {
   element: unknown
@@ -14,14 +19,8 @@ export interface ActionFlightResponseShape {
   readonly f?: unknown
 }
 
-const SKIP_REFRESH_MARKER = '~rariSkipRefresh'
-
-function shouldSkipRefreshForActionResult(result: unknown): boolean {
-  if (!isRecord(result)) return false
-
-  if ('redirect' in result) return true
-
-  return SKIP_REFRESH_MARKER in result || '~rariFormState' in result
+function isRedirectResult(result: unknown): boolean {
+  return isRecord(result) && 'redirect' in result
 }
 
 function isActionRefreshRoot(value: unknown): boolean {
@@ -30,15 +29,25 @@ function isActionRefreshRoot(value: unknown): boolean {
 
 function resolveRefreshElement(refreshFlight: ActionFlightResponseShape['f']): unknown {
   if (refreshFlight == null || refreshFlight === '') return null
-
-  if (refreshFlight instanceof Promise) {
-    return refreshFlight.then((resolved: unknown) => {
-      if (resolved == null || resolved === '') return null
-      return resolved
-    })
-  }
-
   return refreshFlight
+}
+
+export function markActionRevalidation(response: Response): boolean {
+  const revalidationKind = parseActionRevalidationKind(response.headers.get('x-action-revalidated'))
+  if (revalidationKind === ActionDidNotRevalidate) return false
+
+  const { pathname, search } = currentRouteLocation()
+  const revalidatedPath = response.headers.get('x-action-revalidated-path')
+  flightRouteCache.markRevalidated(
+    revalidationKind === ActionDidRevalidateStaticAndDynamic
+      ? { kind: 'all' }
+      : {
+          kind: 'route',
+          pathname: revalidatedPath != null && revalidatedPath !== '' ? revalidatedPath : pathname,
+          search,
+        },
+  )
+  return true
 }
 
 export function scheduleActionFlightRefresh(
@@ -48,46 +57,41 @@ export function scheduleActionFlightRefresh(
 ): void {
   if (typeof globalThis.dispatchEvent !== 'function') return
 
-  if (shouldSkipRefreshForActionResult(actionResult)) return
+  const revalidationKind = parseActionRevalidationKind(response.headers.get('x-action-revalidated'))
+  if (revalidationKind === ActionDidNotRevalidate) return
 
-  void (async () => {
-    const pending = resolveRefreshElement(flightResponse.f)
-    const refreshElement: unknown = pending instanceof Promise ? await pending : pending
-    if (refreshElement == null) return
+  const refreshElement = resolveRefreshElement(flightResponse.f)
+  if (
+    isRedirectResult(actionResult) ||
+    refreshElement == null ||
+    !isActionRefreshRoot(refreshElement)
+  ) {
+    markActionRevalidation(response)
+    return
+  }
 
-    if (!isActionRefreshRoot(refreshElement)) return
+  const revalidatedPath = response.headers.get('x-action-revalidated-path') ?? undefined
 
-    const revalidationKind = parseActionRevalidationKind(
-      response.headers.get('x-action-revalidated'),
+  const applyRefresh = () => {
+    globalThis.dispatchEvent(
+      new CustomEvent('rari:action-flight-refresh', {
+        detail: {
+          element: refreshElement,
+          revalidationKind,
+          revalidatedPath,
+        } satisfies ActionFlightRefreshDetail,
+      }),
     )
+  }
 
-    if (revalidationKind === ActionDidNotRevalidate) return
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(applyRefresh)
+    })
+    return
+  }
 
-    const revalidatedPath = response.headers.get('x-action-revalidated-path') ?? undefined
-
-    const applyRefresh = () => {
-      globalThis.dispatchEvent(
-        new CustomEvent('rari:action-flight-refresh', {
-          detail: {
-            element: refreshElement,
-            revalidationKind,
-            revalidatedPath,
-          } satisfies ActionFlightRefreshDetail,
-        }),
-      )
-    }
-
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => {
-        requestAnimationFrame(applyRefresh)
-      })
-      return
-    }
-
-    queueMicrotask(applyRefresh)
-  })().catch((error: unknown) => {
-    console.error('[rari] Action flight refresh failed:', errorMessage(error, String(error)))
-  })
+  queueMicrotask(applyRefresh)
 }
 
 export {

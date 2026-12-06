@@ -2,8 +2,10 @@ import {
   cacheLife,
   cacheTag,
   resetUseCacheBuildIdForTests,
+  revalidatePath,
   revalidateTag,
   setUseCacheBuildId,
+  updateTag,
 } from '@rari/use-cache/runtime/cache-wrapper'
 import { resetUseCacheTagRegistryForTests } from '@rari/use-cache/runtime/invalidation/cache-tag-registry'
 import { resetPrivateStorageForTests } from '@rari/use-cache/runtime/storage/registry'
@@ -127,5 +129,38 @@ describe('cache API', () => {
     expect(calls).toBe(2)
 
     Reflect.deleteProperty(target, 'Deno')
+  })
+
+  it('records each revalidation on the current request', async () => {
+    const marked: unknown[] = []
+    const rari: unknown = Reflect.get(globalThis, '~rari')
+    const previousRequestId: unknown =
+      typeof rari === 'object' && rari !== null ? Reflect.get(rari, 'currentRequestId') : undefined
+    Reflect.set(globalThis, 'Deno', {
+      core: {
+        ops: {
+          op_rari_record_revalidation: (...args: readonly unknown[]) => marked.push(args),
+        },
+      },
+    })
+    if (typeof rari === 'object' && rari !== null)
+      Reflect.set(rari, 'currentRequestId', () => 'request-1')
+    else Reflect.set(globalThis, '~rari', { currentRequestId: () => 'request-1' })
+
+    try {
+      await revalidateTag('posts')
+      await revalidatePath('/posts')
+      await updateTag('posts')
+    } finally {
+      if (typeof rari === 'object' && rari !== null)
+        Reflect.set(rari, 'currentRequestId', previousRequestId)
+      else Reflect.deleteProperty(globalThis, '~rari')
+    }
+
+    expect(marked).toEqual([
+      ['request-1', 'tag', 'posts'],
+      ['request-1', 'path', '/posts'],
+      ['request-1', 'tag', 'posts'],
+    ])
   })
 })

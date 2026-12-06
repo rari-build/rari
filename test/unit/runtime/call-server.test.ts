@@ -9,7 +9,7 @@ const flightClientMocks = vi.hoisted(() => ({
     Promise.resolve(JSON.stringify(args)),
   ),
   createTemporaryReferenceSet: vi.fn(() => new Map()),
-  createFromFetch: vi.fn(async () =>
+  createFromFetch: vi.fn<() => Promise<{ a: Promise<unknown>; f: Promise<unknown> }>>(async () =>
     Promise.resolve({
       a: Promise.resolve({ ok: true }),
       f: Promise.resolve({ type: 'refresh' }),
@@ -21,6 +21,7 @@ vi.mock('virtual:react-flight-client', () => flightClientMocks)
 
 vi.mock('@rari/runtime/actions/flight-refresh', () => ({
   scheduleActionFlightRefresh: vi.fn(),
+  markActionRevalidation: vi.fn(() => true),
 }))
 
 describe('callServer', () => {
@@ -117,7 +118,12 @@ describe('callServer', () => {
     expect(contentType).toBeUndefined()
   })
 
-  it('follows x-action-redirect without decoding Flight', async () => {
+  it('refetches the page when x-action-redirect targets the current URL', async () => {
+    const windowDispatch = vi.fn<(event: Event) => boolean>()
+    vi.stubGlobal('window', {
+      location: { pathname: '/actions', search: '', href: 'http://localhost/actions' },
+      dispatchEvent: windowDispatch,
+    })
     vi.mocked(globalThis.fetch).mockResolvedValueOnce(
       new Response('', {
         status: 200,
@@ -132,7 +138,8 @@ describe('callServer', () => {
 
     expect(result).toEqual({ redirect: '/actions' })
     expect(flightClientMocks.createFromFetch).not.toHaveBeenCalled()
-    expect(globalThis.dispatchEvent).not.toHaveBeenCalled()
+    expect(windowDispatch).toHaveBeenCalledOnce()
+    expect(windowDispatch.mock.calls[0]?.[0].type).toBe('rari:rsc-invalidate')
   })
 
   it('throws when the server returns a plain text error', async () => {
@@ -186,25 +193,27 @@ describe('callServer', () => {
     expect(location.href).toBe('http://localhost/actions')
   })
 
-  it('strips internal metadata from the return value but preserves it for refresh scheduling', async () => {
+  it('returns the action result unchanged and passes the response to refresh scheduling', async () => {
     vi.mocked(globalThis.fetch).mockResolvedValueOnce(
       new Response('0:{}', {
         status: 200,
         headers: { 'content-type': 'text/x-component' },
       }),
     )
-    flightClientMocks.createFromFetch.mockResolvedValueOnce({
-      a: Promise.resolve({ 'ok': true, '~rariSkipRefresh': true }),
+    const date = new Date(0)
+    const flightResponse = {
+      a: Promise.resolve(date),
       f: Promise.resolve({ type: 'refresh' }),
-    })
+    }
+    flightClientMocks.createFromFetch.mockResolvedValueOnce(flightResponse)
 
     const result = await callServer('actions/todo-actions_abcd1234#addTodo', [])
 
-    expect(result).toEqual({ ok: true })
+    expect(result).toBe(date)
     expect(scheduleActionFlightRefresh).toHaveBeenCalledWith(
       expect.any(Response),
-      expect.any(Object),
-      { 'ok': true, '~rariSkipRefresh': true },
+      flightResponse,
+      date,
     )
   })
 

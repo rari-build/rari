@@ -101,19 +101,3 @@ export function getPrivateCachePartitionKey(): string {
 
   return 'anonymous'
 }
-
-export async function invalidateUseCacheViaOp(
-  input: Readonly<{
-    tag?: string
-    path?: string
-  }>,
-): Promise<void> {
-  const fn = getDenoCoreOp('op_use_cache_invalidate')
-  if (typeof fn !== 'function') return
-
-  try {
-    await fn(input)
-  } catch (err) {
-    console.error('[rari] op_use_cache_invalidate failed:', err)
-  }
-}
