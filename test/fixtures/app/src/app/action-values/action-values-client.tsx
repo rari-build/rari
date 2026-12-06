@@ -133,7 +133,7 @@ export default function ActionValuesClient() {
         data-testid="slow-action"
         type="button"
         onClick={() => {
-          slowAction(6000).then(setSlow, () => {
+          slowAction().then(setSlow, () => {
             setSlow('rejected')
           })
         }}

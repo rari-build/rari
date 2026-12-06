@@ -684,58 +684,57 @@ async fn handle_server_action_at_path(
         ));
     }
 
-    let leased = match runtime.acquire_request_runtime(Arc::clone(&request_context)).await {
-        Ok(leased) => leased,
+    let (action_handle, _action_load) = match runtime.pick_runtime_for_streaming().await {
+        Ok(picked) => picked,
         Err(e) => {
-            tracing::error!("Failed to acquire JS runtime for server action: {}", e);
-            if is_document_form_post {
-                #[expect(
-                    clippy::expect_used,
-                    reason = "Response::builder() with valid components never fails"
-                )]
-                let mut response = Response::builder()
-                    .status(error_response::status(&e))
-                    .header(header::CACHE_CONTROL, "no-store, no-cache, must-revalidate, private")
-                    .body(Body::from(e.safe_message(state.config.is_development())))
-                    .expect("Valid error response");
-                append_pending_cookies(response.headers_mut(), &request_context.pending_cookies);
-                return Ok(response);
-            }
-            return Ok(rpc_action_error_response(
+            tracing::error!("Failed to pick a JS runtime for server action: {}", e);
+            return Ok(action_failure_response(
+                &state,
+                &request_context,
+                is_document_form_post,
                 &e,
-                state.config.is_development(),
-                Some(&request_context.pending_cookies),
             ));
         }
     };
+    let action_runtime = Arc::clone(action_handle.runtime());
 
-    let mut value = match leased
-        .execute_script_in_request("run_server_action".to_string(), ACTION_CALL_SCRIPT.to_string())
+    let action_result = action_runtime
+        .execute_script_in_request(
+            Arc::clone(&request_context),
+            "run_server_action".to_string(),
+            ACTION_CALL_SCRIPT.to_string(),
+            None,
+            None,
+        )
         .await
-    {
-        Ok(value) => value,
-        Err(e) => {
+        .map_err(|e| {
             tracing::error!("Server action execution failed: {}", e);
-            let _ = leased.release().await;
+            e
+        });
+    let leased = match action_result {
+        Ok(value) => runtime
+            .acquire_request_runtime_on(
+                action_handle.idx(),
+                action_runtime,
+                Arc::clone(&request_context),
+            )
+            .await
+            .map(|leased| (value, leased))
+            .map_err(|e| {
+                tracing::error!("Failed to acquire JS runtime after server action: {}", e);
+                e
+            }),
+        Err(e) => Err(e),
+    };
+    let (mut value, leased) = match leased {
+        Ok(ok) => ok,
+        Err(e) => {
             apply_revalidations(&state, &request_context.revalidations(), None).await;
-            if is_document_form_post {
-                #[expect(
-                    clippy::expect_used,
-                    reason = "Response::builder() with valid components never fails"
-                )]
-                let mut response = Response::builder()
-                    .status(error_response::status(&e))
-                    .header(header::CACHE_CONTROL, "no-store, no-cache, must-revalidate, private")
-                    .body(Body::from(e.safe_message(state.config.is_development())))
-                    .expect("Valid error response");
-                append_pending_cookies(response.headers_mut(), &request_context.pending_cookies);
-                return Ok(response);
-            }
-
-            return Ok(rpc_action_error_response(
+            return Ok(action_failure_response(
+                &state,
+                &request_context,
+                is_document_form_post,
                 &e,
-                state.config.is_development(),
-                Some(&request_context.pending_cookies),
             ));
         }
     };
@@ -842,8 +841,9 @@ async fn handle_server_action_at_path(
 
     let flight_binary = RscBinarySlot::new();
     let encode_script = format!(
-        "globalThis['~rari'].encodeActionFlight({})",
-        serde_json::to_string(flight_binary.key()).unwrap_or_default()
+        "globalThis['~rari'].encodeActionFlight({}, {})",
+        serde_json::to_string(flight_binary.key()).unwrap_or_default(),
+        serde_json::to_string(request_context.request_id()).unwrap_or_default()
     );
     let flight_body = match async {
         leased.execute_script("encode_action_flight".to_string(), encode_script).await?;
@@ -883,6 +883,29 @@ async fn handle_server_action_at_path(
         refreshed_path.as_deref(),
         &request_context.pending_cookies,
     ))
+}
+
+fn action_failure_response(
+    state: &ServerState,
+    request_context: &RequestContext,
+    is_document_form_post: bool,
+    error: &RariError,
+) -> Response {
+    if !is_document_form_post {
+        return rpc_action_error_response(
+            error,
+            state.config.is_development(),
+            Some(&request_context.pending_cookies),
+        );
+    }
+    #[expect(clippy::expect_used, reason = "Response::builder() with valid components never fails")]
+    let mut response = Response::builder()
+        .status(error_response::status(error))
+        .header(header::CACHE_CONTROL, "no-store, no-cache, must-revalidate, private")
+        .body(Body::from(error.safe_message(state.config.is_development())))
+        .expect("Valid error response");
+    append_pending_cookies(response.headers_mut(), &request_context.pending_cookies);
+    response
 }
 
 pub fn validate_redirect_url(url: &str, config: &RedirectConfig) -> Result<String, RariError> {

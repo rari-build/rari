@@ -47,9 +47,9 @@ export async function throwActionError(): Promise<void> {
   throw new Error('action failed on purpose')
 }
 
-export async function slowAction(ms: number): Promise<string> {
+export async function slowAction(): Promise<string> {
   await new Promise<void>(resolve => {
-    setTimeout(resolve, ms)
+    setTimeout(resolve, 6000)
   })
-  return `slept ${ms}`
+  return 'slept 6000'
 }

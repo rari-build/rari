@@ -1,7 +1,10 @@
-async function encodeActionFlight(binaryKey: string): Promise<{ '~actionFlight': true }> {
+async function encodeActionFlight(
+  binaryKey: string,
+  requestId: string,
+): Promise<{ '~actionFlight': true }> {
   if (typeof g['~rari']?.loadRscReactVendors === 'function') g['~rari'].loadRscReactVendors()
 
-  const actionResult = g['~rari']?.pendingActionResult
+  const actionResult = g['~rari']?.pendingActionResults?.get(requestId)?.result
   const refreshElement = g['~rari']?.actionRefreshElement
   const renderedSearch = g['~rari']?.actionRefreshSearch ?? ''
 
@@ -14,7 +17,7 @@ async function encodeActionFlight(binaryKey: string): Promise<{ '~actionFlight':
       g['~rari'].isActionRefreshCompose = undefined
       g['~rari'].actionRefreshElement = undefined
       g['~rari'].actionRefreshSearch = undefined
-      delete g['~rari'].pendingActionResult
+      g['~rari'].pendingActionResults?.delete(requestId)
       g['~rari'].capturedElement = undefined
     }
   }

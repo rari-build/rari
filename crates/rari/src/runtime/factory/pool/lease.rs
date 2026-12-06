@@ -54,16 +54,6 @@ impl LeasedRequestRuntime {
         }
     }
 
-    pub async fn execute_script_in_request(
-        &self,
-        script_name: String,
-        script_code: String,
-    ) -> Result<Value, RariError> {
-        self.runtime
-            .execute_script_in_request(Arc::clone(&self.ctx), script_name, script_code, None, None)
-            .await
-    }
-
     pub async fn release(mut self) -> Result<(), RariError> {
         self.released = true;
         let cleanup = time::timeout(
@@ -110,8 +100,15 @@ impl JsRuntimePool {
     ) -> Result<LeasedRequestRuntime, RariError> {
         self.probe_and_heal().await;
         let handle = self.pick_runtime().await?;
-        let idx = handle.idx();
-        let runtime = Arc::clone(handle.runtime());
+        self.acquire_request_runtime_on(handle.idx(), Arc::clone(handle.runtime()), ctx).await
+    }
+
+    pub async fn acquire_request_runtime_on(
+        self: &Arc<Self>,
+        idx: usize,
+        runtime: Arc<dyn JsRuntimeInterface>,
+        ctx: Arc<RequestContext>,
+    ) -> Result<LeasedRequestRuntime, RariError> {
         let lease = self.acquire_owned_slot_lease_for_execute(idx, &runtime).await?;
 
         match time::timeout(

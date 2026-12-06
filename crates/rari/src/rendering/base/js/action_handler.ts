@@ -66,11 +66,7 @@ async function handleFormActionMode(
   const formState = await flightServer.decodeFormState(actionResult, formData, serverManifest)
 
   const metadata = actionResultMetadata(actionResult)
-  if (formState != null) {
-    const rari = (g['~rari'] ??= {})
-    rari.actionFormState = formState
-    metadata['~rariFormState'] = formState
-  }
+  if (formState != null) metadata['~rariFormState'] = formState
 
   return metadata
 }
@@ -111,13 +107,6 @@ function takeActionCall(): ServerActionCall {
 async function runServerAction(): Promise<Record<string, unknown>> {
   try {
     const call = takeActionCall()
-    const rari = g['~rari']
-    if (rari) {
-      delete rari.pendingActionResult
-      rari.isActionRefreshCompose = undefined
-      rari.actionRefreshElement = undefined
-      rari.actionRefreshSearch = undefined
-    }
     if (typeof g['~rari']?.loadRscReactVendors === 'function') g['~rari'].loadRscReactVendors()
 
     const flightServer = g['~reactServerRenderer'] as FlightServerActions | undefined // oxlint-disable-line typescript/no-unsafe-type-assertion

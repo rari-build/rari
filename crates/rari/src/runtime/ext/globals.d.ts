@@ -142,9 +142,12 @@ interface GlobalThis {
     actionFormState?: unknown
     capturedElement?: unknown
     capturedByStream?: Record<string, unknown>
-    pendingActionResult?: unknown
+    pendingActionResults?: Map<string, { result: unknown; at: number }>
     runServerAction?: () => Promise<Record<string, unknown>>
-    encodeActionFlight?: (binaryKey: string) => Promise<{ '~actionFlight': true }>
+    encodeActionFlight?: (
+      binaryKey: string,
+      requestId: string,
+    ) => Promise<{ '~actionFlight': true }>
     exportOwners?: Record<string, string>
     metadataCollector?: {
       collect: (

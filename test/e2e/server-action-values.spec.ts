@@ -63,10 +63,17 @@ test.describe('Server action values', () => {
     })
   })
 
-  test('an action slower than the render timeout still resolves', async ({ page }) => {
+  test('an action slower than the render timeout resolves without blocking others', async ({
+    page,
+  }) => {
     test.setTimeout(30_000)
     await page.goto('/action-values')
     await page.click('[data-testid="slow-action"]')
+    await page.click('[data-testid="send-args"]')
+    await expect(page.locator('[data-testid="args-result"]')).not.toHaveText('', {
+      timeout: 5_000,
+    })
+    await expect(page.locator('[data-testid="slow-result"]')).toHaveText('')
     await expect(page.locator('[data-testid="slow-result"]')).toHaveText('slept 6000', {
       timeout: 20_000,
     })

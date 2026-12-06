@@ -39,9 +39,15 @@ function actionResultMetadata(result: unknown): Record<string, unknown> {
   return metadata
 }
 
+const PENDING_ACTION_RESULT_TTL_MS = 300_000
+
 function stashRpcActionResult(result: unknown): Record<string, unknown> {
   const rari = (g['~rari'] ??= {})
-  rari.pendingActionResult = result
+  const pending = (rari.pendingActionResults ??= new Map<string, { result: unknown; at: number }>())
+  const now = Date.now()
+  for (const [requestId, entry] of pending)
+    if (now - entry.at > PENDING_ACTION_RESULT_TTL_MS) pending.delete(requestId)
+  pending.set(rari.currentRequestId?.() ?? '', { result, at: now })
 
   const metadata: Record<string, unknown> = { '~actionFlightPending': true }
   const { redirect } = actionResultMetadata(result)
