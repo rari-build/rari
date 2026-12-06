@@ -347,32 +347,6 @@ async fn setup_shutdown_signal() {
 
 #[cfg(unix)]
 async fn setup_shutdown_signal_unix() {
-    use signal_hook::{
-        consts::{SIGINT, SIGTERM},
-        iterator::Signals,
-    };
-    use tokio::task;
-
-    let received = task::spawn_blocking(move || {
-        let mut signals = Signals::new([SIGTERM, SIGINT]).ok()?;
-        signals.forever().next();
-        Some(())
-    })
-    .await;
-
-    let use_fallback = match received {
-        Ok(Some(())) => false,
-        Ok(None) | Err(_) => true,
-    };
-
-    if use_fallback {
-        tracing::error!("Failed to register Unix shutdown signal handler, falling back to tokio");
-        setup_shutdown_signal_tokio().await;
-    }
-}
-
-#[cfg(unix)]
-async fn setup_shutdown_signal_tokio() {
     use tokio::signal::unix::{SignalKind, signal};
 
     let mut sigterm = match signal(SignalKind::terminate()) {
