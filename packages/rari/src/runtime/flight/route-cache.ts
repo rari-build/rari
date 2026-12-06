@@ -17,6 +17,10 @@ interface CacheNode {
   slots: Map<string, CacheNode> | null
 }
 
+export type RouteRevalidation =
+  | { readonly kind: 'all' }
+  | { readonly kind: 'route'; readonly pathname: string; readonly search: string }
+
 type CacheListener = () => void
 
 interface DocumentSnapshot {
@@ -262,6 +266,11 @@ class FlightRouteCache {
   private version = 0
   private readonly listeners = new Set<CacheListener>()
   private documentSnapshot: DocumentSnapshot | null = null
+  private pendingRevalidations: {
+    readonly revalidation: RouteRevalidation
+    readonly mark: number
+  }[] = []
+  private revalidationMark = 0
 
   subscribe = (listener: CacheListener): (() => void) => {
     this.listeners.add(listener)
@@ -433,6 +442,34 @@ class FlightRouteCache {
     }
   }
 
+  markRevalidated(revalidation: RouteRevalidation): void {
+    this.revalidationMark += 1
+    this.pendingRevalidations.push({ revalidation, mark: this.revalidationMark })
+  }
+
+  currentRevalidationMark(): number {
+    return this.revalidationMark
+  }
+
+  hasPendingRevalidation(): boolean {
+    return this.pendingRevalidations.length > 0
+  }
+
+  applyPendingRevalidation(): void {
+    const pending = this.pendingRevalidations
+    this.pendingRevalidations = []
+    for (const { revalidation } of pending) {
+      if (revalidation.kind === 'all') this.clear()
+      else this.invalidate(revalidation.pathname, revalidation.search)
+    }
+  }
+
+  discardRevalidationsCoveredBy(requestMark: number): void {
+    this.pendingRevalidations = this.pendingRevalidations.filter(
+      pending => pending.mark > requestMark,
+    )
+  }
+
   getElement(pathname: string, search: string): ReactNode | undefined {
     if (!this.hasRoute(pathname, search)) return undefined
     return this.shell ?? undefined
@@ -474,6 +511,7 @@ class FlightRouteCache {
     this.shell = null
     this.root = createCacheNode()
     this.documentSnapshot = null
+    this.pendingRevalidations = []
     this.bump()
   }
 }
@@ -496,4 +534,8 @@ export function serializeRouterState(): string {
     search,
     tree: buildFlightRouterState(pathname),
   })
+}
+
+export function navigationRouterState(): string | null {
+  return flightRouteCache.hasPendingRevalidation() ? null : serializeRouterState()
 }

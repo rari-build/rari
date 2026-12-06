@@ -128,6 +128,7 @@ interface NavigationDetail {
   readonly rscResponse?: Response
   readonly rscResponsePromise?: Promise<Response>
   readonly isStreaming?: boolean
+  readonly revalidationMark?: number
   readonly pendingHistory?: {
     readonly url: string
     readonly state: object
@@ -241,6 +242,7 @@ async function mergeNavigatedFlightPayload(
   toPathname: string,
   search: string,
   fromSearch: string,
+  revalidationMark: number,
 ): Promise<
   | { readonly kind: 'payload'; readonly payload: RscPayload }
   | { readonly kind: 'hard-nav' }
@@ -281,6 +283,7 @@ async function mergeNavigatedFlightPayload(
       }
     }
     flightRouteCache.set(toPathname, search, resolvedElement)
+    flightRouteCache.discardRevalidationsCoveredBy(revalidationMark)
     const fullDocumentPayload = await refineMaySuspendAfterSettle(
       {
         ...parsedPayload,
@@ -301,6 +304,7 @@ async function mergeNavigatedFlightPayload(
     toPathname,
     fromSearch,
     search,
+    revalidationMark,
   })
   if (patched.kind === 'hard-nav') return { kind: 'hard-nav' }
 
@@ -740,6 +744,7 @@ export function AppRouterProvider({
     const resolveNavigatedPayload = async (
       detail: NavigationDetail,
       parsedPayload: RscPayload,
+      revalidationMark: number,
     ): Promise<RscPayload | null> => {
       try {
         const merged = await mergeNavigatedFlightPayload(
@@ -751,6 +756,7 @@ export function AppRouterProvider({
           detail.to,
           searchFromNavigationDetail(detail),
           routeLocationRef.current.search,
+          revalidationMark,
         )
         if (merged.kind === 'superseded') return null
         if (merged.kind === 'hard-nav') {
@@ -849,6 +855,13 @@ export function AppRouterProvider({
       }
       saveFormState()
 
+      const fetchesHere =
+        detail.rscResponsePromise == null &&
+        detail.rscResponse == null &&
+        (detail.rscFlightProtocol == null || detail.rscFlightProtocol === '')
+      const revalidationMark =
+        detail.revalidationMark ?? (fetchesHere ? flightRouteCache.currentRevalidationMark() : 0)
+
       const loaded = await loadParsedNavigationPayload(detail)
       if (loaded.kind === 'aborted') return
       if (loaded.kind === 'error') {
@@ -868,7 +881,7 @@ export function AppRouterProvider({
 
       if (parsedPayload == null || currentNavigationIdRef.current !== detail.navigationId) return
 
-      const resolvedPayload = await resolveNavigatedPayload(detail, parsedPayload)
+      const resolvedPayload = await resolveNavigatedPayload(detail, parsedPayload, revalidationMark)
       if (resolvedPayload == null) return
       commitSuccessfulNavigation(detail, resolvedPayload)
     }
@@ -977,32 +990,37 @@ export function AppRouterProvider({
       }
       saveFormState()
 
-      try {
-        if (detail.revalidationKind === ActionDidRevalidateStaticAndDynamic)
-          flightRouteCache.clear()
-        else if (detail.revalidatedPath != null && detail.revalidatedPath !== '')
-          flightRouteCache.invalidate(detail.revalidatedPath, search)
-        else flightRouteCache.invalidate(pathname, search)
+      flightRouteCache.markRevalidated(
+        detail.revalidationKind === ActionDidRevalidateStaticAndDynamic
+          ? { kind: 'all' }
+          : {
+              kind: 'route',
+              pathname:
+                detail.revalidatedPath != null && detail.revalidatedPath !== ''
+                  ? detail.revalidatedPath
+                  : pathname,
+              search,
+            },
+      )
 
+      try {
         const currentPayload = rscPayloadRef.current
         const fallbackElement = currentPayload?.element
-        const cachedElement =
-          flightRouteCache.getElement(pathname, search) ??
-          (fallbackElement != null && isFlightThenable<ReactNode>(fallbackElement)
-            ? null
-            : (fallbackElement ?? null))
         const refreshElement = detail.element
 
         void (async () => {
           try {
             const resolvedRefresh = await unwrapFlightContent(refreshElement)
-            if (
-              refreshGeneration !== actionRefreshGenerationRef.current ||
-              currentNavigationIdRef.current !== expectedNavigationId
-            )
-              return
+            if (refreshGeneration !== actionRefreshGenerationRef.current) return
             const { pathname: currentPath, search: currentSearch } = currentRouteLocation()
             if (`${currentPath}${currentSearch}` !== expectedRoute) return
+
+            flightRouteCache.applyPendingRevalidation()
+            const cachedElement =
+              flightRouteCache.getElement(pathname, search) ??
+              (fallbackElement != null && isFlightThenable<ReactNode>(fallbackElement)
+                ? null
+                : (fallbackElement ?? null))
 
             const patched = applyActionFlightPatch({
               previousDocument: cachedElement ?? null,
@@ -1063,9 +1081,12 @@ export function AppRouterProvider({
     }
 
     const handleRscInvalidate = async () => {
+      const generationAtStart = actionRefreshGenerationRef.current
       try {
         const applied = await refetchAndCacheIfCurrent()
         if (!applied) return
+        if (actionRefreshGenerationRef.current === generationAtStart)
+          actionRefreshGenerationRef.current += 1
 
         setRenderKey(prev => prev + 1)
         setHmrError(null)

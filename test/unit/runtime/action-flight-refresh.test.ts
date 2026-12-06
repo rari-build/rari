@@ -1,5 +1,6 @@
 import type { ActionFlightRefreshDetail } from '@rari/runtime/actions/flight-refresh'
 import { scheduleActionFlightRefresh } from '@rari/runtime/actions/flight-refresh'
+import { flightRouteCache } from '@rari/runtime/flight/route-cache'
 import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { castMock } from '../../helpers/mock-cast'
@@ -33,20 +34,38 @@ describe('action-flight-refresh', () => {
     expect(globalThis.dispatchEvent).not.toHaveBeenCalled()
   })
 
-  it('skips refresh when the action result opts out via ~rariSkipRefresh', () => {
+  it('marks cached routes stale when the action revalidated but sent no refresh', () => {
+    flightRouteCache.clear()
+    const response = new Response('', { headers: { 'x-action-revalidated': '1' } })
+
+    scheduleActionFlightRefresh(response, {}, undefined)
+
+    expect(globalThis.dispatchEvent).not.toHaveBeenCalled()
+    expect(flightRouteCache.hasPendingRevalidation()).toBe(true)
+    flightRouteCache.clear()
+  })
+
+  it('refreshes after an action that returns an object', async () => {
     const response = new Response('', {
       headers: {
-        'x-action-revalidated': '2',
+        'x-action-revalidated': '1',
         'x-action-revalidated-path': '/actions',
       },
     })
 
-    scheduleActionFlightRefresh(
-      response,
-      { f: refreshElement },
-      { 'success': true, '~rariSkipRefresh': true },
-    )
+    scheduleActionFlightRefresh(response, { f: refreshElement }, { success: true })
 
+    await vi.waitFor(() => {
+      expect(globalThis.dispatchEvent).toHaveBeenCalled()
+    })
+  })
+
+  it('does not refresh when the server did not revalidate', async () => {
+    scheduleActionFlightRefresh(new Response(''), { f: refreshElement }, undefined)
+
+    await new Promise(resolve => {
+      setTimeout(resolve, 10)
+    })
     expect(globalThis.dispatchEvent).not.toHaveBeenCalled()
   })
 

@@ -17,4 +17,16 @@ test.describe('use cache tag revalidation', () => {
     expect(afterRevalidate).toBeTruthy()
     expect(afterRevalidate).not.toBe(first)
   })
+
+  test('revalidateTag in an action refreshes the page without a reload', async ({ page }) => {
+    await page.goto('/use-cache-revalidate')
+    const first = await page.locator('[data-testid="cached-value"]').textContent()
+    expect(first).toBeTruthy()
+
+    await submitAndWaitForAction(page, '[data-testid="revalidate-tag"]')
+
+    await expect(page.locator('[data-testid="cached-value"]')).not.toHaveText(first ?? '', {
+      timeout: 15_000,
+    })
+  })
 })
