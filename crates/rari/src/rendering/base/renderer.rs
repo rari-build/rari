@@ -112,7 +112,7 @@ impl RscRenderer {
                 .await?;
         }
 
-        for (name, script) in RenderPipelines::streaming_scripts() {
+        for (name, script) in RenderPipelines::streaming_scripts()? {
             runtime
                 .execute_script(format!("resync_{name}"), script.to_string())
                 .await
