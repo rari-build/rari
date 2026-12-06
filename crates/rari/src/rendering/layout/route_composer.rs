@@ -421,6 +421,7 @@ mod tests {
             globalThis['~rsc'] = { modules: {} };
             function RegisteredTemplate() { return null; }
             globalThis['~rsc'].modules['template:template.tsx'] = { default: RegisteredTemplate };
+            delete globalThis['template:template.tsx'];
 
             const timings = {};
             await globalThis['~rari'].composeRoute({
@@ -480,6 +481,7 @@ mod tests {
             globalThis['~rari'] = { ...(globalThis['~rari'] || {}), ssrModules: {} };
             function ClientTemplate() { return null; }
             globalThis['~rari'].ssrModules['src/app/template.tsx'] = { default: ClientTemplate };
+            delete globalThis['app/template_6ef52460'];
 
             const timings = {};
             await globalThis['~rari'].composeRoute({
@@ -747,7 +749,7 @@ mod tests {
                 return { type, props: next };
               },
             };
-            const RootLayout = ({ children }) =>
+            globalThis.RootLayout = ({ children }) =>
               globalThis.React.createElement(
                 'html',
                 null,
@@ -760,7 +762,6 @@ mod tests {
                   globalThis.React.createElement('footer', null, 'footer'),
                 ),
               );
-            globalThis['~rsc'] = { modules: { RootLayout: { default: RootLayout } } };
             const timings = {};
             await globalThis['~rari'].composeRoute({
               pageElement: { kind: 'page' },
@@ -830,9 +831,8 @@ mod tests {
             };
             function Page() { return null; }
             function Loading() { return null; }
-            globalThis['~rsc'] = {
-              modules: { 'page:test': { default: Page }, 'loading:test': { default: Loading } },
-            };
+            globalThis['page:test'] = Page;
+            globalThis['loading:test'] = Loading;
 
             const plain = globalThis['~rari'].createPageElement({
               pageComponentId: 'page:test',

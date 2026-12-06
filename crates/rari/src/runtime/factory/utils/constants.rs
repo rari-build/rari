@@ -31,6 +31,15 @@ pub const NODE_BOOTSTRAP_SCRIPT: &str = r"
 })();
 ";
 
+pub const MODULE_CHECK_SCRIPT: &str = r"
+(function() {
+    if (!globalThis.RscModuleManager) {
+        return { available: false, extension: 'rsc_modules' };
+    }
+    return { available: true, extension: 'rsc_modules' };
+})()
+";
+
 pub const PROMISE_SETUP_SCRIPT: &str = r#"
 (function() {
     try {

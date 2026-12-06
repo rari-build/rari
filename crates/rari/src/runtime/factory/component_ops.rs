@@ -376,9 +376,31 @@ fn build_pending_registration_script(component_id: &str, hmr_specifier: &str) ->
 
                         if (!globalThis['~rsc']) globalThis['~rsc'] = {{}};
                         if (!globalThis['~rsc'].hmrPending) globalThis['~rsc'].hmrPending = {{}};
-                        globalThis['~rsc'].hmrPending[componentId] = moduleNamespace;
 
-                        return {{ success: true, hasDefault: moduleNamespace.default != null }};
+                        let defaultExport = null;
+                        if (moduleNamespace.default) {{
+                            defaultExport = moduleNamespace.default;
+                        }} else {{
+                            const exports = Object.values(moduleNamespace).filter(v => typeof v === 'function');
+                            if (exports.length > 0) {{
+                                defaultExport = exports[0];
+                            }}
+                        }}
+
+                        const namedExports = {{}};
+                        for (const [key, value] of Object.entries(moduleNamespace)) {{
+                            if (key !== 'default' && typeof value === 'function') {{
+                                namedExports[key] = value;
+                            }}
+                        }}
+
+                        globalThis['~rsc'].hmrPending[componentId] = {{
+                            moduleNamespace,
+                            defaultExport,
+                            namedExports,
+                        }};
+
+                        return {{ success: true, hasDefault: defaultExport != null }};
                     }} catch (error) {{
                         console.error('[rari] Failed to stage pending component ' + componentId + ':', error);
                         return {{ success: false, error: error.message }};
@@ -392,16 +414,30 @@ fn build_atomic_swap_script(component_id: &str) -> String {
     format!(
         r#"(function() {{
                     const componentId = "{escaped_component_id}";
-                    const moduleNamespace = globalThis['~rsc']?.hmrPending?.[componentId];
-                    if (!moduleNamespace) {{
+                    const pending = globalThis['~rsc']?.hmrPending?.[componentId];
+                    if (!pending) {{
                         return {{ success: false, error: 'No pending HMR payload for ' + componentId }};
                     }}
 
+                    if (!globalThis['~rsc']) globalThis['~rsc'] = {{}};
                     if (!globalThis['~rsc'].modules) globalThis['~rsc'].modules = {{}};
-                    globalThis['~rsc'].modules[componentId] = moduleNamespace;
+                    if (!globalThis['~rsc'].functions) globalThis['~rsc'].functions = {{}};
+
+                    globalThis['~rsc'].modules[componentId] = pending.moduleNamespace;
+                    if (pending.defaultExport) {{
+                        globalThis[componentId] = pending.defaultExport;
+                    }}
+                    if (pending.namedExports && Object.keys(pending.namedExports).length > 0) {{
+                        globalThis['~rsc'].functions[componentId] = pending.namedExports;
+                    }} else {{
+                        delete globalThis['~rsc'].functions[componentId];
+                    }}
 
                     delete globalThis['~rsc'].hmrPending[componentId];
-                    return {{ success: true, componentId }};
+                    return {{
+                        success: typeof globalThis[componentId] !== 'undefined',
+                        componentId,
+                    }};
                 }})()"#
     )
 }
@@ -475,7 +511,8 @@ async fn load_esm_component_code_atomic(
         Ok(json) => json,
         Err(e) => {
             let _ = discard_pending_component(runtime, component_id).await;
-            let error_msg = format!("Failed to stage pending component {component_id}: {e}");
+            let error_msg =
+                format!("Failed to stage pending component {component_id} to globalThis: {e}");
             tracing::error!("{}", error_msg);
             return Err(RariError::js_execution(error_msg));
         }

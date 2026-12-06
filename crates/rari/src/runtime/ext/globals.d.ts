@@ -29,6 +29,7 @@ interface GlobalThis {
   }
   '~rsc'?: {
     modules?: Record<string, { default?: unknown; [key: string]: unknown }>
+    functions?: Record<string, unknown>
   }
   '~suspense'?: {
     discoveredBoundaries?: unknown[]
@@ -97,6 +98,7 @@ interface GlobalThis {
     resolvedValue?: unknown
     resolutionComplete?: boolean
   }
+  'getServerFunction'?: (name: string) => ((...args: readonly unknown[]) => Promise<unknown>) | null
   'renderToRsc'?: (element: unknown) => Promise<string>
   'renderToRscPayload'?: (element: unknown) => Promise<{ text: string; binary?: Uint8Array }>
   'React'?: {
@@ -106,6 +108,20 @@ interface GlobalThis {
     Suspense: symbol
     use: <T>(usable: T | Promise<T>) => T
     cache: <T extends (...args: readonly any[]) => any>(fn: T) => T
+  }
+  'registerModule'?: (
+    moduleKeyOrModule: any,
+    moduleNameOrMainExport: any,
+    exportedFunctions?: Readonly<{ readonly [key: string]: (...args: readonly any[]) => any }>,
+  ) => { success: boolean; exportCount: number }
+  'RscModuleManager'?: {
+    register: (
+      moduleKeyOrModule: any,
+      moduleNameOrMainExport: any,
+      exportedFunctions?: Readonly<{ readonly [key: string]: (...args: readonly any[]) => any }>,
+    ) => { success: boolean; exportCount: number }
+    getFunction: (name: string) => ((...args: readonly any[]) => any) | null
+    unregister: (componentId: string) => { success: boolean; deleted: boolean }
   }
   '__RARI_DEV__'?: boolean
   '__rariInvalidateUseCache'?: (tag: string) => Promise<number>
@@ -133,6 +149,7 @@ interface GlobalThis {
       binaryKey: string,
       requestId: string,
     ) => Promise<{ '~actionFlight': true }>
+    exportOwners?: Record<string, string>
     metadataCollector?: {
       collect: (
         layoutPaths: readonly string[],

@@ -1,3 +1,5 @@
+#![expect(clippy::too_many_lines)]
+
 use std::{
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
@@ -25,7 +27,9 @@ use crate::{
                 validate_safe_path,
             },
         },
-        vite::rsc::{DistReloadOutcome, reload_component_from_dist},
+        vite::rsc::{
+            DistReloadOutcome, immediate_component_reregistration, reload_component_from_dist,
+        },
     },
 };
 
@@ -126,12 +130,38 @@ async fn handle_register(state: ServerState, file_path: String) -> Result<Json<V
 
     let reload_result = reload_component_from_dist(&state, &file_path, &component_id).await;
 
-    if let Err(e) = &reload_result {
+    let mut reload_error_details: Option<serde_json::Value> = None;
+
+    match &reload_result {
+        Ok(_) => {}
+        Err(e) => {
+            tracing::error!(
+                component_id = component_id,
+                file_path = file_path,
+                error = %e,
+                "Failed to reload component from dist, preserving last known good version"
+            );
+
+            {
+                reload_error_details = Some(serde_json::json!({
+                    "stage": "dist_reload",
+                    "message": e.to_string(),
+                    "component_id": component_id,
+                    "file_path": file_path,
+                    "preserved_last_good": true
+                }));
+            }
+        }
+    }
+
+    if reload_result.is_err()
+        && let Err(e) = immediate_component_reregistration(&state, &file_path).await
+    {
         tracing::error!(
             component_id = component_id,
             file_path = file_path,
             error = %e,
-            "Failed to reload component from dist, preserving last known good version"
+            "Failed to immediately re-register component, preserving last known good version"
         );
 
         return Ok(Json(serde_json::json!({
@@ -141,8 +171,9 @@ async fn handle_register(state: ServerState, file_path: String) -> Result<Json<V
             "reloaded": false,
             "preserved_last_good": true,
             "error": {
-                "stage": "dist_reload",
+                "stage": "fallback_registration",
                 "message": e.to_string(),
+                "previous_error": reload_error_details,
                 "suggestion": "Component reload failed. Last known good version is still available. Consider checking for syntax errors or manual page refresh."
             }
         })));
@@ -159,52 +190,78 @@ async fn handle_register(state: ServerState, file_path: String) -> Result<Json<V
         })));
     }
 
-    invalidate_component_cache(&state.response_cache, &component_id).await;
+    let reloaded = reload_result.is_ok();
 
-    let route_cache_patterns: Vec<String> = vec![
-        file_path.cow_replace("src/app/", "/").cow_replace("/page.tsx", "").into_owned(),
-        file_path.cow_replace("src/app/", "/").cow_replace("/page.ts", "").into_owned(),
-    ]
-    .into_iter()
-    .filter(|p| p.len() > 1)
-    .collect();
-    for pattern in route_cache_patterns {
-        let all_keys = state.response_cache.get_all_keys();
-        for key in all_keys {
-            if key.starts_with(&pattern) {
-                state.response_cache.invalidate(&key).await;
+    let response = if reloaded {
+        invalidate_component_cache(&state.response_cache, &component_id).await;
+
+        let route_cache_patterns: Vec<String> = vec![
+            file_path.cow_replace("src/app/", "/").cow_replace("/page.tsx", "").into_owned(),
+            file_path.cow_replace("src/app/", "/").cow_replace("/page.ts", "").into_owned(),
+        ]
+        .into_iter()
+        .filter(|p| p.len() > 1)
+        .collect();
+        for pattern in route_cache_patterns {
+            let all_keys = state.response_cache.get_all_keys();
+            for key in all_keys {
+                if key.starts_with(&pattern) {
+                    state.response_cache.invalidate(&key).await;
+                }
             }
         }
-    }
 
-    if let Err(e) = state.layout_html_cache.clear().await {
-        tracing::warn!(
-            component_id = component_id,
-            file_path = file_path,
-            error = %e,
-            "Failed to clear layout_html_cache during HMR reload"
-        );
-        return Ok(Json(serde_json::json!({
-            "success": false,
+        if let Err(e) = state.layout_html_cache.clear().await {
+            tracing::warn!(
+                component_id = component_id,
+                file_path = file_path,
+                error = %e,
+                "Failed to clear layout_html_cache during HMR reload"
+            );
+            return Ok(Json(serde_json::json!({
+                "success": false,
+                "file_path": file_path,
+                "component_id": component_id,
+                "reloaded": false,
+                "preserved_last_good": true,
+                "error": {
+                    "stage": "layout_cache_clear",
+                    "message": e.to_string(),
+                    "suggestion": "Layout cache clear failed during HMR. Last known good version is still available. Try a manual page refresh."
+                }
+            })));
+        }
+
+        serde_json::json!({
+            "success": true,
+            "file_path": file_path,
+            "component_id": component_id,
+            "reloaded": true,
+            "error": null
+        })
+    } else if reload_error_details.is_some() {
+        serde_json::json!({
+            "success": true,
             "file_path": file_path,
             "component_id": component_id,
             "reloaded": false,
             "preserved_last_good": true,
             "error": {
-                "stage": "layout_cache_clear",
-                "message": e.to_string(),
-                "suggestion": "Layout cache clear failed during HMR. Last known good version is still available. Try a manual page refresh."
+                "dist_reload": reload_error_details,
+                "suggestion": "Component reload encountered errors. Last known good version is still available. Check console for details or try a manual page refresh."
             }
-        })));
-    }
+        })
+    } else {
+        serde_json::json!({
+            "success": true,
+            "file_path": file_path,
+            "component_id": component_id,
+            "reloaded": false,
+            "error": null
+        })
+    };
 
-    Ok(Json(serde_json::json!({
-        "success": true,
-        "file_path": file_path,
-        "component_id": component_id,
-        "reloaded": true,
-        "error": null
-    })))
+    Ok(Json(response))
 }
 
 async fn handle_invalidate(

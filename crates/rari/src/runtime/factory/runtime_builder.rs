@@ -15,7 +15,7 @@ use crate::{
         ext,
         factory::{
             create_params::runtime_create_params,
-            utils::constants::{ENV_INJECTION_SCRIPT, NODE_BOOTSTRAP_SCRIPT},
+            utils::constants::{ENV_INJECTION_SCRIPT, MODULE_CHECK_SCRIPT, NODE_BOOTSTRAP_SCRIPT},
         },
         module_loader::RariModuleLoader,
         ops::{self, StreamOpState},
@@ -122,6 +122,12 @@ pub fn build_js_runtime(
         if let Err(err) = runtime.execute_script("env_vars.js", env_script.into_owned()) {
             eprintln!("[rari] Failed to inject environment variables: {err}");
         }
+    }
+
+    if let Err(err) =
+        runtime.execute_script("module_registration_check.js", MODULE_CHECK_SCRIPT.to_string())
+    {
+        eprintln!("[rari] Failed to check module registration extension: {err}");
     }
 
     Ok((runtime, module_loader))

@@ -1,6 +1,6 @@
 #![expect(clippy::too_many_lines)]
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use axum::{extract::State, http::StatusCode, response::Json};
 use cow_utils::CowUtils;
@@ -15,7 +15,7 @@ use crate::{
     server::{
         RegisterClientRequest, RegisterRequest, ServerState, error_response,
         host::utils::{
-            component::get_dist_path_for_component,
+            component::{get_dist_path_for_component, wrap_server_action_module},
             path_validation::{normalize_component_path, validate_component_path},
         },
     },
@@ -46,18 +46,14 @@ pub async fn register_component(
             };
 
             if is_client {
-                let component_id_json = serde_json::to_string(&component_id).map_err(|e| {
-                    RariError::internal(format!("Failed to serialize component_id: {e}"))
-                })?;
                 let mark_script = format!(
-                    r"(function() {{
-                        const module = globalThis['~rsc']?.modules?.[{component_id_json}];
-                        const comp = module?.default;
+                    r#"(function() {{
+                        const comp = globalThis["{component_id}"];
                         if (comp && typeof comp === 'function') {{
                             comp['~isClientComponent'] = true;
-                            comp['~clientComponentId'] = {component_id_json};
+                            comp['~clientComponentId'] = "{component_id}";
                         }}
-                    }})()"
+                    }})()"#
                 );
 
                 if let Err(e) = renderer
@@ -207,20 +203,90 @@ pub async fn reload_component_from_dist(
         registry.mark_module_stale(component_id);
     }
 
-    let dist_path_display = dist_path.display().to_string();
     let is_esm = is_esm_code(&dist_code);
+
+    let dist_path_display = dist_path.display().to_string();
     let component_id = component_id.to_string();
     let renderer = Arc::clone(&state.renderer);
 
     run_with_renderer_result(renderer, move |renderer| async move {
-        if let Err(e) = renderer.runtime.load_component_code(&component_id, &dist_code).await {
+        if is_esm {
+            renderer.runtime.load_component_code(&component_id, &dist_code).await?;
+        } else {
+            let wrapped_code = wrap_server_action_module(&dist_code, &component_id);
+
+            let execution_result = renderer
+                .runtime
+                .broadcast_script(
+                    &format!("hmr_reload_{}.js", component_id.cow_replace('/', "_")),
+                    &wrapped_code,
+                )
+                .await;
+
+            if let Err(e) = execution_result {
+                tracing::error!(
+                    component_id = component_id.as_str(),
+                    dist_path = %dist_path_display,
+                    error = %e,
+                    code_length = dist_code.len(),
+                    "Failed to execute component code during reload. Last known good version will be preserved."
+                );
+                return Err(RariError::js_execution(format!(
+                    "Failed to execute component code: {e}. Last known good version will be preserved."
+                )));
+            }
+        }
+
+        let verification_script = format!(
+            r"(function() {{
+            const expectedKey = '{component_id}';
+            const exists = typeof globalThis[expectedKey] !== 'undefined';
+            const type = typeof globalThis[expectedKey];
+
+            const allKeys = Object.keys(globalThis).filter(key =>
+                typeof globalThis[key] === 'function' ||
+                typeof globalThis[key] === 'object'
+            );
+
+            return {{
+                success: exists,
+                componentId: expectedKey,
+                type: type,
+                hasDefault: exists,
+                expectedKey: expectedKey,
+                actualKeys: allKeys
+            }};
+        }})()"
+        );
+
+        let checked_verification = format!(
+            r"(function() {{
+                const result = {verification_script};
+                if (!result || result.success !== true) {{
+                    throw new Error(
+                        'Component missing after reload: ' + String(result?.expectedKey || '{component_id}')
+                    );
+                }}
+                return result;
+            }})()"
+        );
+
+        if let Err(e) = renderer
+            .runtime
+            .broadcast_script(
+                &format!("verify_{}.js", component_id.cow_replace('/', "_")),
+                &checked_verification,
+            )
+            .await
+        {
             tracing::error!(
                 component_id = component_id.as_str(),
-                dist_path = %dist_path_display,
                 error = %e,
-                "Failed to load component code during reload. Last known good version will be preserved."
+                "Failed to execute verification script. Last known good version will be preserved."
             );
-            return Err(e);
+            return Err(RariError::js_execution(format!(
+                "Failed to verify component reload: {e}. Last known good version will be preserved."
+            )));
         }
 
         if is_esm {
@@ -259,6 +325,114 @@ pub async fn reload_component_from_dist(
     .await?;
 
     Ok(DistReloadOutcome::Reloaded)
+}
+
+pub async fn immediate_component_reregistration(
+    state: &ServerState,
+    file_path: &str,
+) -> Result<(), RariError> {
+    let normalized_path = normalize_component_path(file_path);
+
+    if let Err(e) = validate_component_path(&normalized_path) {
+        tracing::error!(
+            file_path = file_path,
+            normalized_path = %normalized_path,
+            error = %e,
+            "Component path validation failed"
+        );
+        return Err(RariError::validation(format!("Path validation error: {e}")));
+    }
+
+    let file_path = &normalized_path;
+
+    let path = Path::new(file_path);
+    let component_name =
+        path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("UnknownComponent");
+
+    {
+        let renderer = Arc::clone(&state.renderer);
+        let component_name = component_name.to_string();
+        run_with_renderer_result(renderer, move |mut renderer| async move {
+            if let Err(e) = renderer.clear_component_module_cache(&component_name).await {
+                tracing::error!(
+                    "Failed to clear component module cache for {}: {}",
+                    component_name,
+                    e
+                );
+            }
+            Ok(())
+        })
+        .await?;
+    }
+
+    let content = match fs::read_to_string(file_path).await {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::error!(
+                component_name = component_name,
+                file_path = file_path,
+                error = %e,
+                error_kind = ?e.kind(),
+                "Failed to read source file for immediate re-registration"
+            );
+            return Err(RariError::io(format!("Failed to read source file: {e}")));
+        }
+    };
+
+    let component_name = component_name.to_string();
+    let renderer = Arc::clone(&state.renderer);
+    let content_for_register = content.clone();
+    let name_for_register = component_name.clone();
+
+    if let Err(e) = run_with_renderer_result(renderer, move |renderer| async move {
+        renderer.register_component(&name_for_register, &content_for_register).await
+    })
+    .await
+    {
+        tracing::error!(
+            component_name = component_name.as_str(),
+            error = %e,
+            "Failed to register component directly, preserving last known good version"
+        );
+        return Err(RariError::internal(format!("Failed to register component: {e}")));
+    }
+
+    time::sleep(time::Duration::from_millis(100)).await;
+
+    {
+        let renderer = Arc::clone(&state.renderer);
+        let name = component_name.clone();
+        run_with_renderer_result(renderer, move |mut renderer| async move {
+            if let Err(e) = renderer.clear_component_module_cache(&name).await {
+                tracing::error!("Failed to clear component module cache for {}: {}", name, e);
+            }
+            Ok(())
+        })
+        .await?;
+    }
+
+    time::sleep(time::Duration::from_millis(200)).await;
+
+    let renderer = Arc::clone(&state.renderer);
+    let name_for_reregister = component_name.clone();
+    if let Err(e) = run_with_renderer_result(renderer, move |renderer| async move {
+        renderer.register_component(&name_for_reregister, &content).await
+    })
+    .await
+    {
+        tracing::error!(
+            component_name = component_name.as_str(),
+            error = %e,
+            "Failed to re-register component after cache clear, preserving last known good version"
+        );
+        return Err(RariError::internal(format!(
+            "Failed to re-register component after cache clear: {e}"
+        )));
+    }
+
+    time::sleep(time::Duration::from_millis(200)).await;
+
+    Ok(())
 }
 
 #[axum::debug_handler]
