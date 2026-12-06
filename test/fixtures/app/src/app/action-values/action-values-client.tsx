@@ -2,8 +2,10 @@
 
 import { useState } from 'react'
 import {
+  aliasedAction,
   describeActionArgs,
   doNothing,
+  reexportedAction,
   returnActionDate,
   revalidateActionValues,
   revalidateTargetPath,
@@ -19,6 +21,7 @@ export default function ActionValuesClient() {
   const [localClicks, setLocalClicks] = useState(0)
   const [thrown, setThrown] = useState('')
   const [slow, setSlow] = useState('')
+  const [exportsResult, setExportsResult] = useState('')
 
   return (
     <div>
@@ -141,6 +144,23 @@ export default function ActionValuesClient() {
         Slow action
       </button>
       <p data-testid="slow-result">{slow}</p>
+      <button
+        data-testid="aliased-exports"
+        type="button"
+        onClick={() => {
+          Promise.all([aliasedAction(), reexportedAction()]).then(
+            results => {
+              setExportsResult(results.join(' '))
+            },
+            () => {
+              setExportsResult('rejected')
+            },
+          )
+        }}
+      >
+        Aliased exports
+      </button>
+      <p data-testid="exports-result">{exportsResult}</p>
     </div>
   )
 }

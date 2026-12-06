@@ -1102,6 +1102,67 @@ export function collectExportNames(source: string): string[] {
   return [...exports]
 }
 
+export interface ExportBinding {
+  readonly exported: string
+  readonly local: string
+  readonly from?: string
+}
+
+function readExportFromSpecifier(source: string, pos: number, len: number): string | undefined {
+  const afterList = skipTrivia(source, pos, len)
+  if (!isKeywordAt(source, afterList, 'from')) return undefined
+  const quotePos = skipTrivia(source, afterList + 4, len)
+  const quote = source.charCodeAt(quotePos)
+  if (quote !== CH_SINGLE_QUOTE && quote !== CH_DOUBLE_QUOTE) return undefined
+  return source.slice(quotePos + 1, skipString(source, quotePos, len, quote) - 1)
+}
+
+function addExportBraceListBindings(
+  source: string,
+  pos: number,
+  len: number,
+  bindings: ExportBinding[],
+): number {
+  const close = skipBalancedBraceList(source, pos, len)
+  const from = readExportFromSpecifier(source, close, len)
+  for (const part of source.slice(pos + 1, close - 1).split(',')) {
+    const trimmed = part.trim()
+    if (!trimmed || trimmed.startsWith('type ') || trimmed.startsWith('typeof ')) continue
+    const [local = '', exported = local] = trimmed.split(/\s+as\s+/).map(name => name.trim())
+    if (local === '' || exported === '' || exported === 'type') continue
+    bindings.push(from === undefined ? { exported, local } : { exported, local, from })
+  }
+  return close
+}
+
+export function collectExportBindings(source: string): ExportBinding[] {
+  const bindings: ExportBinding[] = []
+  const len = source.length
+  let i = 0
+
+  while (i < len) {
+    const skipped = skipNonCodeToken(source, i, len)
+    if (skipped !== -1) {
+      i = skipped
+      continue
+    }
+    if (!isKeywordAt(source, i, 'export')) {
+      i++
+      continue
+    }
+
+    const pos = skipTrivia(source, i + 6, len)
+    if (source.charCodeAt(pos) !== CH_OPEN_BRACE) {
+      i = pos
+      continue
+    }
+
+    i = addExportBraceListBindings(source, pos, len, bindings)
+  }
+
+  return bindings
+}
+
 function skipBalancedBraceList(source: string, start: number, len: number): number {
   let i = start
   let depth = 0

@@ -697,6 +697,10 @@ async fn handle_server_action_at_path(
         }
     };
     let action_runtime = Arc::clone(action_handle.runtime());
+    let mut discard_result = DiscardActionResult {
+        runtime: Some(Arc::clone(&action_runtime)),
+        request_id: request_context.request_id().to_string(),
+    };
 
     let action_result = action_runtime
         .execute_script_in_request(
@@ -845,6 +849,7 @@ async fn handle_server_action_at_path(
         serde_json::to_string(flight_binary.key()).unwrap_or_default(),
         serde_json::to_string(request_context.request_id()).unwrap_or_default()
     );
+    discard_result.runtime = None;
     let flight_body = match async {
         leased.execute_script("encode_action_flight".to_string(), encode_script).await?;
         Ok::<_, RariError>(flight_binary.take())
@@ -883,6 +888,30 @@ async fn handle_server_action_at_path(
         refreshed_path.as_deref(),
         &request_context.pending_cookies,
     ))
+}
+
+struct DiscardActionResult {
+    runtime: Option<Arc<dyn JsRuntimeInterface>>,
+    request_id: String,
+}
+
+impl Drop for DiscardActionResult {
+    fn drop(&mut self) {
+        let Some(runtime) = self.runtime.take() else {
+            return;
+        };
+        let Ok(request_id) = serde_json::to_string(&self.request_id) else {
+            return;
+        };
+        tokio::spawn(async move {
+            let _ = runtime
+                .execute_script(
+                    "discard_action_result".to_string(),
+                    format!("globalThis['~rari']?.discardActionResult?.({request_id})"),
+                )
+                .await;
+        });
+    }
 }
 
 fn action_failure_response(

@@ -142,7 +142,8 @@ interface GlobalThis {
     actionFormState?: unknown
     capturedElement?: unknown
     capturedByStream?: Record<string, unknown>
-    pendingActionResults?: Map<string, { result: unknown; at: number }>
+    pendingActionResults?: Map<string, unknown>
+    discardActionResult?: (requestId: string) => void
     runServerAction?: () => Promise<Record<string, unknown>>
     encodeActionFlight?: (
       binaryKey: string,

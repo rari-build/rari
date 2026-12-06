@@ -1,3 +1,4 @@
+import { collectExportBindings } from '@rari/vite/analysis/directives'
 import {
   buildClientReferenceStubModule,
   collectExportNames,
@@ -8,6 +9,21 @@ import {
 } from '@rari/vite/transform/component-global'
 import { transformInlineServerActions } from '@rari/vite/transform/inline-server-action'
 import { describe, expect, it } from 'vite-plus/test'
+
+describe('collectExportBindings', () => {
+  it('maps exported names to local bindings and re-export sources', () => {
+    expect(
+      collectExportBindings(
+        `const a = 1\nexport { a as b, c }\nexport { x, default as y } from './y'\nexport function d() {}\n`,
+      ),
+    ).toEqual([
+      { exported: 'b', local: 'a' },
+      { exported: 'c', local: 'c' },
+      { exported: 'x', local: 'x', from: './y' },
+      { exported: 'y', local: 'default', from: './y' },
+    ])
+  })
+})
 
 describe('collectExportNames', () => {
   it('collects default and named declarations', () => {

@@ -79,6 +79,14 @@ test.describe('Server action values', () => {
     })
   })
 
+  test('aliased and re-exported actions resolve', async ({ page }) => {
+    await page.goto('/action-values')
+    await page.click('[data-testid="aliased-exports"]')
+    await expect(page.locator('[data-testid="exports-result"]')).toHaveText('aliased reexported', {
+      timeout: 15_000,
+    })
+  })
+
   test('an unknown action id fails instead of resolving to undefined', async ({ page }) => {
     await page.goto('/action-values')
     const origin = new URL(page.url()).origin

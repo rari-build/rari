@@ -254,11 +254,23 @@ pub(super) fn check_pending_request_scripts(
             script.stream_sender_id.as_deref(),
             outcome.as_ref().err().cloned(),
         );
-        if let Some(tx) = script.result_tx.take() {
-            let _ = tx.send(outcome);
+        if let Some(tx) = script.result_tx.take()
+            && tx.send(outcome).is_err()
+        {
+            discard_request_results(js_runtime, &script.request_id);
         }
         false
     });
+}
+
+fn discard_request_results(js_runtime: &mut JsRuntime, request_id: &str) {
+    let Ok(request_id) = serde_json::to_string(request_id) else {
+        return;
+    };
+    let _ = js_runtime.execute_script(
+        "discard_request_results",
+        format!("globalThis['~rari']?.discardActionResult?.({request_id})"),
+    );
 }
 
 pub(super) fn fail_pending_request_scripts(

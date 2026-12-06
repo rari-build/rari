@@ -4,7 +4,7 @@ async function encodeActionFlight(
 ): Promise<{ '~actionFlight': true }> {
   if (typeof g['~rari']?.loadRscReactVendors === 'function') g['~rari'].loadRscReactVendors()
 
-  const actionResult = g['~rari']?.pendingActionResults?.get(requestId)?.result
+  const actionResult = g['~rari']?.pendingActionResults?.get(requestId)
   const refreshElement = g['~rari']?.actionRefreshElement
   const renderedSearch = g['~rari']?.actionRefreshSearch ?? ''
 
@@ -24,3 +24,6 @@ async function encodeActionFlight(
 }
 
 ;(g['~rari'] ??= {}).encodeActionFlight = encodeActionFlight
+g['~rari'].discardActionResult = (requestId: string) => {
+  g['~rari']?.pendingActionResults?.delete(requestId)
+}
