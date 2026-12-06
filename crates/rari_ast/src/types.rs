@@ -1,6 +1,6 @@
 // Copyright 2018-2024 the Deno authors. All rights reserved. MIT license.
 
-use std::{borrow::Cow, fmt, fmt::Write as _};
+use std::{fmt, fmt::Write as _};
 
 use deno_error::JsError;
 use oxc::{
@@ -8,14 +8,7 @@ use oxc::{
     span::Span,
 };
 
-use crate::{
-    LineAndColumnDisplay, ModuleSpecifier, SourceTextInfo,
-    diagnostics::{
-        Diagnostic, DiagnosticLevel, DiagnosticLocation, DiagnosticSnippet,
-        DiagnosticSnippetHighlight, DiagnosticSnippetHighlightStyle, DiagnosticSourcePos,
-        DiagnosticSourceRange,
-    },
-};
+use crate::{LineAndColumnDisplay, ModuleSpecifier, SourceTextInfo};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParseDiagnosticCode<'a> {
@@ -149,63 +142,6 @@ fn adjust_empty_span_at_trailing_whitespace(span: Span, source: &SourceTextInfo)
         return span;
     }
     Span::new(trimmed_len as u32, trimmed_len as u32)
-}
-
-impl Diagnostic for ParseDiagnostic {
-    fn level(&self) -> DiagnosticLevel {
-        DiagnosticLevel::Error
-    }
-
-    fn code(&self) -> Cow<'_, str> {
-        if self.0.code.is_some() {
-            Cow::Owned(self.0.code.to_string())
-        } else {
-            Cow::Borrowed("parse-error")
-        }
-    }
-
-    fn message(&self) -> Cow<'_, str> {
-        Cow::Borrowed(&self.0.message)
-    }
-
-    fn location(&self) -> DiagnosticLocation<'_> {
-        DiagnosticLocation::ModulePosition {
-            specifier: Cow::Borrowed(self.specifier()),
-            source_pos: DiagnosticSourcePos::ByteIndex(self.0.span.start as usize),
-            text_info: Cow::Borrowed(self.source()),
-        }
-    }
-
-    fn snippet(&self) -> Option<DiagnosticSnippet<'_>> {
-        let span = self.span();
-        Some(DiagnosticSnippet {
-            source: Cow::Borrowed(self.source()),
-            highlights: vec![DiagnosticSnippetHighlight {
-                style: DiagnosticSnippetHighlightStyle::Error,
-                range: DiagnosticSourceRange {
-                    start: DiagnosticSourcePos::ByteIndex(span.start as usize),
-                    end: DiagnosticSourcePos::ByteIndex(span.end as usize),
-                },
-                description: None,
-            }],
-        })
-    }
-
-    fn hint(&self) -> Option<Cow<'_, str>> {
-        None
-    }
-
-    fn snippet_fixed(&self) -> Option<DiagnosticSnippet<'_>> {
-        None
-    }
-
-    fn info(&self) -> Cow<'_, [Cow<'_, str>]> {
-        Cow::Borrowed(&[])
-    }
-
-    fn docs_url(&self) -> Option<Cow<'_, str>> {
-        None
-    }
 }
 
 impl std::error::Error for ParseDiagnostic {}

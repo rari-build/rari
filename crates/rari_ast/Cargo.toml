@@ -16,7 +16,6 @@ transpiling = ["emit", "semantic", "visit", "oxc/transformer"]
 
 [dependencies]
 base64 = { workspace = true, optional = true }
-colored = { workspace = true }
 deno_error = { workspace = true }
 deno_media_type = { workspace = true }
 oxc = { version = "0.161.0", features = ["semantic", "ast_visit"] }
