@@ -2,111 +2,22 @@ use std::{
     collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
-    sync::LazyLock,
 };
 
-use deno_core::{ModuleCodeString, ModuleName};
-use regex::Regex;
+use rari_ast::oxc::{
+    allocator::Allocator,
+    ast::ast::{
+        Argument, CallExpression, Expression, ImportDeclarationSpecifier, JSXAttributeItem,
+        JSXAttributeName, JSXAttributeValue, JSXElementName, JSXOpeningElement, ObjectPropertyKind,
+        Program, PropertyKey, Statement, UnaryOperator,
+    },
+    ast_visit::{Visit, walk},
+    parser::Parser,
+    span::SourceType,
+};
 use serde::Serialize;
 
 use super::{DEFAULT_IMAGE_QUALITY, ImageVariant};
-use crate::runtime::transpile::maybe_transpile_source;
-
-fn parse_decimal_u32(value: &str) -> Option<u32> {
-    value.parse().ok()
-}
-
-fn parse_decimal_u8(value: &str) -> Option<u8> {
-    value.parse().ok()
-}
-
-fn init_regex(pattern: &str) -> Regex {
-    #[expect(clippy::expect_used, reason = "Infallible operation with valid inputs")]
-    Regex::new(pattern).expect("valid image scanner regex")
-}
-
-fn compile_alias_regex(pattern: &str) -> Option<Regex> {
-    Regex::new(pattern).ok()
-}
-
-struct AliasPatterns {
-    jsx_self_closing: Regex,
-    jsx_opening: Regex,
-    create_element: Regex,
-}
-
-#[derive(Default)]
-struct AliasRegexCache {
-    patterns: HashMap<String, AliasPatterns>,
-}
-
-impl AliasRegexCache {
-    fn get_or_insert(&mut self, alias: &str) -> Option<&AliasPatterns> {
-        if !self.patterns.contains_key(alias) {
-            let Some(jsx_self_closing) = compile_alias_regex(&format!(r"<{alias}\s([^/>]+)/>"))
-            else {
-                tracing::warn!(alias = %alias, "image scanner: skipping invalid alias regex");
-                return None;
-            };
-            let Some(jsx_opening) = compile_alias_regex(&format!(r"<{alias}\s([^>]+)>")) else {
-                tracing::warn!(alias = %alias, "image scanner: skipping invalid alias regex");
-                return None;
-            };
-            let Some(create_element) =
-                compile_alias_regex(&format!(r"React\.createElement\(\s*{alias}\s*,\s*\{{"))
-            else {
-                tracing::warn!(alias = %alias, "image scanner: skipping invalid alias regex");
-                return None;
-            };
-            self.patterns.insert(
-                alias.to_string(),
-                AliasPatterns { jsx_self_closing, jsx_opening, create_element },
-            );
-        }
-        self.patterns.get(alias)
-    }
-}
-
-static DEFAULT_IMPORT_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| init_regex(r#"import\s+(\w+)\s+from\s+['"]rari/image['"]"#));
-
-static NAMED_IMPORT_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    init_regex(
-        r#"import\s+\{[^}]*\b(?:Image\s+as\s+(\w+)|Image)\b[^}]*\}\s+from\s+['"]rari/image['"]"#,
-    )
-});
-
-static SAFE_IDENTIFIER_REGEX: LazyLock<Regex> = LazyLock::new(|| init_regex(r"^[A-Za-z_$][\w$]*$"));
-
-static SRC_PROP_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| init_regex(r#"(?:^|\s)src=\{?["']([^"']+)["']\}?|(?:^|\s)src=\{([^}]+)\}"#));
-
-static WIDTH_PROP_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| init_regex(r"(?:^|\s)width=\{?(\d+)\}?"));
-
-static QUALITY_PROP_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| init_regex(r"(?:^|\s)quality=\{?(\d+)\}?"));
-
-static PRELOAD_TRUE_PROP_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| init_regex(r"(?:^|\s)preload(?:=\{?true\}?|\s|/|$)"));
-
-static PRELOAD_FALSE_PROP_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| init_regex(r"(?:^|\s)preload=\{?false\}?"));
-
-static CREATE_ELEMENT_SRC_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| init_regex(r#"(?:^|[\s,])src:\s*["']([^"']+)["']"#));
-
-static CREATE_ELEMENT_WIDTH_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| init_regex(r"(?:^|[\s,])width:\s*(\d+)"));
-
-static CREATE_ELEMENT_QUALITY_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| init_regex(r"(?:^|[\s,])quality:\s*(\d+)"));
-
-static CREATE_ELEMENT_PRELOAD_TRUE_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| init_regex(r"(?:^|[\s,])preload:\s*(true|!0)"));
-
-static CREATE_ELEMENT_PRELOAD_FALSE_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| init_regex(r"(?:^|[\s,])preload:\s*(false|!1)"));
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -142,26 +53,32 @@ fn is_source_file(path: &Path) -> bool {
         .is_some_and(|ext| matches!(ext, "tsx" | "ts" | "jsx" | "js"))
 }
 
-fn parse_image_imports(content: &str) -> Vec<String> {
-    let mut identifiers = Vec::new();
+fn image_aliases(program: &Program<'_>) -> Vec<String> {
+    let mut aliases = Vec::new();
 
-    for captures in DEFAULT_IMPORT_REGEX.captures_iter(content) {
-        if let Some(identifier) = captures.get(1) {
-            identifiers.push(identifier.as_str().to_string());
+    for statement in &program.body {
+        let Statement::ImportDeclaration(import) = statement else { continue };
+        if import.source.value != "rari/image" {
+            continue;
+        }
+        for specifier in import.specifiers.iter().flatten() {
+            match specifier {
+                ImportDeclarationSpecifier::ImportDefaultSpecifier(default) => {
+                    aliases.push(default.local.name.to_string());
+                }
+                ImportDeclarationSpecifier::ImportSpecifier(named)
+                    if named.imported.name() == "Image" =>
+                {
+                    aliases.push(named.local.name.to_string());
+                }
+                _ => {}
+            }
         }
     }
 
-    for captures in NAMED_IMPORT_REGEX.captures_iter(content) {
-        if let Some(alias) = captures.get(1) {
-            identifiers.push(alias.as_str().to_string());
-        } else {
-            identifiers.push("Image".to_string());
-        }
-    }
-
-    identifiers.sort_unstable();
-    identifiers.dedup();
-    identifiers
+    aliases.sort_unstable();
+    aliases.dedup();
+    aliases
 }
 
 fn is_valid_src(src: &str) -> bool {
@@ -190,209 +107,162 @@ fn add_image_to_map(usage: ImageVariant, images: &mut HashMap<String, ImageVaria
     }
 }
 
-fn parse_numeric_props(
-    props_string: &str,
-    width_regex: &Regex,
-    quality_regex: &Regex,
-    preload_true_regex: &Regex,
-    preload_false_regex: &Regex,
-) -> (Option<u32>, Option<u8>, bool) {
-    let width = width_regex
-        .captures(props_string)
-        .and_then(|captures| captures.get(1))
-        .and_then(|value| parse_decimal_u32(value.as_str()));
-
-    let quality = quality_regex
-        .captures(props_string)
-        .and_then(|captures| captures.get(1))
-        .and_then(|value| parse_decimal_u8(value.as_str()));
-
-    let preload =
-        preload_true_regex.is_match(props_string) && !preload_false_regex.is_match(props_string);
-
-    (width, quality, preload)
+enum PropValue<'e, 'a> {
+    Bare,
+    String(&'e str),
+    Expression(&'e Expression<'a>),
 }
 
-fn parse_jsx_props(props_string: &str) -> Option<ImageVariant> {
-    let src = SRC_PROP_REGEX
-        .captures(props_string)
-        .and_then(|captures| captures.get(1).or_else(|| captures.get(2)).map(|m| m.as_str()))?;
+#[derive(Default)]
+struct ImageProps {
+    src: Option<String>,
+    width: Option<u32>,
+    quality: Option<u8>,
+    preload: bool,
+}
 
-    if !is_valid_src(src) {
+impl ImageProps {
+    fn set(&mut self, name: &str, value: &PropValue<'_, '_>) {
+        let expression = match value {
+            PropValue::Expression(expression) => Some(*expression),
+            _ => None,
+        };
+        match name {
+            "src" => {
+                self.src = match value {
+                    PropValue::String(src) => Some((*src).to_string()),
+                    PropValue::Expression(Expression::StringLiteral(literal)) => {
+                        literal.value.as_str().map(str::to_string)
+                    }
+                    _ => None,
+                };
+            }
+            "width" => self.width = expression.and_then(integer_value),
+            "quality" => self.quality = expression.and_then(integer_value),
+            "preload" => {
+                self.preload = match value {
+                    PropValue::Bare => true,
+                    PropValue::Expression(expression) => is_true(expression),
+                    PropValue::String(_) => false,
+                };
+            }
+            _ => {}
+        }
+    }
+
+    fn into_variant(self) -> Option<ImageVariant> {
+        let src = self.src.filter(|src| is_valid_src(src))?;
+        Some(ImageVariant {
+            src,
+            width: self.width,
+            quality: self.quality,
+            preload: Some(self.preload),
+        })
+    }
+}
+
+fn integer_value<T: TryFrom<u64>>(expression: &Expression<'_>) -> Option<T> {
+    let Expression::NumericLiteral(literal) = expression else { return None };
+    let value = literal.value;
+    if value.fract() != 0.0 || !(0.0..=f64::from(u32::MAX)).contains(&value) {
         return None;
     }
-
-    let (width, quality, preload) = parse_numeric_props(
-        props_string,
-        &WIDTH_PROP_REGEX,
-        &QUALITY_PROP_REGEX,
-        &PRELOAD_TRUE_PROP_REGEX,
-        &PRELOAD_FALSE_PROP_REGEX,
-    );
-
-    Some(ImageVariant { src: src.to_string(), width, quality, preload: Some(preload) })
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "checked above to be a whole number in u32 range"
+    )]
+    let value = value as u64;
+    T::try_from(value).ok()
 }
 
-fn parse_create_element_props(props_string: &str) -> Option<ImageVariant> {
-    let src = CREATE_ELEMENT_SRC_REGEX
-        .captures(props_string)
-        .and_then(|captures| captures.get(1))
-        .map(|value| value.as_str())?;
+fn is_true(expression: &Expression<'_>) -> bool {
+    match expression {
+        Expression::BooleanLiteral(literal) => literal.value,
+        // `!0`, the minified form of `true`.
+        Expression::UnaryExpression(unary) => {
+            unary.operator == UnaryOperator::LogicalNot
+                && matches!(&unary.argument, Expression::NumericLiteral(zero) if zero.value == 0.0)
+        }
+        _ => false,
+    }
+}
 
-    if !is_valid_src(src) {
-        return None;
+struct ImageVisitor<'s> {
+    aliases: &'s [String],
+    images: &'s mut HashMap<String, ImageVariant>,
+}
+
+impl ImageVisitor<'_> {
+    fn is_alias(&self, name: &str) -> bool {
+        self.aliases.iter().any(|alias| alias == name)
     }
 
-    let (width, quality, preload) = parse_numeric_props(
-        props_string,
-        &CREATE_ELEMENT_WIDTH_REGEX,
-        &CREATE_ELEMENT_QUALITY_REGEX,
-        &CREATE_ELEMENT_PRELOAD_TRUE_REGEX,
-        &CREATE_ELEMENT_PRELOAD_FALSE_REGEX,
-    );
-
-    Some(ImageVariant { src: src.to_string(), width, quality, preload: Some(preload) })
-}
-
-fn extract_balanced_braces(code: &str, start_index: usize) -> Option<String> {
-    let mut brace_count = 0;
-    let mut in_string = false;
-    let mut string_char = '\0';
-    let mut escaped = false;
-    let mut template_depth = 0;
-
-    for (offset, ch) in code[start_index..].char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-
-        if ch == '\\' {
-            escaped = true;
-            continue;
-        }
-
-        if !in_string && (ch == '"' || ch == '\'' || ch == '`') {
-            in_string = true;
-            string_char = ch;
-            if ch == '`' {
-                template_depth = 1;
-            }
-            continue;
-        }
-
-        if in_string && string_char == '`' && ch == '`' {
-            // Inside ${ ... }, a backtick opens or closes a nested template literal.
-            if brace_count > 1 && template_depth < brace_count {
-                template_depth += 1;
-                continue;
-            }
-
-            template_depth -= 1;
-            if template_depth == 0 {
-                in_string = false;
-                string_char = '\0';
-            }
-            continue;
-        }
-
-        if in_string && ch == string_char {
-            in_string = false;
-            string_char = '\0';
-            continue;
-        }
-
-        if in_string && string_char == '`' && ch == '$' {
-            let next_index = start_index + offset + ch.len_utf8();
-            if next_index < code.len() && code.as_bytes()[next_index] == b'{' {
-                brace_count += 1;
-                continue;
-            }
-        }
-
-        if in_string && string_char == '`' && ch == '}' && brace_count > 0 {
-            brace_count -= 1;
-            continue;
-        }
-
-        if !in_string {
-            if ch == '{' {
-                brace_count += 1;
-            } else if ch == '}' {
-                brace_count -= 1;
-                if brace_count == 0 {
-                    let end_index = start_index + offset;
-                    return Some(code[start_index + 1..end_index].to_string());
-                }
-            }
-        }
-    }
-
-    None
-}
-
-fn process_jsx_aliases(
-    content: &str,
-    aliases: &[String],
-    images: &mut HashMap<String, ImageVariant>,
-    alias_cache: &mut AliasRegexCache,
-) {
-    for alias in aliases {
-        if !SAFE_IDENTIFIER_REGEX.is_match(alias) {
-            tracing::warn!(alias = %alias, "image scanner: skipping unsafe alias");
-            continue;
-        }
-
-        let Some(patterns) = alias_cache.get_or_insert(alias) else {
-            continue;
-        };
-
-        for captures in patterns.jsx_self_closing.captures_iter(content) {
-            if let Some(props) = captures.get(1)
-                && let Some(usage) = parse_jsx_props(props.as_str())
-            {
-                add_image_to_map(usage, images);
-            }
-        }
-
-        for captures in patterns.jsx_opening.captures_iter(content) {
-            if let Some(props) = captures.get(1)
-                && let Some(usage) = parse_jsx_props(props.as_str())
-            {
-                add_image_to_map(usage, images);
-            }
+    fn add(&mut self, props: ImageProps) {
+        if let Some(usage) = props.into_variant() {
+            add_image_to_map(usage, self.images);
         }
     }
 }
 
-fn process_create_element_aliases(
-    transformed_code: &str,
-    aliases: &[String],
-    images: &mut HashMap<String, ImageVariant>,
-    alias_cache: &mut AliasRegexCache,
-) {
-    for alias in aliases {
-        if !SAFE_IDENTIFIER_REGEX.is_match(alias) {
-            tracing::warn!(alias = %alias, "image scanner: skipping unsafe identifier");
-            continue;
-        }
+fn is_react_create_element(callee: &Expression<'_>) -> bool {
+    let Expression::StaticMemberExpression(member) = callee else { return false };
+    member.property.name == "createElement"
+        && matches!(&member.object, Expression::Identifier(object) if object.name == "React")
+}
 
-        let Some(patterns) = alias_cache.get_or_insert(alias) else {
-            continue;
-        };
-
-        for captures in patterns.create_element.captures_iter(transformed_code) {
-            let Some(full_match) = captures.get(0) else {
-                continue;
-            };
-
-            let brace_start = full_match.end() - 1;
-            if let Some(props_string) = extract_balanced_braces(transformed_code, brace_start)
-                && let Some(usage) = parse_create_element_props(&props_string)
-            {
-                add_image_to_map(usage, images);
+impl<'a> Visit<'a> for ImageVisitor<'_> {
+    fn visit_jsx_opening_element(&mut self, element: &JSXOpeningElement<'a>) {
+        if let JSXElementName::IdentifierReference(name) = &element.name
+            && self.is_alias(&name.name)
+        {
+            let mut props = ImageProps::default();
+            for item in &element.attributes {
+                let JSXAttributeItem::Attribute(attribute) = item else { continue };
+                let JSXAttributeName::Identifier(name) = &attribute.name else { continue };
+                let value = match &attribute.value {
+                    None => PropValue::Bare,
+                    Some(JSXAttributeValue::StringLiteral(literal)) => {
+                        let Some(value) = literal.value.as_str() else { continue };
+                        PropValue::String(value)
+                    }
+                    Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                        let Some(expression) = container.expression.as_expression() else {
+                            continue;
+                        };
+                        PropValue::Expression(expression)
+                    }
+                    Some(_) => continue,
+                };
+                props.set(&name.name, &value);
             }
+            self.add(props);
         }
+        walk::walk_jsx_opening_element(self, element);
+    }
+
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        if is_react_create_element(&call.callee)
+            && let Some(Argument::Identifier(component)) = call.arguments.first()
+            && self.is_alias(&component.name)
+            && let Some(Argument::ObjectExpression(object)) = call.arguments.get(1)
+        {
+            let mut props = ImageProps::default();
+            for property in &object.properties {
+                let ObjectPropertyKind::ObjectProperty(property) = property else { continue };
+                let name = match &property.key {
+                    PropertyKey::StaticIdentifier(name) => name.name.as_str(),
+                    PropertyKey::StaticStringLiteral(name) => {
+                        let Some(name) = name.value.as_str() else { continue };
+                        name
+                    }
+                    _ => continue,
+                };
+                props.set(name, &PropValue::Expression(&property.value));
+            }
+            self.add(props);
+        }
+        walk::walk_call_expression(self, call);
     }
 }
 
@@ -400,33 +270,33 @@ fn extract_image_usages(
     content: &str,
     file_path: &Path,
     images: &mut HashMap<String, ImageVariant>,
-    alias_cache: &mut AliasRegexCache,
 ) {
-    let aliases = parse_image_imports(content);
+    // Most files never mention `rari/image`, so skip parsing them.
+    if !content.contains("rari/image") {
+        return;
+    }
+
+    let source_type = match SourceType::from_path(file_path) {
+        Ok(source_type) if source_type.is_typescript() => source_type,
+        Ok(source_type) => source_type.with_jsx(true),
+        Err(_) => return,
+    };
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, content, source_type).parse();
+    if parsed.diagnostics.has_errors() {
+        tracing::warn!(path = %file_path.display(), "image scanner: failed to parse file");
+        return;
+    }
+
+    let aliases = image_aliases(&parsed.program);
     if aliases.is_empty() {
         return;
     }
 
-    let module_name = ModuleName::from(file_path.to_string_lossy().into_owned());
-    let transpiled =
-        maybe_transpile_source(&module_name, ModuleCodeString::from(content.to_string()));
-
-    match transpiled {
-        Ok((transformed_code, _)) => {
-            process_create_element_aliases(&transformed_code, &aliases, images, alias_cache);
-            if transformed_code.as_str() == content {
-                process_jsx_aliases(content, &aliases, images, alias_cache);
-            }
-        }
-        Err(_) => process_jsx_aliases(content, &aliases, images, alias_cache),
-    }
+    ImageVisitor { aliases: &aliases, images }.visit_program(&parsed.program);
 }
 
-fn process_file(
-    path: &Path,
-    images: &mut HashMap<String, ImageVariant>,
-    alias_cache: &mut AliasRegexCache,
-) {
+fn process_file(path: &Path, images: &mut HashMap<String, ImageVariant>) {
     let content = match fs::read_to_string(path) {
         Ok(content) => content,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return,
@@ -436,14 +306,10 @@ fn process_file(
         }
     };
 
-    extract_image_usages(&content, path, images, alias_cache);
+    extract_image_usages(&content, path, images);
 }
 
-fn scan_directory(
-    dir: &Path,
-    images: &mut HashMap<String, ImageVariant>,
-    alias_cache: &mut AliasRegexCache,
-) {
+fn scan_directory(dir: &Path, images: &mut HashMap<String, ImageVariant>) {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) => {
@@ -473,20 +339,16 @@ fn scan_directory(
             if path.file_name().is_some_and(|name| name == "node_modules" || name == "dist") {
                 continue;
             }
-            scan_directory(&path, images, alias_cache);
+            scan_directory(&path, images);
         } else if is_source_file(&path) {
-            process_file(&path, images, alias_cache);
+            process_file(&path, images);
         }
     }
 }
 
-fn scan_optional_directory(
-    dir: &Path,
-    images: &mut HashMap<String, ImageVariant>,
-    alias_cache: &mut AliasRegexCache,
-) {
+fn scan_optional_directory(dir: &Path, images: &mut HashMap<String, ImageVariant>) {
     match fs::metadata(dir) {
-        Ok(_) => scan_directory(dir, images, alias_cache),
+        Ok(_) => scan_directory(dir, images),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => {
             tracing::warn!(path = %dir.display(), error = %error, "image scanner: failed to scan directory");
@@ -504,11 +366,10 @@ pub fn scan_for_image_usage(
     }
 
     let mut images = HashMap::new();
-    let mut alias_cache = AliasRegexCache::default();
-    scan_directory(src_dir, &mut images, &mut alias_cache);
+    scan_directory(src_dir, &mut images);
 
     for dir in additional_dirs {
-        scan_optional_directory(dir, &mut images, &mut alias_cache);
+        scan_optional_directory(dir, &mut images);
     }
 
     Ok(ImageUsageManifest { images: images.into_values().collect() })
@@ -533,50 +394,84 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
-    #[test]
-    fn extract_balanced_braces_handles_simple_template_interpolation() {
-        let code = "React.createElement(Image, { src: `/photo-${id}.jpg`, width: 800 })";
-        let brace_start = code.find("{ src").expect("props object");
-        let props = extract_balanced_braces(code, brace_start).expect("extract props");
-        assert!(props.contains("`/photo-${id}.jpg`"));
-        assert!(props.contains("width: 800"));
+    fn scan_source(name: &str, file: &str, content: &str) -> Vec<ImageVariant> {
+        let dir = test_dir(name);
+        fs::create_dir_all(&dir).expect("create dir");
+        write_source(&dir, file, content);
+        let mut images = scan_for_image_usage(&dir, &[]).expect("scan").images;
+        cleanup(&dir);
+        images.sort_by(|a, b| a.src.cmp(&b.src));
+        images
     }
 
     #[test]
-    fn extract_balanced_braces_handles_nested_template_literals() {
-        let code = "React.createElement(Image, { src: `prefix${`nested`}suffix`, width: 800 })";
-        let brace_start = code.find("{ src").expect("props object");
-        let props = extract_balanced_braces(code, brace_start).expect("extract props");
-        assert!(props.contains("`prefix${`nested`}suffix`"));
-        assert!(props.contains("width: 800"));
-    }
+    fn scans_create_element_calls_in_js_files() {
+        let images = scan_source(
+            "create-element",
+            "Hero.js",
+            r#"
+import Image from 'rari/image'
 
-    #[test]
-    fn parse_create_element_props_static_src() {
-        let usage = parse_create_element_props(r#"src: "/hero.jpg", width: 800, quality: 90"#)
-            .expect("parse props");
-        assert_eq!(usage.src, "/hero.jpg");
-        assert_eq!(usage.width, Some(800));
-        assert_eq!(usage.quality, Some(90));
-    }
-
-    #[test]
-    fn parse_jsx_props_ignores_similar_prop_names() {
-        assert!(
-            parse_jsx_props(r#"data-src="/fake.jpg" maxWidth={800} preloadPriority"#).is_none()
+export default function Hero({ id }) {
+  return React.createElement(Image, { src: "/hero.jpg", alt: `photo-${`n${id}`}`, width: 800, quality: 90, preload: !0 })
+}
+"#,
         );
-        let usage = parse_jsx_props(r#" src="/real.jpg" width={800} "#).expect("parse props");
-        assert_eq!(usage.src, "/real.jpg");
-        assert_eq!(usage.width, Some(800));
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].src, "/hero.jpg");
+        assert_eq!(images[0].width, Some(800));
+        assert_eq!(images[0].quality, Some(90));
+        assert_eq!(images[0].preload, Some(true));
     }
 
     #[test]
-    fn parse_create_element_props_ignores_similar_prop_names() {
-        assert!(parse_create_element_props(r#"dataSrc: "/fake.jpg", maxWidth: 800"#).is_none());
-        let usage =
-            parse_create_element_props(r#" src: "/real.jpg", width: 800 "#).expect("parse props");
-        assert_eq!(usage.src, "/real.jpg");
-        assert_eq!(usage.width, Some(800));
+    fn ignores_similar_prop_names() {
+        let images = scan_source(
+            "similar-props",
+            "Similar.tsx",
+            r#"
+import Image from 'rari/image'
+
+export default () => (
+  <>
+    <Image data-src="/fake.jpg" maxWidth={800} preloadPriority />
+    <Image src="/real.jpg" width={800} onLoad={() => setLoaded(true)} />
+  </>
+)
+"#,
+        );
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].src, "/real.jpg");
+        assert_eq!(images[0].width, Some(800));
+        assert_eq!(images[0].preload, Some(false));
+    }
+
+    #[test]
+    fn ignores_other_components_comments_and_strings() {
+        let images = scan_source(
+            "not-images",
+            "Other.tsx",
+            r#"
+import Image from 'rari/image'
+import Avatar from './avatar'
+
+// <Image src="/commented.jpg" />
+const html = '<Image src="/in-a-string.jpg" />'
+
+export default () => <Avatar src="/avatar.jpg" />
+"#,
+        );
+        assert!(images.is_empty());
+    }
+
+    #[test]
+    fn skips_files_that_do_not_parse() {
+        let images = scan_source(
+            "unparseable",
+            "Broken.tsx",
+            "import Image from 'rari/image'\nexport default () => <Image src=\"/a.jpg\" ",
+        );
+        assert!(images.is_empty());
     }
 
     #[test]
