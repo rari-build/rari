@@ -1081,10 +1081,12 @@ export function AppRouterProvider({
     }
 
     const handleRscInvalidate = async () => {
-      actionRefreshGenerationRef.current += 1
+      const generationAtStart = actionRefreshGenerationRef.current
       try {
         const applied = await refetchAndCacheIfCurrent()
         if (!applied) return
+        if (actionRefreshGenerationRef.current === generationAtStart)
+          actionRefreshGenerationRef.current += 1
 
         setRenderKey(prev => prev + 1)
         setHmrError(null)
