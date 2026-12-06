@@ -1,7 +1,6 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 
 const { core, primordials } = __bootstrap
-const { op_read_line_prompt } = core.ops
 const { ArrayPrototypePush, StringPrototypeCharCodeAt, Uint8Array } = primordials
 
 const { stdin } = core.loadExtScript('ext:deno_io/12_io.js')
@@ -39,32 +38,35 @@ function prompt(message: string = 'Prompt', defaultValue?: string): string | nul
   }
 
   const formattedMessage = message.length === 0 ? '' : `${message} `
-  return op_read_line_prompt(formattedMessage, defaultValue)
+  const hint = defaultValue.length === 0 ? '' : `[${defaultValue}] `
+  core.print(`${formattedMessage}${hint}`, false)
+
+  const answer = readLineFromStdinSync()
+  if (answer === null) return null
+  return answer.length === 0 ? defaultValue : answer
 }
 
-function readLineFromStdinSync() {
-  const c = new Uint8Array(1)
-  const buf: number[] = []
+const byte = new Uint8Array(1)
 
-  for (;;) {
-    const n = stdin.readSync(c)
-    if (n === null || n === 0) {
-      break
-    }
-    if (c[0] === CR) {
-      const n = stdin.readSync(c)
-      if (c[0] === LF) {
-        break
-      }
+function readByte(): number | null {
+  const n = stdin.readSync(byte)
+  return n === null || n === 0 ? null : byte[0]
+}
+
+function readLineFromStdinSync(): string | null {
+  const buf: number[] = []
+  let next = readByte()
+  if (next === null) return null
+
+  while (next !== null && next !== LF) {
+    if (next === CR) {
+      next = readByte()
+      if (next === LF) break
       ArrayPrototypePush(buf, CR)
-      if (n === null || n === 0) {
-        break
-      }
+      continue
     }
-    if (c[0] === LF) {
-      break
-    }
-    ArrayPrototypePush(buf, c[0])
+    ArrayPrototypePush(buf, next)
+    next = readByte()
   }
   return core.decode(new Uint8Array(buf))
 }

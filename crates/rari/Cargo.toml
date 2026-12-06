@@ -129,7 +129,6 @@ serde_json = { workspace = true }
 hyper-util = { version = "0.1.21", features = ["client-legacy", "tokio"] }
 libc = "0.2.191"
 nix = { workspace = true, features = ["term"] }
-rustyline = { workspace = true }
 sys_traits = { workspace = true }
 
 # === TLS & Crypto ===
