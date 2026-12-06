@@ -281,6 +281,7 @@ async function mergeNavigatedFlightPayload(
       }
     }
     flightRouteCache.set(toPathname, search, resolvedElement)
+    flightRouteCache.discardPendingRevalidation()
     const fullDocumentPayload = await refineMaySuspendAfterSettle(
       {
         ...parsedPayload,
@@ -977,13 +978,18 @@ export function AppRouterProvider({
       }
       saveFormState()
 
-      const invalidateRevalidatedRoutes = () => {
-        if (detail.revalidationKind === ActionDidRevalidateStaticAndDynamic)
-          flightRouteCache.clear()
-        else if (detail.revalidatedPath != null && detail.revalidatedPath !== '')
-          flightRouteCache.invalidate(detail.revalidatedPath, search)
-        else flightRouteCache.invalidate(pathname, search)
-      }
+      flightRouteCache.markRevalidated(
+        detail.revalidationKind === ActionDidRevalidateStaticAndDynamic
+          ? { kind: 'all' }
+          : {
+              kind: 'route',
+              pathname:
+                detail.revalidatedPath != null && detail.revalidatedPath !== ''
+                  ? detail.revalidatedPath
+                  : pathname,
+              search,
+            },
+      )
 
       try {
         const currentPayload = rscPayloadRef.current
@@ -994,17 +1000,10 @@ export function AppRouterProvider({
           try {
             const resolvedRefresh = await unwrapFlightContent(refreshElement)
             if (refreshGeneration !== actionRefreshGenerationRef.current) return
-            if (currentNavigationIdRef.current !== expectedNavigationId) {
-              invalidateRevalidatedRoutes()
-              return
-            }
             const { pathname: currentPath, search: currentSearch } = currentRouteLocation()
-            if (`${currentPath}${currentSearch}` !== expectedRoute) {
-              invalidateRevalidatedRoutes()
-              return
-            }
+            if (`${currentPath}${currentSearch}` !== expectedRoute) return
 
-            invalidateRevalidatedRoutes()
+            flightRouteCache.applyPendingRevalidation()
             const cachedElement =
               flightRouteCache.getElement(pathname, search) ??
               (fallbackElement != null && isFlightThenable<ReactNode>(fallbackElement)

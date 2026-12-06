@@ -17,6 +17,10 @@ interface CacheNode {
   slots: Map<string, CacheNode> | null
 }
 
+export type RouteRevalidation =
+  | { readonly kind: 'all' }
+  | { readonly kind: 'route'; readonly pathname: string; readonly search: string }
+
 type CacheListener = () => void
 
 interface DocumentSnapshot {
@@ -262,6 +266,7 @@ class FlightRouteCache {
   private version = 0
   private readonly listeners = new Set<CacheListener>()
   private documentSnapshot: DocumentSnapshot | null = null
+  private pendingRevalidations: RouteRevalidation[] = []
 
   subscribe = (listener: CacheListener): (() => void) => {
     this.listeners.add(listener)
@@ -433,6 +438,29 @@ class FlightRouteCache {
     }
   }
 
+  markRevalidated(revalidation: RouteRevalidation): void {
+    if (this.pendingRevalidations.some(pending => pending.kind === 'all')) return
+    if (revalidation.kind === 'all') this.pendingRevalidations = [revalidation]
+    else this.pendingRevalidations.push(revalidation)
+  }
+
+  hasPendingRevalidation(): boolean {
+    return this.pendingRevalidations.length > 0
+  }
+
+  applyPendingRevalidation(): void {
+    const pending = this.pendingRevalidations
+    this.pendingRevalidations = []
+    for (const revalidation of pending) {
+      if (revalidation.kind === 'all') this.clear()
+      else this.invalidate(revalidation.pathname, revalidation.search)
+    }
+  }
+
+  discardPendingRevalidation(): void {
+    this.pendingRevalidations = []
+  }
+
   getElement(pathname: string, search: string): ReactNode | undefined {
     if (!this.hasRoute(pathname, search)) return undefined
     return this.shell ?? undefined
@@ -474,6 +502,7 @@ class FlightRouteCache {
     this.shell = null
     this.root = createCacheNode()
     this.documentSnapshot = null
+    this.pendingRevalidations = []
     this.bump()
   }
 }
@@ -496,4 +525,8 @@ export function serializeRouterState(): string {
     search,
     tree: buildFlightRouterState(pathname),
   })
+}
+
+export function navigationRouterState(): string | null {
+  return flightRouteCache.hasPendingRevalidation() ? null : serializeRouterState()
 }

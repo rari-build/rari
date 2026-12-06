@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import type { NavigationError } from './error-handler'
 import type { NavigationOptions } from './types'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { serializeRouterState } from '@/runtime/flight/route-cache'
+import { navigationRouterState } from '@/runtime/flight/route-cache'
 import { normalizePath } from '@/shared/utils/path'
 import {
   getCustomEventDetail,
@@ -365,11 +365,12 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
           key: historyKey,
         }
 
+        const routerState = navigationRouterState()
         const response = await fetch(fetchUrl, {
           headers: {
             'Accept': 'text/x-component',
             'rari-navigation-id': String(navigationId),
-            'rari-router-state': serializeRouterState(),
+            ...(routerState == null ? {} : { 'rari-router-state': routerState }),
           },
           cache: 'no-store',
           signal: abortController.signal,
