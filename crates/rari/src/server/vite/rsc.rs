@@ -9,7 +9,7 @@ use tokio::{fs, time};
 
 use crate::{
     error::RariError,
-    rendering::base::run_with_renderer_result,
+    rendering::base::{constants::mark_client_component_script, run_with_renderer_result},
     rsc::extract_dependencies,
     runtime::factory::component_ops::is_esm_code,
     server::{
@@ -46,19 +46,7 @@ pub async fn register_component(
             };
 
             if is_client {
-                let component_id_json = serde_json::to_string(&component_id).map_err(|e| {
-                    RariError::internal(format!("Failed to serialize component_id: {e}"))
-                })?;
-                let mark_script = format!(
-                    r"(function() {{
-                        const module = globalThis['~rsc']?.modules?.[{component_id_json}];
-                        const comp = module?.default;
-                        if (comp && typeof comp === 'function') {{
-                            comp['~isClientComponent'] = true;
-                            comp['~clientComponentId'] = {component_id_json};
-                        }}
-                    }})()"
-                );
+                let mark_script = mark_client_component_script(&component_id);
 
                 if let Err(e) = renderer
                     .runtime

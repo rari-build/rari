@@ -369,54 +369,18 @@ fn build_pending_registration_script(component_id: &str, hmr_specifier: &str) ->
     let escaped_component_id = escape_js_string(component_id);
     let escaped_hmr_specifier = escape_js_string(hmr_specifier);
     format!(
-        r#"(async function() {{
-                    const componentId = "{escaped_component_id}";
-                    try {{
-                        const moduleNamespace = await import("{escaped_hmr_specifier}");
-
-                        if (!globalThis['~rsc']) globalThis['~rsc'] = {{}};
-                        if (!globalThis['~rsc'].hmrPending) globalThis['~rsc'].hmrPending = {{}};
-                        globalThis['~rsc'].hmrPending[componentId] = moduleNamespace;
-
-                        return {{ success: true, hasDefault: moduleNamespace.default != null }};
-                    }} catch (error) {{
-                        console.error('[rari] Failed to stage pending component ' + componentId + ':', error);
-                        return {{ success: false, error: error.message }};
-                    }}
-                }})()"#
+        r#"globalThis['~rari'].componentLoader.stageHmrComponent("{escaped_hmr_specifier}", "{escaped_component_id}")"#
     )
 }
 
 fn build_atomic_swap_script(component_id: &str) -> String {
     let escaped_component_id = escape_js_string(component_id);
-    format!(
-        r#"(function() {{
-                    const componentId = "{escaped_component_id}";
-                    const moduleNamespace = globalThis['~rsc']?.hmrPending?.[componentId];
-                    if (!moduleNamespace) {{
-                        return {{ success: false, error: 'No pending HMR payload for ' + componentId }};
-                    }}
-
-                    if (!globalThis['~rsc'].modules) globalThis['~rsc'].modules = {{}};
-                    globalThis['~rsc'].modules[componentId] = moduleNamespace;
-
-                    delete globalThis['~rsc'].hmrPending[componentId];
-                    return {{ success: true, componentId }};
-                }})()"#
-    )
+    format!(r#"globalThis['~rari'].componentLoader.commitHmrComponent("{escaped_component_id}")"#)
 }
 
 fn build_discard_pending_script(component_id: &str) -> String {
     let escaped_component_id = escape_js_string(component_id);
-    format!(
-        r#"(function() {{
-                    const componentId = "{escaped_component_id}";
-                    if (globalThis['~rsc']?.hmrPending?.[componentId]) {{
-                        delete globalThis['~rsc'].hmrPending[componentId];
-                    }}
-                    return {{ success: true }};
-                }})()"#
-    )
+    format!(r#"globalThis['~rari'].componentLoader.discardHmrComponent("{escaped_component_id}")"#)
 }
 
 async fn discard_pending_component(

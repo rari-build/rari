@@ -31,14 +31,13 @@ use super::{
     react_vendor,
     storage::ModuleStorage,
     stubs::{
-        FALLBACK_MODULE_TEMPLATE, LOADER_STUB_TEMPLATE, RARI_CALL_SERVER_STUB, RARI_CLIENT_STUB,
-        RARI_DEFAULT_STUB, RARI_HEADERS_STUB, RARI_IMAGE_CONFIG_VIRTUAL_STUB,
-        RARI_IMAGE_RUNTIME_CONFIG_STUB, RARI_IMAGE_STUB, RARI_ROUTER_STUB, create_component_stub,
+        RARI_CALL_SERVER_STUB, RARI_CLIENT_STUB, RARI_DEFAULT_STUB, RARI_HEADERS_STUB,
+        RARI_IMAGE_CONFIG_VIRTUAL_STUB, RARI_IMAGE_RUNTIME_CONFIG_STUB, RARI_IMAGE_STUB,
+        RARI_ROUTER_STUB,
     },
     transpiler::{needs_jsx_transpilation, needs_typescript_transpilation},
 };
 use crate::{
-    rsc::{DependencyList, extract_dependencies},
     runtime::{
         ext::{NodeCodeTranslator, NpmPackageFolderResolverImpl, Resolver},
         transpile,
@@ -64,7 +63,6 @@ const NODE_CONSOLE_SCOPE_SOURCE: &str = include_str!("../ext/runtime/node_consol
 const RELATIVE_CURRENT_PATH: &str = "./";
 const RELATIVE_UP_PATH: &str = "../";
 const RARI_INTERNAL_PATH: &str = "/rari_internal/";
-const LOADER_STUB_PREFIX: &str = "load_";
 const RSC_REFERENCES_SPECIFIER: &str = "react-server-dom-rari/server";
 const RARI_RSC_REFERENCES_EXPORT: &str = "rari/runtime/rsc-references";
 const RARI_MDX_REGISTRY_SPECIFIER: &str = "rari/mdx/registry";
@@ -184,7 +182,7 @@ impl RariModuleLoader {
     }
 
     pub async fn add_module(&self, specifier: &str, original_path: &str, code: String) {
-        self.add_module_internal(specifier, original_path, &code);
+        self.add_module_internal(specifier, &code);
 
         if specifier.contains(RARI_INTERNAL_PATH) {
             if let Err(e) =
@@ -195,7 +193,7 @@ impl RariModuleLoader {
         }
     }
 
-    fn add_module_internal(&self, specifier: &str, original_path: &str, code: &str) {
+    fn add_module_internal(&self, specifier: &str, code: &str) {
         let is_update = self.storage.contains_module_code(specifier);
         let specifier_owned = specifier.to_string();
 
@@ -225,43 +223,6 @@ impl RariModuleLoader {
             self.storage.set_module_meta(format!("registered_{specifier_owned}"), true);
             self.storage.set_version(version_key, 1);
         }
-
-        let dependencies = Self::register_dependencies(original_path, code);
-
-        if !dependencies.is_empty() {
-            for dep in &dependencies {
-                let module_name =
-                    if dep.contains('/') { dep.split('/').next_back().unwrap_or(dep) } else { dep };
-
-                let simplified_name = if module_name.contains('.') {
-                    module_name.split('.').next().unwrap_or(module_name)
-                } else {
-                    module_name
-                };
-
-                let stub_specifier = format!("file://{RARI_INTERNAL_PATH}{simplified_name}.js");
-
-                if !self.storage.contains_module_code(&stub_specifier) {
-                    let stub_code = format!(
-                        r#"
-// Stub module for {module_name} (dependency of {original_path})
-
-export const __isStub = true;
-export const __stubFor = "{module_name}";
-export const __dependencyOf = "{original_path}";
-
-export default {{}};
-"#
-                    );
-
-                    self.storage.set_module_code(stub_specifier, stub_code);
-                }
-            }
-        }
-    }
-
-    fn register_dependencies(_original_path: &str, code: &str) -> DependencyList {
-        extract_dependencies(code)
     }
 
     pub fn set_module_code(&self, specifier: String, code: String) {
@@ -280,17 +241,7 @@ export default {{}};
                 return Some(spec.value().clone());
             }
         }
-
-        let component_stub = format!("file://{RARI_COMPONENT_PATH}component_{component_id}.js");
-        let internal_stub = format!("file://{RARI_INTERNAL_PATH}{component_id}.js");
-
-        if self.storage.contains_module_code(&component_stub) {
-            Some(component_stub)
-        } else if self.storage.contains_module_code(&internal_stub) {
-            Some(internal_stub)
-        } else {
-            None
-        }
+        None
     }
 
     pub fn is_already_evaluated(&self, module_id: &str) -> bool {
@@ -680,26 +631,9 @@ export default {{}};
                 ))));
             }
 
-            if module_name.starts_with(LOADER_STUB_PREFIX) {
-                let component_id = module_name.trim_start_matches(LOADER_STUB_PREFIX);
-                let stub_code = LOADER_STUB_TEMPLATE.cow_replace("{component_id}", component_id);
-
-                return Some(ModuleLoadResponse::Sync(Ok(ModuleSource::new(
-                    ModuleType::JavaScript,
-                    ModuleSourceCode::String(stub_code.into_owned().into()),
-                    module_specifier,
-                    None,
-                ))));
-            }
-
-            let fallback_code = FALLBACK_MODULE_TEMPLATE.cow_replace("{module_name}", &module_name);
-
-            return Some(ModuleLoadResponse::Sync(Ok(ModuleSource::new(
-                ModuleType::JavaScript,
-                ModuleSourceCode::String(fallback_code.into_owned().into()),
-                module_specifier,
-                None,
-            ))));
+            return Some(ModuleLoadResponse::Sync(Err(JsErrorBox::generic(format!(
+                "Module not found: {specifier_str}"
+            )))));
         }
         None
     }
@@ -863,14 +797,9 @@ export default {{}};
                 ))));
             }
 
-            let stub_code = create_component_stub(&component_name);
-
-            return Some(ModuleLoadResponse::Sync(Ok(ModuleSource::new(
-                ModuleType::JavaScript,
-                ModuleSourceCode::String(stub_code.into()),
-                module_specifier,
-                None,
-            ))));
+            return Some(ModuleLoadResponse::Sync(Err(JsErrorBox::generic(format!(
+                "Module not found: {specifier_str}"
+            )))));
         }
         None
     }
@@ -1028,10 +957,6 @@ impl ModuleLoader for RariModuleLoader {
         if specifier.starts_with(NODE_PREFIX) {
             return ModuleSpecifier::parse(specifier)
                 .map_err(|err| JsErrorBox::generic(format!("Invalid URL: {err}")));
-        }
-
-        if let Some(component_specifier) = self.get_component_specifier(specifier) {
-            return self.resolve(&component_specifier, referrer, kind);
         }
 
         if !specifier.contains("://") && !specifier.starts_with('/') {

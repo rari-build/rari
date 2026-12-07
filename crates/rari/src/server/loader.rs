@@ -7,14 +7,20 @@ use tokio::fs;
 
 use crate::{
     error::RariError,
-    rendering::base::RscRenderer,
+    rendering::base::{
+        RscRenderer,
+        constants::{
+            component_registration_script, mark_client_component_script,
+            server_action_registration_script,
+        },
+    },
     rsc::extract_dependencies,
     runtime::JsExecutionRuntime,
     server::{
         config::Config,
         host::utils::component::{
             extract_component_id, has_use_client_directive, has_use_server_directive,
-            is_server_action_module, wrap_server_action_module,
+            is_server_action_module,
         },
     },
     utils::path_to_file_url,
@@ -94,94 +100,22 @@ impl ComponentLoader {
                     continue;
                 }
 
-                let specifier_json = serde_json::to_string(specifier).unwrap_or_else(|e| {
-                    tracing::error!(
-                        "Failed to serialize module specifier for {}: {}",
-                        component_id,
-                        e
-                    );
-                    "\"\"".to_string()
-                });
-                let component_id_json = serde_json::to_string(component_id).unwrap_or_else(|e| {
-                    tracing::error!("Failed to serialize component_id {}: {}", component_id, e);
-                    "\"\"".to_string()
-                });
+                let (script_name, script, kind) = if is_server_action {
+                    (
+                        format!("register_action_{}.js", component_id.cow_replace('/', "_")),
+                        server_action_registration_script(specifier, component_id),
+                        "server action",
+                    )
+                } else {
+                    (
+                        format!("register_{}.js", component_id.cow_replace('/', "_")),
+                        component_registration_script(specifier, component_id),
+                        "component",
+                    )
+                };
 
-                if is_server_action {
-                    let action_registration_script = format!(
-                        r#"(async function() {{
-                                            try {{
-                                                const moduleNamespace = await import({specifier_json});
-                                                if (!globalThis['~rari']) {{
-                                                    globalThis['~rari'] = {{}};
-                                                }}
-                                                if (!globalThis['~rari'].serverManifest) {{
-                                                    globalThis['~rari'].serverManifest = {{}};
-                                                }}
-                                                if (!globalThis['~rari'].ssrModules) {{
-                                                    globalThis['~rari'].ssrModules = {{}};
-                                                }}
-                                                globalThis['~rari'].serverManifest[{component_id_json}] = {{
-                                                    id: {component_id_json},
-                                                    chunks: [],
-                                                }};
-                                                globalThis['~rari'].ssrModules[{component_id_json}] = moduleNamespace;
-                                                for (const [key, value] of Object.entries(moduleNamespace)) {{
-                                                    if (typeof value === 'function') {{
-                                                        const fullId = {component_id_json} + '#' + key;
-                                                        globalThis['~rari'].serverManifest[fullId] = {{
-                                                            id: {component_id_json},
-                                                            name: key,
-                                                            chunks: [],
-                                                        }};
-                                                        globalThis['~rari'].ssrModules[fullId] = moduleNamespace;
-                                                    }}
-                                                }}
-                                                return {{ success: true }};
-                                            }} catch (error) {{
-                                                console.error("Failed to register server action " + {component_id_json}, error);
-                                                throw error;
-                                            }}
-                                        }})()"#
-                    );
-
-                    if let Err(e) = renderer
-                        .runtime
-                        .broadcast_script(
-                            &format!("register_action_{}.js", component_id.cow_replace('/', "_")),
-                            &action_registration_script,
-                        )
-                        .await
-                    {
-                        tracing::error!("Failed to register server action {}: {}", component_id, e);
-                    }
-                }
-
-                if !is_server_action {
-                    let registration_script = format!(
-                        r"(async function() {{
-                            const result = await globalThis['~rari'].componentLoader.registerComponent({specifier_json}, {component_id_json});
-                            if (!result || result.success !== true) {{
-                                throw new Error((result && result.error) || 'Component registration failed');
-                            }}
-                            return result;
-                        }})()"
-                    );
-
-                    if let Err(e) = renderer
-                        .runtime
-                        .broadcast_script(
-                            &format!("register_{}.js", component_id.cow_replace('/', "_")),
-                            &registration_script,
-                        )
-                        .await
-                    {
-                        tracing::error!(
-                            "Failed to register component {} to globalThis: {}",
-                            component_id,
-                            e
-                        );
-                    }
+                if let Err(e) = renderer.runtime.broadcast_script(&script_name, &script).await {
+                    tracing::error!("Failed to register {} {}: {}", kind, component_id, e);
                 }
             } else {
                 tracing::error!("Component {} missing moduleSpecifier in manifest.", component_id);
@@ -260,115 +194,43 @@ impl ComponentLoader {
                                         fs::canonicalize(&dist_path).await.unwrap_or(dist_path);
                                     let module_specifier = path_to_file_url(&canonical_path);
 
-                                    let esm_load_result = renderer
+                                    if let Err(e) = renderer
                                         .runtime
-                                        .add_module_to_loader(&module_specifier, dist_code.clone())
-                                        .await;
-
-                                    if esm_load_result.is_ok() {
-                                        if let Err(e) = renderer
-                                            .runtime
-                                            .load_and_evaluate_module(&action_id)
-                                            .await
-                                        {
-                                            tracing::error!(
-                                                "Failed to load/evaluate server action module {}: {}",
-                                                action_id,
-                                                e
-                                            );
-                                        } else {
-                                            let module_specifier_json = serde_json::to_string(&module_specifier)
-                                                        .map_err(|e| {
-                                                            tracing::error!("Failed to serialize module_specifier for {}: {}", action_id, e);
-                                                            RariError::internal(format!("Failed to serialize module_specifier: {e}"))
-                                                        })?;
-                                            let action_id_json = serde_json::to_string(&action_id)
-                                                .map_err(|e| {
-                                                    tracing::error!(
-                                                        "Failed to serialize action_id {}: {}",
-                                                        action_id,
-                                                        e
-                                                    );
-                                                    RariError::internal(format!(
-                                                        "Failed to serialize action_id: {e}"
-                                                    ))
-                                                })?;
-
-                                            let registration_script = format!(
-                                                r#"(async function() {{
-                                                            try {{
-                                                                const moduleNamespace = await import({module_specifier_json});
-                                                                if (!globalThis['~rari']) {{
-                                                                    globalThis['~rari'] = {{}};
-                                                                }}
-                                                                if (!globalThis['~rari'].serverManifest) {{
-                                                                    globalThis['~rari'].serverManifest = {{}};
-                                                                }}
-                                                                if (!globalThis['~rari'].ssrModules) {{
-                                                                    globalThis['~rari'].ssrModules = {{}};
-                                                                }}
-                                                                globalThis['~rari'].serverManifest[{action_id_json}] = {{
-                                                                    id: {action_id_json},
-                                                                    chunks: [],
-                                                                }};
-                                                                globalThis['~rari'].ssrModules[{action_id_json}] = moduleNamespace;
-                                                                for (const [key, value] of Object.entries(moduleNamespace)) {{
-                                                                    if (typeof value === 'function') {{
-                                                                        const fullId = {action_id_json} + '#' + key;
-                                                                        globalThis['~rari'].serverManifest[fullId] = {{
-                                                                            id: {action_id_json},
-                                                                            name: key,
-                                                                            chunks: [],
-                                                                        }};
-                                                                        globalThis['~rari'].ssrModules[fullId] = moduleNamespace;
-                                                                    }}
-                                                                }}
-                                                                return {{ success: true }};
-                                                            }} catch (error) {{
-                                                                console.error("Failed to register server action " + {action_id_json}, error);
-                                                                throw error;
-                                                            }}
-                                                        }})()"#
-                                            );
-
-                                            if let Err(e) = renderer
-                                                .runtime
-                                                .broadcast_script(
-                                                    &format!(
-                                                        "register_action_{}.js",
-                                                        action_id.cow_replace('/', "_")
-                                                    ),
-                                                    &registration_script,
-                                                )
-                                                .await
-                                            {
-                                                tracing::error!(
-                                                    "Failed to register server action {}: {}",
-                                                    action_id,
-                                                    e
-                                                );
-                                            }
-                                        }
-                                    } else {
-                                        let wrapped_code =
-                                            wrap_server_action_module(&dist_code, &action_id);
-                                        if let Err(e) = renderer
-                                            .runtime
-                                            .broadcast_script(
-                                                &format!(
-                                                    "load_action_{}.js",
-                                                    action_id.cow_replace('/', "_")
-                                                ),
-                                                &wrapped_code,
-                                            )
-                                            .await
-                                        {
-                                            tracing::error!(
-                                                "Failed to load server action {}: {}",
-                                                action_id,
-                                                e
-                                            );
-                                        }
+                                        .add_module_to_loader(&module_specifier, dist_code)
+                                        .await
+                                    {
+                                        tracing::error!(
+                                            "Failed to add server action module {}: {}",
+                                            action_id,
+                                            e
+                                        );
+                                    } else if let Err(e) =
+                                        renderer.runtime.load_and_evaluate_module(&action_id).await
+                                    {
+                                        tracing::error!(
+                                            "Failed to load/evaluate server action module {}: {}",
+                                            action_id,
+                                            e
+                                        );
+                                    } else if let Err(e) = renderer
+                                        .runtime
+                                        .broadcast_script(
+                                            &format!(
+                                                "register_action_{}.js",
+                                                action_id.cow_replace('/', "_")
+                                            ),
+                                            &server_action_registration_script(
+                                                &module_specifier,
+                                                &action_id,
+                                            ),
+                                        )
+                                        .await
+                                    {
+                                        tracing::error!(
+                                            "Failed to register server action {}: {}",
+                                            action_id,
+                                            e
+                                        );
                                     }
                                 }
                                 Err(e) => {
@@ -456,116 +318,40 @@ impl ComponentLoader {
                             fs::canonicalize(&path).await.unwrap_or_else(|_| path.clone());
                         let module_specifier = path_to_file_url(&canonical_path);
 
-                        let esm_load_result = renderer
+                        if let Err(e) = renderer
                             .runtime
-                            .add_module_to_loader(&module_specifier, component_code.clone())
-                            .await;
-
-                        if esm_load_result.is_ok() {
-                            if let Err(e) =
-                                renderer.runtime.load_and_evaluate_module(&relative_str).await
-                            {
-                                tracing::error!(
-                                    "Failed to load/evaluate server action module {}: {}",
-                                    relative_str,
-                                    e
-                                );
-                            } else {
-                                let module_specifier_json =
-                                    serde_json::to_string(&module_specifier).map_err(|e| {
-                                        tracing::error!(
-                                            "Failed to serialize module_specifier for {}: {}",
-                                            relative_str,
-                                            e
-                                        );
-                                        RariError::internal(format!(
-                                            "Failed to serialize module_specifier: {e}"
-                                        ))
-                                    })?;
-                                let relative_str_json = serde_json::to_string(&relative_str)
-                                    .map_err(|e| {
-                                        tracing::error!(
-                                            "Failed to serialize relative_str {}: {}",
-                                            relative_str,
-                                            e
-                                        );
-                                        RariError::internal(format!(
-                                            "Failed to serialize relative_str: {e}"
-                                        ))
-                                    })?;
-
-                                let registration_script = format!(
-                                    r#"(async function() {{
-                                                try {{
-                                                    const moduleNamespace = await import({module_specifier_json});
-                                                    if (!globalThis['~rari']) {{
-                                                        globalThis['~rari'] = {{}};
-                                                    }}
-                                                    if (!globalThis['~rari'].serverManifest) {{
-                                                        globalThis['~rari'].serverManifest = {{}};
-                                                    }}
-                                                    if (!globalThis['~rari'].ssrModules) {{
-                                                        globalThis['~rari'].ssrModules = {{}};
-                                                    }}
-                                                    globalThis['~rari'].serverManifest[{relative_str_json}] = {{
-                                                        id: {relative_str_json},
-                                                        chunks: [],
-                                                    }};
-                                                    globalThis['~rari'].ssrModules[{relative_str_json}] = moduleNamespace;
-                                                    for (const [key, value] of Object.entries(moduleNamespace)) {{
-                                                        if (typeof value === 'function') {{
-                                                            const fullId = {relative_str_json} + '#' + key;
-                                                            globalThis['~rari'].serverManifest[fullId] = {{
-                                                                id: {relative_str_json},
-                                                                name: key,
-                                                                chunks: [],
-                                                            }};
-                                                            globalThis['~rari'].ssrModules[fullId] = moduleNamespace;
-                                                        }}
-                                                    }}
-                                                    return {{ success: true }};
-                                                }} catch (error) {{
-                                                    console.error("Failed to register server action " + {relative_str_json}, error);
-                                                    throw error;
-                                                }}
-                                            }})()"#
-                                );
-
-                                if let Err(e) = renderer
-                                    .runtime
-                                    .broadcast_script(
-                                        &format!(
-                                            "register_{}.js",
-                                            relative_str.cow_replace('/', "_")
-                                        ),
-                                        &registration_script,
-                                    )
-                                    .await
-                                {
-                                    tracing::error!(
-                                        "Failed to register server functions from {}: {}",
-                                        relative_str,
-                                        e
-                                    );
-                                }
-                            }
-                        } else {
-                            let wrapped_code =
-                                wrap_server_action_module(&component_code, &relative_str);
-                            if let Err(e) = renderer
-                                .runtime
-                                .broadcast_script(
-                                    &format!("load_{}.js", relative_str.cow_replace('/', "_")),
-                                    &wrapped_code,
-                                )
-                                .await
-                            {
-                                tracing::error!(
-                                    "Failed to load server actions from {}: {}",
-                                    relative_str,
-                                    e
-                                );
-                            }
+                            .add_module_to_loader(&module_specifier, component_code)
+                            .await
+                        {
+                            tracing::error!(
+                                "Failed to add server action module {}: {}",
+                                relative_str,
+                                e
+                            );
+                        } else if let Err(e) =
+                            renderer.runtime.load_and_evaluate_module(&relative_str).await
+                        {
+                            tracing::error!(
+                                "Failed to load/evaluate server action module {}: {}",
+                                relative_str,
+                                e
+                            );
+                        } else if let Err(e) = renderer
+                            .runtime
+                            .broadcast_script(
+                                &format!("register_{}.js", relative_str.cow_replace('/', "_")),
+                                &server_action_registration_script(
+                                    &module_specifier,
+                                    &relative_str,
+                                ),
+                            )
+                            .await
+                        {
+                            tracing::error!(
+                                "Failed to register server functions from {}: {}",
+                                relative_str,
+                                e
+                            );
                         }
                         continue;
                     }
@@ -586,8 +372,6 @@ impl ComponentLoader {
 
                     let is_client_component = has_use_client_directive(&component_code);
 
-                    let transformed_module_code = component_code.clone();
-
                     let dependencies = extract_dependencies(&component_code);
 
                     {
@@ -595,8 +379,8 @@ impl ComponentLoader {
                         let _ = registry.register_component(
                             &component_id,
                             &component_code,
-                            transformed_module_code.clone(),
-                            dependencies.clone().into_iter().collect(),
+                            component_code.clone(),
+                            dependencies.into_iter().collect(),
                         );
                     }
 
@@ -604,192 +388,51 @@ impl ComponentLoader {
                         fs::canonicalize(&path).await.unwrap_or_else(|_| path.clone());
                     let module_specifier = path_to_file_url(&canonical_path);
 
-                    let esm_load_result = renderer
+                    if let Err(e) = renderer
                         .runtime
-                        .add_module_to_loader(&module_specifier, component_code.clone())
-                        .await;
+                        .add_module_to_loader(&module_specifier, component_code)
+                        .await
+                    {
+                        tracing::error!("Failed to add component module {}: {}", component_id, e);
+                        continue;
+                    }
 
-                    if esm_load_result.is_ok() {
-                        if let Err(e) =
-                            renderer.runtime.load_and_evaluate_module(&component_id).await
-                        {
-                            tracing::error!(
-                                "Failed to load/evaluate ESM module {}: {}",
-                                component_id,
-                                e
-                            );
-                        } else {
-                            let module_specifier_json = serde_json::to_string(&module_specifier)
-                                .map_err(|e| {
-                                    tracing::error!(
-                                        "Failed to serialize module_specifier for {}: {}",
-                                        component_id,
-                                        e
-                                    );
-                                    RariError::internal(format!(
-                                        "Failed to serialize module_specifier: {e}"
-                                    ))
-                                })?;
-                            let component_id_json =
-                                serde_json::to_string(&component_id).map_err(|e| {
-                                    tracing::error!(
-                                        "Failed to serialize component_id {}: {}",
-                                        component_id,
-                                        e
-                                    );
-                                    RariError::internal(format!(
-                                        "Failed to serialize component_id: {e}"
-                                    ))
-                                })?;
-                            let registration_script = format!(
-                                r"(async function() {{
-                                    const result = await globalThis['~rari'].componentLoader.registerComponent({module_specifier_json}, {component_id_json});
-                                    if (!result || result.success !== true) {{
-                                        throw new Error((result && result.error) || 'Component registration failed');
-                                    }}
-                                    return result;
-                                }})()"
-                            );
+                    if let Err(e) = renderer.runtime.load_and_evaluate_module(&component_id).await {
+                        tracing::error!(
+                            "Failed to load/evaluate ESM module {}: {}",
+                            component_id,
+                            e
+                        );
+                        continue;
+                    }
 
-                            match renderer
-                                .runtime
-                                .broadcast_script(
-                                    &format!("register_{}.js", component_id.cow_replace('/', "_")),
-                                    &registration_script,
-                                )
-                                .await
-                            {
-                                Ok(()) => {
-                                    if is_client_component {
-                                        let component_id_json = serde_json::to_string(
-                                            &component_id,
-                                        )
-                                        .unwrap_or_else(|e| {
-                                            tracing::error!(
-                                                "Failed to serialize component_id {}: {}",
-                                                component_id,
-                                                e
-                                            );
-                                            "\"\"".to_string()
-                                        });
-                                        let mark_client_script = format!(
-                                            r"(function() {{
-                                                        const module = globalThis['~rsc']?.modules?.[{component_id_json}];
-                                                        if (module) {{
-                                                            const comp = module.default || Object.values(module).find(v => typeof v === 'function');
-                                                            if (comp && typeof comp === 'function') {{
-                                                                comp['~isClientComponent'] = true;
-                                                                comp['~clientComponentId'] = {component_id_json};
-                                                            }}
-                                                        }}
-                                                        return {{ componentId: {component_id_json}, isClient: true }};
-                                                    }})()"
-                                        );
+                    let safe_id = component_id.cow_replace('/', "_");
+                    if let Err(e) = renderer
+                        .runtime
+                        .broadcast_script(
+                            &format!("register_{safe_id}.js"),
+                            &component_registration_script(&module_specifier, &component_id),
+                        )
+                        .await
+                    {
+                        tracing::error!("Failed to register component {}: {}", component_id, e);
+                        continue;
+                    }
 
-                                        if let Err(e) = renderer
-                                            .runtime
-                                            .broadcast_script(
-                                                &format!(
-                                                    "mark_client_{}.js",
-                                                    component_id.cow_replace('/', "_")
-                                                ),
-                                                &mark_client_script,
-                                            )
-                                            .await
-                                        {
-                                            tracing::error!(
-                                                "Failed to mark component {} as client: {}",
-                                                component_id,
-                                                e
-                                            );
-                                        }
-                                    }
-                                }
-                                Err(e) => {
-                                    tracing::error!(
-                                        "Failed to register component {}: {}",
-                                        component_id,
-                                        e
-                                    );
-                                }
-                            }
-                        }
-                    } else {
-                        match renderer
+                    if is_client_component
+                        && let Err(e) = renderer
                             .runtime
                             .broadcast_script(
-                                &format!("load_{}.js", component_id.cow_replace('/', "_")),
-                                &transformed_module_code,
+                                &format!("mark_client_{safe_id}.js"),
+                                &mark_client_component_script(&component_id),
                             )
                             .await
-                        {
-                            Ok(()) => {
-                                if is_client_component {
-                                    let skip_global_binding = component_id.starts_with("lib/");
-                                    let component_id_json = serde_json::to_string(&component_id)
-                                        .unwrap_or_else(|e| {
-                                            tracing::error!(
-                                                "Failed to serialize component_id {}: {}",
-                                                component_id,
-                                                e
-                                            );
-                                            "\"\"".to_string()
-                                        });
-
-                                    let mark_client_script = if skip_global_binding {
-                                        format!(
-                                            r"(function() {{
-                                                const module = globalThis['~rsc']?.modules?.[{component_id_json}];
-                                                if (module) {{
-                                                    const comp = module.default || Object.values(module).find(v => typeof v === 'function');
-                                                    if (comp && typeof comp === 'function') {{
-                                                        comp['~isClientComponent'] = true;
-                                                        comp['~clientComponentId'] = {component_id_json};
-                                                    }}
-                                                }}
-                                                return {{ componentId: {component_id_json}, isClient: true }};
-                                            }})()"
-                                        )
-                                    } else {
-                                        format!(
-                                            r"(function() {{
-                                                const comp = globalThis[{component_id_json}];
-                                                if (comp && typeof comp === 'function') {{
-                                                    comp['~isClientComponent'] = true;
-                                                    comp['~clientComponentId'] = {component_id_json};
-                                                }}
-                                                return {{ componentId: {component_id_json}, isClient: true }};
-                                            }})()"
-                                        )
-                                    };
-
-                                    if let Err(e) = renderer
-                                        .runtime
-                                        .broadcast_script(
-                                            &format!(
-                                                "mark_client_{}.js",
-                                                component_id.cow_replace('/', "_")
-                                            ),
-                                            &mark_client_script,
-                                        )
-                                        .await
-                                    {
-                                        tracing::error!(
-                                            "Failed to mark component {} as client: {}",
-                                            component_id,
-                                            e
-                                        );
-                                    }
-                                }
-                            }
-                            Err(e) => {
-                                tracing::error!(
-                                    "Failed to execute component {}: {}",
-                                    component_id,
-                                    e
-                                );
-                            }
-                        }
+                    {
+                        tracing::error!(
+                            "Failed to mark component {} as client: {}",
+                            component_id,
+                            e
+                        );
                     }
                 }
             }

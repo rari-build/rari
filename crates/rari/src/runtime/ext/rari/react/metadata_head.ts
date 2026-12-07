@@ -1,3 +1,5 @@
+import React from 'ext:rari/react/vendor/react.js'
+
 interface MetadataParams {
   readonly params: Readonly<Record<string, string>>
   readonly searchParams: Readonly<Record<string, string>>
@@ -20,8 +22,6 @@ interface OpenGraphImageDescriptor {
 
 type OpenGraphImage = string | OpenGraphImageDescriptor
 
-type ReactApi = Readonly<NonNullable<typeof g.React>>
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -41,12 +41,12 @@ function propsWithoutChildren(props: Readonly<Record<string, unknown>>): Record<
   return rest
 }
 
-function createMeta(react: ReactApi, attrs: Readonly<Record<string, string>>): unknown {
-  return react.createElement('meta', { ...attrs, 'data-rari-meta': '1' })
+function createMeta(attrs: Readonly<Record<string, string>>): unknown {
+  return React.createElement('meta', { ...attrs, 'data-rari-meta': '1' })
 }
 
-function createLink(react: ReactApi, attrs: Readonly<Record<string, string>>): unknown {
-  return react.createElement('link', { ...attrs, 'data-rari-meta': '1' })
+function createLink(attrs: Readonly<Record<string, string>>): unknown {
+  return React.createElement('link', { ...attrs, 'data-rari-meta': '1' })
 }
 
 function iconDescriptorFromRecord(
@@ -105,25 +105,21 @@ function readOpenGraphImages(value: unknown): OpenGraphImage[] {
 
 type MetaPush = (node: unknown) => void
 
-function pushBasicMetadata(
-  react: ReactApi,
-  metadata: Readonly<Record<string, unknown>>,
-  push: MetaPush,
-): void {
-  push(createMeta(react, { charSet: 'UTF-8' }))
+function pushBasicMetadata(metadata: Readonly<Record<string, unknown>>, push: MetaPush): void {
+  push(createMeta({ charSet: 'UTF-8' }))
 
   const viewport =
     typeof metadata.viewport === 'string' && metadata.viewport !== ''
       ? metadata.viewport
       : 'width=device-width, initial-scale=1.0'
-  push(createMeta(react, { name: 'viewport', content: viewport }))
+  push(createMeta({ name: 'viewport', content: viewport }))
 
   if (hasNonEmptyString(metadata.title)) {
-    push(react.createElement('title', { 'data-rari-meta': '1' }, metadata.title))
+    push(React.createElement('title', { 'data-rari-meta': '1' }, metadata.title))
   }
 
   if (hasNonEmptyString(metadata.description)) {
-    push(createMeta(react, { name: 'description', content: metadata.description }))
+    push(createMeta({ name: 'description', content: metadata.description }))
   }
 
   if (Array.isArray(metadata.keywords) && metadata.keywords.length > 0) {
@@ -131,14 +127,14 @@ function pushBasicMetadata(
       (keyword): keyword is string => typeof keyword === 'string',
     )
     if (keywords.length > 0) {
-      push(createMeta(react, { name: 'keywords', content: keywords.join(', ') }))
+      push(createMeta({ name: 'keywords', content: keywords.join(', ') }))
     }
   }
 }
 
-function pushRobotsMeta(react: ReactApi, robots: unknown, push: MetaPush): void {
+function pushRobotsMeta(robots: unknown, push: MetaPush): void {
   if (hasNonEmptyString(robots)) {
-    push(createMeta(react, { name: 'robots', content: robots }))
+    push(createMeta({ name: 'robots', content: robots }))
     return
   }
   if (!isRecord(robots)) return
@@ -151,30 +147,25 @@ function pushRobotsMeta(react: ReactApi, robots: unknown, push: MetaPush): void 
   if (robots.noarchive === true) parts.push('noarchive')
   if (robots.nosnippet === true) parts.push('nosnippet')
   if (robots.noimageindex === true) parts.push('noimageindex')
-  if (parts.length > 0) push(createMeta(react, { name: 'robots', content: parts.join(', ') }))
+  if (parts.length > 0) push(createMeta({ name: 'robots', content: parts.join(', ') }))
 }
 
-function pushAlternateLinks(
-  react: ReactApi,
-  metadata: Readonly<Record<string, unknown>>,
-  push: MetaPush,
-): void {
+function pushAlternateLinks(metadata: Readonly<Record<string, unknown>>, push: MetaPush): void {
   const alternates = isRecord(metadata.alternates) ? metadata.alternates : undefined
   const canonical =
     (typeof metadata.canonical === 'string' ? metadata.canonical : undefined) ??
     (typeof alternates?.canonical === 'string' ? alternates.canonical : undefined)
   if (hasNonEmptyString(canonical)) {
-    push(createLink(react, { rel: 'canonical', href: canonical }))
+    push(createLink({ rel: 'canonical', href: canonical }))
   }
 
   if (!isRecord(alternates?.types)) return
   for (const [type, href] of Object.entries(alternates.types)) {
-    if (hasNonEmptyString(href)) push(createLink(react, { rel: 'alternate', type, href }))
+    if (hasNonEmptyString(href)) push(createLink({ rel: 'alternate', type, href }))
   }
 }
 
 function pushIconDescriptorLinks(
-  react: ReactApi,
   value: unknown,
   defaultRel: string,
   push: MetaPush,
@@ -186,69 +177,63 @@ function pushIconDescriptorLinks(
     if (hasNonEmptyString(icon.type)) attrs.type = icon.type
     if (hasNonEmptyString(icon.sizes)) attrs.sizes = icon.sizes
     if (includeColor && hasNonEmptyString(icon.color)) attrs.color = icon.color
-    push(createLink(react, attrs))
+    push(createLink(attrs))
   }
 }
 
-function pushIconLinks(
-  react: ReactApi,
-  icons: Readonly<Record<string, unknown>> | undefined,
-  push: MetaPush,
-): void {
-  pushIconDescriptorLinks(react, icons?.icon, 'icon', push)
-  pushIconDescriptorLinks(react, icons?.shortcut, 'shortcut icon', push)
-  pushIconDescriptorLinks(react, icons?.apple, 'apple-touch-icon', push)
-  pushIconDescriptorLinks(react, icons?.other, 'icon', push, true)
+function pushIconLinks(icons: Readonly<Record<string, unknown>> | undefined, push: MetaPush): void {
+  pushIconDescriptorLinks(icons?.icon, 'icon', push)
+  pushIconDescriptorLinks(icons?.shortcut, 'shortcut icon', push)
+  pushIconDescriptorLinks(icons?.apple, 'apple-touch-icon', push)
+  pushIconDescriptorLinks(icons?.other, 'icon', push, true)
 }
 
-function pushOgImageMeta(react: ReactApi, image: OpenGraphImage, push: MetaPush): void {
+function pushOgImageMeta(image: OpenGraphImage, push: MetaPush): void {
   const url = ogImageUrl(image)
-  if (hasNonEmptyString(url)) push(createMeta(react, { property: 'og:image', content: url }))
+  if (hasNonEmptyString(url)) push(createMeta({ property: 'og:image', content: url }))
   if (typeof image === 'string') return
   if (image.width != null)
-    push(createMeta(react, { property: 'og:image:width', content: String(image.width) }))
+    push(createMeta({ property: 'og:image:width', content: String(image.width) }))
   if (image.height != null)
-    push(createMeta(react, { property: 'og:image:height', content: String(image.height) }))
+    push(createMeta({ property: 'og:image:height', content: String(image.height) }))
   if (hasNonEmptyString(image.alt))
-    push(createMeta(react, { property: 'og:image:alt', content: image.alt }))
+    push(createMeta({ property: 'og:image:alt', content: image.alt }))
 }
 
-function pushOpenGraphMeta(react: ReactApi, og: unknown, push: MetaPush): void {
+function pushOpenGraphMeta(og: unknown, push: MetaPush): void {
   if (!isRecord(og)) return
-  if (hasNonEmptyString(og.title))
-    push(createMeta(react, { property: 'og:title', content: og.title }))
+  if (hasNonEmptyString(og.title)) push(createMeta({ property: 'og:title', content: og.title }))
   if (hasNonEmptyString(og.description))
-    push(createMeta(react, { property: 'og:description', content: og.description }))
-  if (hasNonEmptyString(og.url)) push(createMeta(react, { property: 'og:url', content: og.url }))
+    push(createMeta({ property: 'og:description', content: og.description }))
+  if (hasNonEmptyString(og.url)) push(createMeta({ property: 'og:url', content: og.url }))
   if (hasNonEmptyString(og.siteName))
-    push(createMeta(react, { property: 'og:site_name', content: og.siteName }))
-  if (hasNonEmptyString(og.type)) push(createMeta(react, { property: 'og:type', content: og.type }))
-  if (hasNonEmptyString(og.locale))
-    push(createMeta(react, { property: 'og:locale', content: og.locale }))
-  for (const image of readOpenGraphImages(og.images)) pushOgImageMeta(react, image, push)
+    push(createMeta({ property: 'og:site_name', content: og.siteName }))
+  if (hasNonEmptyString(og.type)) push(createMeta({ property: 'og:type', content: og.type }))
+  if (hasNonEmptyString(og.locale)) push(createMeta({ property: 'og:locale', content: og.locale }))
+  for (const image of readOpenGraphImages(og.images)) pushOgImageMeta(image, push)
 }
 
-function pushTwitterMeta(react: ReactApi, twitter: unknown, push: MetaPush): void {
+function pushTwitterMeta(twitter: unknown, push: MetaPush): void {
   if (!isRecord(twitter)) return
   if (hasNonEmptyString(twitter.card))
-    push(createMeta(react, { name: 'twitter:card', content: twitter.card }))
+    push(createMeta({ name: 'twitter:card', content: twitter.card }))
   if (hasNonEmptyString(twitter.site))
-    push(createMeta(react, { name: 'twitter:site', content: twitter.site }))
+    push(createMeta({ name: 'twitter:site', content: twitter.site }))
   if (hasNonEmptyString(twitter.creator))
-    push(createMeta(react, { name: 'twitter:creator', content: twitter.creator }))
+    push(createMeta({ name: 'twitter:creator', content: twitter.creator }))
   if (hasNonEmptyString(twitter.title))
-    push(createMeta(react, { name: 'twitter:title', content: twitter.title }))
+    push(createMeta({ name: 'twitter:title', content: twitter.title }))
   if (hasNonEmptyString(twitter.description))
-    push(createMeta(react, { name: 'twitter:description', content: twitter.description }))
+    push(createMeta({ name: 'twitter:description', content: twitter.description }))
   if (!Array.isArray(twitter.images)) return
   for (const image of twitter.images) {
-    if (hasNonEmptyString(image)) push(createMeta(react, { name: 'twitter:image', content: image }))
+    if (hasNonEmptyString(image)) push(createMeta({ name: 'twitter:image', content: image }))
   }
 }
 
-function pushThemeColorMeta(react: ReactApi, themeColor: unknown, push: MetaPush): void {
+function pushThemeColorMeta(themeColor: unknown, push: MetaPush): void {
   if (typeof themeColor === 'string') {
-    push(createMeta(react, { name: 'theme-color', content: themeColor }))
+    push(createMeta({ name: 'theme-color', content: themeColor }))
     return
   }
   if (!Array.isArray(themeColor)) return
@@ -256,18 +241,18 @@ function pushThemeColorMeta(react: ReactApi, themeColor: unknown, push: MetaPush
     if (!isRecord(entry) || typeof entry.color !== 'string') continue
     const attrs: Record<string, string> = { name: 'theme-color', content: entry.color }
     if (hasNonEmptyString(entry.media)) attrs.media = entry.media
-    push(createMeta(react, attrs))
+    push(createMeta(attrs))
   }
 }
 
-function pushAppleWebAppMeta(react: ReactApi, appleWebApp: unknown, push: MetaPush): void {
+function pushAppleWebAppMeta(appleWebApp: unknown, push: MetaPush): void {
   if (!isRecord(appleWebApp)) return
   if (appleWebApp.capable === true) {
-    push(createMeta(react, { name: 'apple-mobile-web-app-capable', content: 'yes' }))
+    push(createMeta({ name: 'apple-mobile-web-app-capable', content: 'yes' }))
   }
   if (hasNonEmptyString(appleWebApp.title)) {
     push(
-      createMeta(react, {
+      createMeta({
         name: 'apple-mobile-web-app-title',
         content: appleWebApp.title,
       }),
@@ -275,7 +260,7 @@ function pushAppleWebAppMeta(react: ReactApi, appleWebApp: unknown, push: MetaPu
   }
   if (hasNonEmptyString(appleWebApp.statusBarStyle)) {
     push(
-      createMeta(react, {
+      createMeta({
         name: 'apple-mobile-web-app-status-bar-style',
         content: appleWebApp.statusBarStyle,
       }),
@@ -286,22 +271,19 @@ function pushAppleWebAppMeta(react: ReactApi, appleWebApp: unknown, push: MetaPu
 export function buildMetadataHeadElements(metadata: unknown): unknown[] {
   if (!isRecord(metadata)) return []
 
-  const react = g.React
-  if (react == null || typeof react.createElement !== 'function') return []
-
   const elements: unknown[] = []
   const push: MetaPush = node => {
     if (node != null) elements.push(node)
   }
 
-  pushBasicMetadata(react, metadata, push)
-  pushRobotsMeta(react, metadata.robots, push)
-  pushAlternateLinks(react, metadata, push)
-  pushIconLinks(react, isRecord(metadata.icons) ? metadata.icons : undefined, push)
-  pushOpenGraphMeta(react, metadata.openGraph, push)
-  pushTwitterMeta(react, metadata.twitter, push)
-  pushThemeColorMeta(react, metadata.themeColor, push)
-  pushAppleWebAppMeta(react, metadata.appleWebApp, push)
+  pushBasicMetadata(metadata, push)
+  pushRobotsMeta(metadata.robots, push)
+  pushAlternateLinks(metadata, push)
+  pushIconLinks(isRecord(metadata.icons) ? metadata.icons : undefined, push)
+  pushOpenGraphMeta(metadata.openGraph, push)
+  pushTwitterMeta(metadata.twitter, push)
+  pushThemeColorMeta(metadata.themeColor, push)
+  pushAppleWebAppMeta(metadata.appleWebApp, push)
 
   return elements
 }
@@ -363,11 +345,6 @@ export function hoistBlockingHeadScripts(element: unknown): {
   readonly element: unknown
   readonly html: string
 } {
-  const react = g.React
-  if (react == null || typeof react.cloneElement !== 'function') {
-    return { element, html: '' }
-  }
-
   const documentElement = asDocumentElement(element)
   if (documentElement == null) return { element, html: '' }
 
@@ -396,14 +373,14 @@ export function hoistBlockingHeadScripts(element: unknown): {
 
   if (scripts.length === 0) return { element, html: '' }
 
-  const updatedHead = react.cloneElement(
+  const updatedHead = React.cloneElement(
     head,
     propsWithoutChildren(headProps),
     ...(kept.length > 0 ? kept : [null]),
   )
   const updatedChildren = [...children]
   updatedChildren[headIndex] = updatedHead
-  const updatedDocument = react.cloneElement(
+  const updatedDocument = React.cloneElement(
     documentElement,
     propsWithoutChildren(props),
     ...updatedChildren,
@@ -414,9 +391,6 @@ export function hoistBlockingHeadScripts(element: unknown): {
 
 export function injectMetadataIntoDocument(element: unknown, metadata: unknown): unknown {
   if (!isRecord(metadata) || Object.keys(metadata).length === 0) return element
-  const react = g.React
-  if (react == null || typeof react.createElement !== 'function') return element
-  if (typeof react.cloneElement !== 'function') return element
 
   const documentElement = asDocumentElement(element)
   if (documentElement == null) return element
@@ -435,18 +409,18 @@ export function injectMetadataIntoDocument(element: unknown, metadata: unknown):
     if (!isRecord(head)) return element
     const headProps = isRecord(head.props) ? head.props : {}
     const updatedHeadChildren = [...elementChildren(headProps), ...metaElements]
-    const updatedHead = react.cloneElement(
+    const updatedHead = React.cloneElement(
       head,
       propsWithoutChildren(headProps),
       ...updatedHeadChildren,
     )
     const updatedChildren = [...children]
     updatedChildren[headIndex] = updatedHead
-    return react.cloneElement(documentElement, propsWithoutChildren(props), ...updatedChildren)
+    return React.cloneElement(documentElement, propsWithoutChildren(props), ...updatedChildren)
   }
 
-  const head = react.createElement('head', null, ...metaElements)
-  return react.cloneElement(documentElement, propsWithoutChildren(props), head, ...children)
+  const head = React.createElement('head', null, ...metaElements)
+  return React.cloneElement(documentElement, propsWithoutChildren(props), head, ...children)
 }
 
 const rari = (g['~rari'] ??= {})

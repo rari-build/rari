@@ -22,34 +22,30 @@ pub const STREAMING_PIPELINE_READY_CHECK: &str = "typeof globalThis['~rari']?.re
         && typeof globalThis['~rari']?.wrapLayoutReuse === 'function' \
         && typeof globalThis['~rari']?.stampLayoutPath === 'function'";
 
-pub const LOAD_FULL_REACT_VENDORS_SCRIPT: &str = r"
-(function() {
-    if (typeof globalThis['~rari']?.loadFullReactVendors === 'function')
-        return globalThis['~rari'].loadFullReactVendors();
-    return false;
-})()
-";
+fn js_string(value: &str) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
+}
 
-pub const LOAD_RSC_VENDORS_SCRIPT: &str = r"
-(function() {
-    if (typeof globalThis['~rari']?.loadRscReactVendors === 'function')
-        return globalThis['~rari'].loadRscReactVendors();
-    return false;
-})()
-";
-
-pub fn component_registration_script(module_specifier: &str, component_id: &str) -> String {
-    let specifier_json =
-        serde_json::to_string(module_specifier).unwrap_or_else(|_| "\"\"".to_string());
-    let component_id_json =
-        serde_json::to_string(component_id).unwrap_or_else(|_| "\"\"".to_string());
+fn component_loader_script(method: &str, module_specifier: &str, id: &str) -> String {
+    let specifier_json = js_string(module_specifier);
+    let id_json = js_string(id);
     format!(
         r"(async function () {{
-  const result = await globalThis['~rari'].componentLoader.registerComponent({specifier_json}, {component_id_json});
-  if (!result || result.success !== true) {{
-    throw new Error((result && result.error) || 'Component registration failed');
-  }}
+  const result = await globalThis['~rari'].componentLoader.{method}({specifier_json}, {id_json});
+  if (result?.success !== true) throw new Error(result?.error ?? '{method} failed');
   return result;
 }})()"
     )
+}
+
+pub fn component_registration_script(module_specifier: &str, component_id: &str) -> String {
+    component_loader_script("registerComponent", module_specifier, component_id)
+}
+
+pub fn server_action_registration_script(module_specifier: &str, action_id: &str) -> String {
+    component_loader_script("registerServerAction", module_specifier, action_id)
+}
+
+pub fn mark_client_component_script(component_id: &str) -> String {
+    format!("globalThis['~rari'].componentLoader.markClientComponent({})", js_string(component_id))
 }
