@@ -2577,7 +2577,7 @@ ${clientTransformedCode}`
 
       if (importer != null && importer !== '' && importer.startsWith('virtual:')) {
         const resolved = resolveVirtualRelativeImport(id, importer)
-        if (resolved != null) return resolved
+        if (resolved != null) return toPosixPath(resolved)
       }
 
       return tryResolveProductionServerComponent(id, isServerComponent)
