@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    env,
+    path::{Path, PathBuf},
+};
 
 use anyhow::Result;
 use tokio::{fs, process::Command};
@@ -6,6 +9,17 @@ use tokio::{fs, process::Command};
 const NOTES_DIR: &str = ".github/release-notes";
 
 pub const CHANGELOG_FALLBACK_NOTES: &str = "See CHANGELOG.md for details.";
+
+const RARI_CRATE_PATHS: &[&str] = &[
+    "crates/rari/**",
+    "crates/rari_ast/**",
+    "crates/rari_napi/**",
+    "crates/rari_node/**",
+    "crates/rari_runtime/**",
+];
+
+const PACKAGE_OWN_SCOPES: &[(&str, &[&str])] =
+    &[("@rari/lint", &["lint", "linting", "eslint", "oxlint"])];
 
 pub async fn generate(
     tag: &str,
@@ -23,6 +37,7 @@ pub async fn generate(
     }
 
     let mut args = vec!["--tag".to_string(), tag.to_string()];
+    push_config_args(&mut args, package_name).await?;
     push_package_cliff_args(&mut args, package_name, package_path);
 
     if changelog_path.exists() {
@@ -47,14 +62,42 @@ pub async fn generate(
     Ok(())
 }
 
+async fn push_config_args(args: &mut Vec<String>, package_name: &str) -> Result<()> {
+    let Some((_, scopes)) = PACKAGE_OWN_SCOPES.iter().find(|(name, _)| *name == package_name)
+    else {
+        return Ok(());
+    };
+
+    let config = fs::read_to_string("cliff.toml").await?;
+    let skip_rules: Vec<String> =
+        scopes.iter().map(|scope| format!(r#"message = "\\({scope}\\)", skip = true"#)).collect();
+    let (removed, kept): (Vec<&str>, Vec<&str>) =
+        config.lines().partition(|line| skip_rules.iter().any(|rule| line.contains(rule.as_str())));
+    if removed.len() != scopes.len() {
+        anyhow::bail!(
+            "cliff.toml no longer skips exactly the {package_name} scopes {scopes:?}; update PACKAGE_OWN_SCOPES"
+        );
+    }
+
+    let file_name =
+        format!("rari-cliff-{}.toml", package_name.trim_start_matches('@').replace('/', "-"));
+    let path = env::temp_dir().join(file_name);
+    fs::write(&path, kept.join("\n")).await?;
+    args.push("--config".to_string());
+    args.push(path.display().to_string());
+    Ok(())
+}
+
 fn push_package_cliff_args(args: &mut Vec<String>, package_name: &str, package_path: &Path) {
     args.push("--include-path".to_string());
     args.push(format!("{}/**", package_path.display()));
 
     match package_name {
         "rari" => {
-            args.push("--include-path".to_string());
-            args.push("crates/rari/**".to_string());
+            for path in RARI_CRATE_PATHS {
+                args.push("--include-path".to_string());
+                args.push((*path).to_string());
+            }
             args.push("--tag-pattern".to_string());
             args.push("^rari@".to_string());
         }
@@ -252,6 +295,7 @@ async fn generate_auto_release_notes(
         if !flag.is_empty() {
             args.push(flag.to_string());
         }
+        push_config_args(&mut args, package_name).await?;
 
         if package_name == "rari-binaries" {
             args.push("--include-path".to_string());
@@ -265,8 +309,10 @@ async fn generate_auto_release_notes(
         } else if package_name == "rari" {
             args.push("--include-path".to_string());
             args.push("packages/rari/**".to_string());
-            args.push("--include-path".to_string());
-            args.push("crates/rari/**".to_string());
+            for path in RARI_CRATE_PATHS {
+                args.push("--include-path".to_string());
+                args.push((*path).to_string());
+            }
             args.push("--tag-pattern".to_string());
             args.push("^rari@".to_string());
         } else if package_name == "create-rari-app" {

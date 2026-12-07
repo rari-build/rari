@@ -1062,7 +1062,7 @@
 - @adambenhassen made their first contribution
 
 **Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.14.12...rari@0.15.0
-## [0.14.12] - 2026-06-16
+## [rari@0.14.12] - 2026-06-16
 
 ### 🚀 Features
 
@@ -1075,8 +1075,8 @@
 - *(actions)* move server actions to rsc module by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.14.11...v0.14.12
-## [0.14.11] - 2026-06-12
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.14.11...rari@0.14.12
+## [rari@0.14.11] - 2026-06-12
 
 ### 🚀 Features
 
@@ -1104,16 +1104,8 @@
 - *(module-loader)* streamline stub selection logic for module loading by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.14.9...v0.14.11
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.14.9...rari@0.14.11
 ## [rari@0.14.9] - 2026-06-11
-
-### ⚙️ Miscellaneous Tasks
-
-- add version 0.0.0 to deploy and logger packages, downgrade rari to version 0.14.8 by @skiniks
-
-
-**Full Changelog**: https://github.com/rari-build/rari/compare/v0.14.9...rari@0.14.9
-## [0.14.9] - 2026-06-11
 
 ### 🚀 Features
 
@@ -1125,17 +1117,13 @@
 - *(router)* reorganize imports and enhance utility functions by @skiniks
 - *(server)* streamline server component eligibility checks and enhance file resolution logic by @skiniks
 
+### ⚙️ Miscellaneous Tasks
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.14.8...v0.14.9
+- add version 0.0.0 to deploy and logger packages, downgrade rari to version 0.14.8 by @skiniks
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.14.8...rari@0.14.9
 ## [rari@0.14.8] - 2026-06-08
-
-### 🐛 Bug Fixes
-
-- *(vite-plugin)* update warning suppression for dynamic imports in dist files by @skiniks
-
-
-**Full Changelog**: https://github.com/rari-build/rari/compare/v0.14.8...rari@0.14.8
-## [0.14.8] - 2026-06-08
 
 ### 🚀 Features
 
@@ -1143,6 +1131,7 @@
 
 ### 🐛 Bug Fixes
 
+- *(vite-plugin)* update warning suppression for dynamic imports in dist files by @skiniks
 - *(rsc)* await renderServerComponent in traverseReactElement for proper async handling by @skiniks
 - *(rsc-client-runtime)* disable eslint rule for process global usage by @skiniks
 
@@ -1166,7 +1155,7 @@
 - bump version to 0.14.8 by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.14.7...v0.14.8
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.14.7...rari@0.14.8
 ## [rari@0.14.7] - 2026-06-07
 
 ### 🚀 Features
@@ -2116,7 +2105,7 @@
 
 
 **Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.8.11...rari@0.8.12
-## [0.8.10] - 2026-02-04
+## [rari@0.8.11] - 2026-02-04
 
 ### 🚀 Features
 
@@ -2161,7 +2150,7 @@
 - *(package)* remove src directory from published files by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.8.10...v0.8.10
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.8.10...rari@0.8.11
 ## [rari@0.8.10] - 2026-02-03
 
 ### 🚀 Features
@@ -2267,7 +2256,7 @@
 
 
 **Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.8.4...rari@0.8.5
-## [0.8.4] - 2026-01-30
+## [rari@0.8.4] - 2026-01-30
 
 ### 🐛 Bug Fixes
 
@@ -2296,8 +2285,8 @@
 - *(cli)* remove unnecessary blank lines in detectPackageManager by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.8.3...v0.8.4
-## [0.8.3] - 2026-01-30
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.8.3...rari@0.8.4
+## [rari@0.8.3] - 2026-01-30
 
 ### 🚀 Features
 
@@ -2323,23 +2312,14 @@
 - *(runtime)* implement HTTP client singleton with OnceLock by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.8.2...v0.8.3
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.8.2...rari@0.8.3
 ## [rari@0.8.2] - 2026-01-30
-
-### ⚙️ Miscellaneous Tasks
-
-- *(rari)* bump optional dependencies to 0.8.2 by @skiniks
-
-
-**Full Changelog**: https://github.com/rari-build/rari/compare/v0.8.2...rari@0.8.2
-## [0.8.2] - 2026-01-29
 
 ### 🚀 Features
 
 - *(image)* add quality allowlist configuration for image optimization by @skiniks
 - *(image)* add preoptimization manifest support for image variants by @skiniks
 - *(image)* add preload image tracking and metadata injection support by @skiniks
-- *(image)* improve image scanner and optimizer robustness by @skiniks
 - *(image)* improve image scanner and optimizer robustness by @skiniks
 
 ### 🐛 Bug Fixes
@@ -2352,25 +2332,18 @@
 - *(metadata-injection)* simplify nested conditionals with let-else chains by @skiniks
 - *(metadata-injection)* simplify image optimizer reference handling by @skiniks
 
+### ⚙️ Miscellaneous Tasks
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.8.1...v0.8.2
+- *(rari)* bump optional dependencies to 0.8.2 by @skiniks
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.8.1...rari@0.8.2
 ## [rari@0.8.1] - 2026-01-29
 
 ### 🚀 Features
 
 - *(cli)* add automatic package manager detection and cross-platform execution by @skiniks
 - *(cli)* improve package manager detection with monorepo support by @skiniks
-
-### ⚙️ Miscellaneous Tasks
-
-- *(rari)* bump optional dependencies to 0.8.1 by @skiniks
-
-
-**Full Changelog**: https://github.com/rari-build/rari/compare/v0.8.1...rari@0.8.1
-## [0.8.1] - 2026-01-29
-
-### 🚀 Features
-
 - *(vite)* expand optimizeDeps configuration for React core modules by @skiniks
 - *(image)* add CLI subcommand for pre-optimizing local images by @skiniks
 - *(rari)* export Metadata type and add type annotations to metadata exports by @skiniks
@@ -2399,24 +2372,16 @@
 ### 🎨 Styling
 
 - modernize JavaScript and TypeScript code patterns by @skiniks
-- remove unnecessary braces from single-statement conditionals by @skiniks
 
 ### ⚙️ Miscellaneous Tasks
 
+- *(rari)* bump optional dependencies to 0.8.1 by @skiniks
 - *(rari)* remove unused lazy promise resolution script by @skiniks
 - upgrade Node.js minimum version to 20.6.0 by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.8.0...v0.8.1
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.8.0...rari@0.8.1
 ## [rari@0.8.0] - 2026-01-27
-
-### ⚙️ Miscellaneous Tasks
-
-- *(rari)* update optional dependencies to 0.8.0 by @skiniks
-
-
-**Full Changelog**: https://github.com/rari-build/rari/compare/v0.8.0...rari@0.8.0
-## [0.8.0] - 2026-01-27
 
 ### 🚀 Features
 
@@ -2434,8 +2399,12 @@
 
 - *(colors)* extract colors utility into standalone package by @skiniks
 
+### ⚙️ Miscellaneous Tasks
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.7.14...v0.8.0
+- *(rari)* update optional dependencies to 0.8.0 by @skiniks
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.7.14...rari@0.8.0
 ## [rari@0.7.14] - 2026-01-27
 
 ### 🐛 Bug Fixes
@@ -2456,7 +2425,7 @@
 
 
 **Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.7.12...rari@0.7.13
-## [0.7.9] - 2026-01-27
+## [rari@0.7.12] - 2026-01-27
 
 ### 🚀 Features
 
@@ -2472,7 +2441,7 @@
 - Add DoS mitigations to server action validation by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.7.11...v0.7.9
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.7.11...rari@0.7.12
 ## [rari@0.7.11] - 2026-01-26
 
 ### 🚀 Features
@@ -2504,7 +2473,7 @@
 
 
 **Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.7.8...rari@0.7.9
-## [0.7.7] - 2026-01-23
+## [rari@0.7.7] - 2026-01-23
 
 ### 🚀 Features
 
@@ -2521,8 +2490,14 @@
 - *(og-cache)* defer cache directory creation until first use by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.7.6...v0.7.7
-## [0.7.6] - 2026-01-21
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.7.6...rari@0.7.7
+## [rari@0.7.6] - 2026-01-21
+
+### 🚀 Features
+
+- *(rari)* refactor routing and rendering architecture with improved component resolution by @skiniks
+- *(rari,web)* add custom define option and integrate sponsor link into navigation by @skiniks
+- *(og)* add ImageResponse documentation by @skiniks
 
 ### 🐛 Bug Fixes
 
@@ -2547,27 +2522,14 @@
 
 - *(rari)* bump optional dependencies to 0.7.5 by @skiniks
 
+### 💼 Other
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/v0.7.5...v0.7.6
-## [0.7.5] - 2026-01-18
-
-### 🚀 Features
-
-- *(rari)* refactor routing and rendering architecture with improved component resolution by @skiniks
-- *(rari,web)* add custom define option and integrate sponsor link into navigation by @skiniks
-- *(og)* add ImageResponse documentation by @skiniks
+- standardize rari branding to lowercase by @skiniks
+- standardize rari branding to lowercase by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.7.4...v0.7.5
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.7.4...rari@0.7.6
 ## [rari@0.7.4] - 2026-01-15
-
-### ⚙️ Miscellaneous Tasks
-
-- *(rari)* bump binary version to 0.7.4 by @skiniks
-
-
-**Full Changelog**: https://github.com/rari-build/rari/compare/v0.7.4...rari@0.7.4
-## [0.7.4] - 2026-01-15
 
 ### 🚀 Features
 
@@ -2578,16 +2540,8 @@
 - *(rari)* bump binary version to 0.7.4 by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.7.3...v0.7.4
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.7.3...rari@0.7.4
 ## [rari@0.7.3] - 2026-01-14
-
-### ⚙️ Miscellaneous Tasks
-
-- *(rari)* bump binary version to 0.7.3 by @skiniks
-
-
-**Full Changelog**: https://github.com/rari-build/rari/compare/v0.7.3...rari@0.7.3
-## [0.7.3] - 2026-01-14
 
 ### 🚀 Features
 
@@ -2603,23 +2557,16 @@
 - *(rari)* bump binary version to 0.7.3 by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.7.2...v0.7.3
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.7.1...rari@0.7.3
 ## [rari@0.7.1] - 2026-01-13
 
 ### ⚙️ Miscellaneous Tasks
 
 - *(rari)* bump optional dependencies to 0.7.1 by @skiniks
-
-
-**Full Changelog**: https://github.com/rari-build/rari/compare/v0.7.1...rari@0.7.1
-## [0.7.1] - 2026-01-13
-
-### ⚙️ Miscellaneous Tasks
-
 - remove dav1d dependency and update dependencies by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.7.0...v0.7.1
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.7.0...rari@0.7.1
 ## [rari@0.7.0] - 2026-01-13
 
 ### 🚀 Features
@@ -2672,7 +2619,7 @@
 
 
 **Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.6.1...rari@0.7.0
-## [0.6.1] - 2026-01-08
+## [rari@0.6.1] - 2026-01-08
 
 ### 🚀 Features
 
@@ -2680,8 +2627,8 @@
 - *(server)* expand spam blocker patterns for WordPress and IDE configs by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.6.0...v0.6.1
-## [0.6.0] - 2026-01-08
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.6.0...rari@0.6.1
+## [rari@0.6.0] - 2026-01-08
 
 ### 🚀 Features
 
@@ -2719,7 +2666,7 @@
 - *(vite)* remove external dependencies configuration by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.30...v0.6.0
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.30...rari@0.6.0
 ## [rari@0.5.30] - 2026-01-03
 
 ### 🚀 Features
@@ -2737,7 +2684,7 @@
 
 
 **Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.29...rari@0.5.30
-## [0.5.23] - 2026-01-02
+## [rari@0.5.29] - 2026-01-02
 
 ### 🚀 Features
 
@@ -2767,8 +2714,8 @@
 - *(rari)* remove unnecessary comment by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.28...v0.5.23
-## [0.5.22] - 2025-12-24
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.28...rari@0.5.29
+## [rari@0.5.28] - 2025-12-24
 
 ### 🚀 Features
 
@@ -2783,16 +2730,16 @@
 - *(module-loader)* improve dynamic import path resolution logic by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.27...v0.5.22
-## [0.5.21] - 2025-12-24
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.27...rari@0.5.28
+## [rari@0.5.27] - 2025-12-24
 
 ### 🚀 Features
 
 - *(server)* implement on-demand revalidation and response caching by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.26...v0.5.21
-## [0.5.20] - 2025-12-23
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.26...rari@0.5.27
+## [rari@0.5.26] - 2025-12-23
 
 ### 🚀 Features
 
@@ -2803,8 +2750,8 @@
 - *(server)* block access to app-routes.json in request handlers by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.25...v0.5.20
-## [0.5.19] - 2025-12-23
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.25...rari@0.5.26
+## [rari@0.5.25] - 2025-12-23
 
 ### 🚀 Features
 
@@ -2826,8 +2773,8 @@
 - *(rsc)* remove unnecessary braces from single-line conditional by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.24...v0.5.19
-## [0.5.18] - 2025-12-20
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.24...rari@0.5.25
+## [rari@0.5.24] - 2025-12-20
 
 ### 🚜 Refactor
 
@@ -2853,52 +2800,35 @@
 - *(logging)* remove warn-level logging and unused variables by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.23...v0.5.18
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.23...rari@0.5.24
 ## [rari@0.5.23] - 2025-12-18
+
+### 🚀 Features
+
+- *(rsc)* implement getData-based page not found detection by @skiniks
 
 ### ⚙️ Miscellaneous Tasks
 
 - *(rari)* bump optional dependencies to 0.5.17 by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/v0.5.17...rari@0.5.23
-## [0.5.17] - 2025-12-18
-
-### 🚀 Features
-
-- *(rsc)* implement getData-based page not found detection by @skiniks
-
-
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.22...v0.5.17
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.22...rari@0.5.23
 ## [rari@0.5.22] - 2025-12-17
+
+### 🐛 Bug Fixes
+
+- *(server)* return 404 status code for not found routes by @skiniks
 
 ### ⚙️ Miscellaneous Tasks
 
 - *(rari)* bump optional dependencies to 0.5.16 by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/v0.5.16...rari@0.5.22
-## [0.5.16] - 2025-12-17
-
-### 🐛 Bug Fixes
-
-- *(server)* return 404 status code for not found routes by @skiniks
-
-
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.21...v0.5.16
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.21...rari@0.5.22
 ## [rari@0.5.21] - 2025-12-17
 
-### ⚙️ Miscellaneous Tasks
-
-- *(rari)* bump optional dependencies to 0.5.15 by @skiniks
-
-
-**Full Changelog**: https://github.com/rari-build/rari/compare/v0.5.15...rari@0.5.21
-## [0.5.15] - 2025-12-17
-
 ### 🐛 Bug Fixes
 
-- *(server)* block access to sensitive internal files by @skiniks
 - *(server)* block access to sensitive internal files by @skiniks
 
 ### 🚜 Refactor
@@ -2909,9 +2839,13 @@
 - *(rsc)* standardize client component marker prop naming by @skiniks
 - *(rsc)* standardize data attribute naming with tilde prefix by @skiniks
 
+### ⚙️ Miscellaneous Tasks
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.20...v0.5.15
-## [0.5.14] - 2025-12-17
+- *(rari)* bump optional dependencies to 0.5.15 by @skiniks
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.20...rari@0.5.21
+## [rari@0.5.20] - 2025-12-17
 
 ### 🚀 Features
 
@@ -2926,16 +2860,16 @@
 - *(vite)* simplify node imports transformation in server build by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.19...v0.5.14
-## [0.5.12] - 2025-12-16
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.19...rari@0.5.20
+## [rari@0.5.18] - 2025-12-16
 
 ### 🐛 Bug Fixes
 
 - *(server)* correct asset injection detection logic by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.17...v0.5.12
-## [0.5.11] - 2025-12-16
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.17...rari@0.5.18
+## [rari@0.5.17] - 2025-12-16
 
 ### 🚀 Features
 
@@ -2946,7 +2880,7 @@
 - *(server)* extract html wrapping logic into function by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.16...v0.5.11
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.16...rari@0.5.17
 ## [rari@0.5.16] - 2025-12-13
 
 ### 🚜 Refactor
@@ -2955,7 +2889,7 @@
 
 
 **Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.15...rari@0.5.16
-## [0.5.10] - 2025-12-12
+## [rari@0.5.15] - 2025-12-12
 
 ### 🚀 Features
 
@@ -2971,23 +2905,16 @@
 - *(docs,rari)* improve markdown rendering and module resolution by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.14...v0.5.10
-## [0.5.8] - 2025-12-11
-
-### 🐛 Bug Fixes
-
-- add Win32_System_SystemInformation feature for windows-sys by @skiniks
-- *(deps)* expand windows-sys features for Windows API support by @skiniks
-- *(deps)* add Win32_System_SystemInformation feature to windows-sys by @skiniks
-- *(deps)* add Win32_Networking_WinSock feature to windows-sys by @skiniks
-
-
-**Full Changelog**: https://github.com/rari-build/rari/compare/v0.5.7...v0.5.8
-## [0.5.7] - 2025-12-11
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.14...rari@0.5.15
+## [rari@0.5.13] - 2025-12-11
 
 ### 🐛 Bug Fixes
 
 - *(cli)* guard main execution to prevent running when imported as module by @skiniks
+- add Win32_System_SystemInformation feature for windows-sys by @skiniks
+- *(deps)* expand windows-sys features for Windows API support by @skiniks
+- *(deps)* add Win32_System_SystemInformation feature to windows-sys by @skiniks
+- *(deps)* add Win32_Networking_WinSock feature to windows-sys by @skiniks
 
 ### 🚜 Refactor
 
@@ -3000,7 +2927,7 @@
 - *(server)* remove verbose startup completion messages by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.12...v0.5.7
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.12...rari@0.5.13
 ## [rari@0.5.12] - 2025-12-11
 
 ### 🚀 Features
@@ -3019,14 +2946,6 @@
 
 **Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.10...rari@0.5.11
 ## [rari@0.5.10] - 2025-12-09
-
-### ⚙️ Miscellaneous Tasks
-
-- *(rari)* bump optional dependencies to 0.5.6 by @skiniks
-
-
-**Full Changelog**: https://github.com/rari-build/rari/compare/v0.5.6...rari@0.5.10
-## [0.5.6] - 2025-12-09
 
 ### 🚀 Features
 
@@ -3049,11 +2968,12 @@
 
 ### ⚙️ Miscellaneous Tasks
 
+- *(rari)* bump optional dependencies to 0.5.6 by @skiniks
 - upgrade dependencies and enhance linting rules by @skiniks
 - bump rari version to 0.5.6 by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.9...v0.5.6
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.9...rari@0.5.10
 ## [rari@0.5.9] - 2025-12-09
 
 ### 🚀 Features
@@ -3062,7 +2982,7 @@
 
 
 **Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.8...rari@0.5.9
-## [0.5.4] - 2025-12-04
+## [rari@0.5.8] - 2025-12-04
 
 ### 🚀 Features
 
@@ -3088,8 +3008,8 @@
 - *(rari)* configure cargo-machete to ignore num-bigint-dig dependency by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.7...v0.5.4
-## [0.5.2] - 2025-12-03
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.7...rari@0.5.8
+## [rari@0.5.6] - 2025-12-03
 
 ### 🐛 Bug Fixes
 
@@ -3115,8 +3035,8 @@
 - *(rsc,runtime)* Remove auto-register logic and hardcoded paths by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.5...v0.5.2
-## [0.5.1] - 2025-12-02
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.5...rari@0.5.6
+## [rari@0.5.5] - 2025-12-02
 
 ### 🚜 Refactor
 
@@ -3127,7 +3047,7 @@
 - bump binary packages to v0.5.1 by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.4...v0.5.1
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.4...rari@0.5.5
 ## [rari@0.5.4] - 2025-11-24
 
 ### 🚜 Refactor
@@ -3136,7 +3056,15 @@
 
 
 **Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.3...rari@0.5.4
-## [0.5.0] - 2025-11-24
+## [rari@0.5.1] - 2025-11-24
+
+### 💼 Other
+
+- Merge remote-tracking branch 'origin/main' by @skiniks
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.5.0...rari@0.5.1
+## [rari@0.5.0] - 2025-11-24
 
 ### 🚀 Features
 
@@ -3155,7 +3083,7 @@
 - *(layout_renderer)* Remove obsolete assertion messages from tests by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.4.0...v0.5.0
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.4.0...rari@0.5.0
 ## [rari@0.4.0] - 2025-10-30
 
 ### 🚀 Features
@@ -3173,23 +3101,23 @@
 
 
 **Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.3.2...rari@0.3.3
-## [0.3.2] - 2025-10-28
+## [rari@0.3.2] - 2025-10-28
 
 ### 🐛 Bug Fixes
 
 - prevent false ES module detection when code contains "export" in strings by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.3.1...v0.3.2
-## [0.3.1] - 2025-10-24
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.3.1...rari@0.3.2
+## [rari@0.3.1] - 2025-10-24
 
 ### 🚀 Features
 
 - *(rari)* Add pathname support for layouts and server components by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.3.0...v0.3.1
-## [0.3.0] - 2025-10-21
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.3.0...rari@0.3.1
+## [rari@0.3.0] - 2025-10-21
 
 ### 🚀 Features
 
@@ -3259,7 +3187,7 @@
 - *(rari)* Bump package version to 0.3.0 by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.2.24...v0.3.0
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.2.24...rari@0.3.0
 ## [rari@0.2.24] - 2025-09-23
 
 ### ⚙️ Miscellaneous Tasks
@@ -3293,17 +3221,10 @@
 ### ⚙️ Miscellaneous Tasks
 
 - update rari dependencies to version 0.2.15 and remove unused client-dev entry by @skiniks
-
-
-**Full Changelog**: https://github.com/rari-build/rari/compare/v0.2.15...rari@0.2.21
-## [0.2.15] - 2025-09-04
-
-### ⚙️ Miscellaneous Tasks
-
 - update rari to version 0.2.8 and bump dependencies across multiple packages by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.2.20...v0.2.15
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.2.20...rari@0.2.21
 ## [rari@0.2.20] - 2025-09-04
 
 ### 🚜 Refactor
@@ -3368,17 +3289,18 @@
 - bump rari package version to 0.2.3 by @skiniks
 - bump rari package version to 0.2.15-next.0 by @skiniks
 - remove CHANGELOG.md and update release script to copy generated changelog to package directory by @skiniks
-
-
-**Full Changelog**: https://github.com/rari-build/rari/compare/v0.2.2...rari@0.2.15
-## [0.2.2] - 2025-08-15
-
-### ⚙️ Miscellaneous Tasks
-
 - update rari package to use workspace link and remove unused cache control settings by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.2.2...v0.2.2
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.2.8...rari@0.2.15
+## [rari@0.2.8] - 2025-08-16
+
+### ⚙️ Miscellaneous Tasks
+
+- bump all package versions to 0.2.7 after rollback to stable commit by @skiniks
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.2.1...rari@0.2.8
 ## [rari@0.2.2] - 2025-08-15
 
 ### 🚀 Features
@@ -3402,14 +3324,6 @@
 
 
 **Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.2.8...rari@0.2.2
-## [0.2.7] - 2025-08-16
-
-### ⚙️ Miscellaneous Tasks
-
-- bump all package versions to 0.2.7 after rollback to stable commit by @skiniks
-
-
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.2.1...v0.2.7
 ## [rari@0.2.1] - 2025-08-13
 
 ### 🚜 Refactor
@@ -3418,7 +3332,7 @@
 
 
 **Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.2.0...rari@0.2.1
-## [0.2.0] - 2025-08-13
+## [rari@0.2.0] - 2025-08-13
 
 ### 🚀 Features
 
@@ -3437,6 +3351,7 @@
 
 ### ⚙️ Miscellaneous Tasks
 
+- update rari dependency versions to 0.1.4 in examples and docs, and bump optional dependencies to 0.1.5 in rari package by @skiniks
 - update dependencies and improve streaming support by @skiniks
 - update rari package version and dependencies by @skiniks
 - update oxlint and rolldown-vite dependencies across multiple packages by @skiniks
@@ -3445,20 +3360,10 @@
 - update esbuild and eslint-react dependencies by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/v0.1.5...v0.2.0
-## [0.1.5] - 2025-08-07
-
-### ⚙️ Miscellaneous Tasks
-
-- update rari dependency versions to 0.1.4 in examples and docs, and bump optional dependencies to 0.1.5 in rari package by @skiniks
-
-
-**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.1.4...v0.1.5
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.1.4...rari@0.2.0
 ## [rari@0.1.4] - 2025-08-07
 
 ### ⚙️ Miscellaneous Tasks
 
 - add git-cliff configuration and update changelog generation by @skiniks
 
-
-**Full Changelog**: https://github.com/rari-build/rari/compare/v0.1.3...rari@0.1.4

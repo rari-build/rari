@@ -1,3 +1,19 @@
+## [@rari/lint@0.2.0] - 2026-11-20
+
+### 🚀 Features
+
+- [**breaking**] lint TypeScript only with oxlint and drop the typescript-eslint parser by @skiniks
+
+### 🐛 Bug Fixes
+
+- resolve oxlint JS plugins to absolute paths by @skiniks
+
+### 📚 Documentation
+
+- narrow the README to what @rari/lint configures by @skiniks
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/@rari/lint@0.1.6...@rari/lint@0.2.0
 ## [@rari/lint@0.1.6] - 2026-11-16
 
 ### 🚀 Features
@@ -63,3 +79,15 @@
 
 
 **Full Changelog**: https://github.com/rari-build/rari/compare/@rari/lint@0.1.0...@rari/lint@0.1.1
+## [@rari/lint@0.1.0] - 2026-08-06
+
+### 🚀 Features
+
+- *(lint)* enable oxlint type-aware TypeScript rules and harden typings by @skiniks
+- *(lint)* prepare to publish @rari/lint and keep monorepo overrides in-repo by @skiniks
+
+### ⚙️ Miscellaneous Tasks
+
+- *(lint)* add mdx files to ignore patterns in Oxfmt configuration by @skiniks
+- *(lint)* enhance ESLint configurations with new plugins and sorting rules for package.json and pnpm-workspace.yaml by @skiniks
+- *(lint)* update version to 0.0.0 in package.json by @skiniks
