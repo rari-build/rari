@@ -5,7 +5,6 @@ authors = { workspace = true }
 license = { workspace = true }
 repository = { workspace = true }
 publish = false
-build = "build.rs"
 
 [features]
 sync_fs = ["deno_fs/sync_fs", "deno_package_json/sync", "node_resolver/sync"]

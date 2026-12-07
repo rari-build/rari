@@ -5,7 +5,6 @@ authors = { workspace = true }
 license = { workspace = true }
 repository = { workspace = true }
 publish = false
-build = "build.rs"
 links = "rari_napi"
 
 [dependencies]
