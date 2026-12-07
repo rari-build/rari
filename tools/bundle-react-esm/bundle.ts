@@ -84,6 +84,8 @@ export class Readable {
     return new (loadStream().Readable)(...args);
   }
 }
+
+export default { TextEncoder, byteLengthUtf8, AsyncLocalStorage, createHash, Readable };
 `
 }
 
