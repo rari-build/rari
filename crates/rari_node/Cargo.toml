@@ -13,8 +13,8 @@ sync_fs = ["deno_fs/sync_fs", "deno_package_json/sync", "node_resolver/sync"]
 [dependencies]
 base64 = { workspace = true }
 boxed_error = "0.2.3"
-brotli = { workspace = true }
-bytes = "1.12.2"
+brotli = { workspace = true, features = ["ffi-api"] }
+bytes = { workspace = true }
 deno_core = { workspace = true }
 deno_dotenv = "0.29.0"
 deno_error = { workspace = true }
@@ -37,14 +37,14 @@ ipnet = "2.12.3"
 libc = { workspace = true }
 libnghttp2 = "1.68.0"
 libz-sys = { version = "1.1.33", default-features = false }
-log = { version = "0.4.35", features = ["kv"] }
+log = { workspace = true }
 node_resolver = { workspace = true }
 node_shim = "0.35.0"
 rand = "0.10.4"
 rari_ast = { workspace = true, features = ["lex", "transpiling", "type_strip"] }
 rustls-tokio-stream = { workspace = true }
 rustls-webpki = "0.103.17"
-serde = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 smallvec = { workspace = true }
 socket2 = { version = "0.6.5", features = ["all"] }
 sys_traits = { workspace = true, features = ["real", "winapi", "libc"] }
@@ -63,6 +63,7 @@ errno = "0.3.15"
 nix = { workspace = true, features = ["user"] }
 
 [target.'cfg(windows)'.dependencies]
+deno_whoami = "0.1.0"
 deno_subprocess_windows = "0.55.0"
 windows-sys = { workspace = true, features = [
   "Win32_Foundation",

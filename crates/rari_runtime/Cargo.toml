@@ -15,7 +15,7 @@ deno_web = { workspace = true }
 notify = { workspace = true }
 parking_lot = { workspace = true }
 same-file = { workspace = true }
-serde = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync"] }
 

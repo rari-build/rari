@@ -3066,14 +3066,11 @@ fn napi_check_object_type_tag(
         let mut words = [0u64; 2];
         let (sign, words) = bigint.to_words_array(&mut words);
         if !sign {
-            let pass = if words.len() == 2 {
-                type_tag.lower == words[0] && type_tag.upper == words[1]
-            } else if words.len() == 1 {
-                type_tag.lower == words[0] && type_tag.upper == 0
-            } else if words.is_empty() {
-                type_tag.lower == 0 && type_tag.upper == 0
-            } else {
-                false
+            let pass = match *words {
+                [lower, upper] => type_tag.lower == lower && type_tag.upper == upper,
+                [lower] => type_tag.lower == lower && type_tag.upper == 0,
+                [] => type_tag.lower == 0 && type_tag.upper == 0,
+                _ => false,
             };
             unsafe {
                 *result = pass;
