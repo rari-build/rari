@@ -82,6 +82,17 @@ export function handle(res: import('node:net').Socket) {
     expect(analyzeModuleSource(source).importSources).toEqual(['./runtime'])
   })
 
+  it('keeps runtime import() calls that read a member or use typeof', () => {
+    const source = `
+const kind = typeof import('./a')
+const ctor = import('./b').constructor
+const loaded = flag ? fallback : import('./c').then(m => m.default)
+const lazy = { load: import('./d').then(m => m.run) }
+`
+
+    expect(analyzeModuleSource(source).importSources).toEqual(['./a', './b', './c', './d'])
+  })
+
   it('matches legacy directive helpers', () => {
     const source = `"use server"
 

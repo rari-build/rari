@@ -29,7 +29,6 @@ import {
   EXPORT_NAMED_DECLARATION_REGEX,
   EXTENSION_REGEX,
   TSX_EXT_REGEX,
-  WINDOWS_PATH_REGEX,
 } from '@/shared/regex-constants'
 import { resolveClientOutDir, resolveDistRootFromClientOutDir } from '@/shared/utils/dist-paths'
 import { clearFileResolverCache, resolveImportToFilePath } from '@/shared/utils/file-resolver'
@@ -686,6 +685,7 @@ async function loadNamedVirtualModule(
   ctx: {
     buildMdxRegistryModule: () => string
     resolveProjectRoot: () => string
+    viteRoot: string
     resolvedAlias: Readonly<Record<string, string>>
     moduleAnalysisCache: ModuleAnalysisCache
     getKnownClientComponentPaths: () => ReadonlySet<string>
@@ -702,6 +702,7 @@ async function loadNamedVirtualModule(
   if (id === 'virtual:rari-entry-client.ts') {
     return buildVirtualEntryClientModule(
       ctx.resolveProjectRoot(),
+      ctx.viteRoot,
       ctx.resolvedAlias,
       ctx.moduleAnalysisCache,
       ctx.getKnownClientComponentPaths,
@@ -947,9 +948,11 @@ function detectClientComponentExportMeta(
 function buildLazyLoaderEntry(
   componentPath: string,
   projectRoot: string,
+  viteRoot: string,
   moduleAnalysisCache: ModuleAnalysisCache,
 ): string {
   const relativePath = toPosixPath(path.relative(projectRoot, componentPath))
+  const viteRelativePath = toPosixPath(path.relative(viteRoot, componentPath))
   const componentId = relativePath.replace(TSX_EXT_REGEX, '')
   const registrationPath =
     relativePath.startsWith('..') || path.isAbsolute(relativePath)
@@ -960,11 +963,10 @@ function buildLazyLoaderEntry(
     moduleAnalysisCache,
   )
 
-  const normalizedPath = toPosixPath(registrationPath)
   const importPath =
-    normalizedPath.startsWith('/') || WINDOWS_PATH_REGEX.test(normalizedPath)
-      ? normalizedPath
-      : `/${normalizedPath}`
+    viteRelativePath.startsWith('..') || path.isAbsolute(viteRelativePath)
+      ? toPosixPath(componentPath)
+      : `/${viteRelativePath}`
 
   return `  "${registrationPath}": {
     id: "${componentId}",
@@ -1015,6 +1017,7 @@ globalThis['~clientComponents'] = globalThis['~clientComponents'] || {};
 
 async function buildVirtualEntryClientModule(
   projectRoot: string,
+  viteRoot: string,
   resolvedAlias: Readonly<Record<string, string>>,
   moduleAnalysisCache: ModuleAnalysisCache,
   getKnownClientComponentPaths: () => ReadonlySet<string>,
@@ -1041,7 +1044,9 @@ async function buildVirtualEntryClientModule(
   })
 
   const lazyLoaderRegistry = clientComponentsArray
-    .map(componentPath => buildLazyLoaderEntry(componentPath, projectRoot, moduleAnalysisCache))
+    .map(componentPath =>
+      buildLazyLoaderEntry(componentPath, projectRoot, viteRoot, moduleAnalysisCache),
+    )
     .join(',\n')
 
   const external = buildExternalClientRegistrations(externalClientComponents)
@@ -2596,6 +2601,7 @@ ${clientTransformedCode}`
           options.projectRoot != null && options.projectRoot !== ''
             ? options.projectRoot
             : process.cwd(),
+        viteRoot: this.environment.config.root,
         resolvedAlias,
         moduleAnalysisCache,
         getKnownClientComponentPaths,
