@@ -459,8 +459,9 @@ fn get_resource_usage() -> [f64; 16] {
     // SAFETY: getrusage returned 0, so rusage is initialized.
     let r = unsafe { rusage.assume_init() };
 
+    #[allow(clippy::cast_lossless, reason = "suseconds_t is i32 on macOS and i64 on Linux")]
     let micros =
-        |tv: libc::timeval| -> f64 { (tv.tv_sec as f64) * 1_000_000.0 + f64::from(tv.tv_usec) };
+        |tv: libc::timeval| -> f64 { (tv.tv_sec as f64) * 1_000_000.0 + tv.tv_usec as f64 };
     let max_rss = max_rss_in_kb(r.ru_maxrss);
 
     [
@@ -614,7 +615,7 @@ pub mod cgroup {
         let mut cgroup_version = CgroupVersion::None;
 
         for line in self_cgroup_content.lines() {
-            let split = line.split(":").collect::<Vec<_>>();
+            let split = line.split(':').collect::<Vec<_>>();
 
             match &split[..] {
                 // cgroup v1 memory controller — takes priority, break immediately
@@ -678,7 +679,7 @@ pub mod cgroup {
 
         #[test]
         fn test_parse_self_cgroup_hybrid() {
-            let self_cgroup = r#"12:rdma:/
+            let self_cgroup = r"12:rdma:/
 11:blkio:/user.slice
 10:devices:/user.slice
 9:cpu,cpuacct:/user.slice
@@ -691,7 +692,7 @@ pub mod cgroup {
 2:cpuset:/
 1:name=systemd:/user.slice/user-1000.slice/session-3.scope
 0::/user.slice/user-1000.slice/session-3.scope
-"#;
+";
             let cgroup_version = parse_self_cgroup(self_cgroup);
             assert!(matches!(
               cgroup_version,
@@ -701,7 +702,7 @@ pub mod cgroup {
 
         #[test]
         fn test_parse_self_cgroup_v1() {
-            let self_cgroup = r#"11:hugetlb:/
+            let self_cgroup = r"11:hugetlb:/
 10:pids:/user.slice/user-1000.slice
 9:perf_event:/
 8:devices:/user.slice
@@ -712,7 +713,7 @@ pub mod cgroup {
 3:cpu,cpuacct:/
 2:freezer:/
 1:name=systemd:/user.slice/user-1000.slice/session-2.scope
-"#;
+";
             let cgroup_version = parse_self_cgroup(self_cgroup);
             assert!(matches!(
               cgroup_version,
