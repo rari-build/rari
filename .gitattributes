@@ -1,2 +1,3 @@
+crates/rari_node/polyfills/** linguist-vendored=true
 packages/font/src/google-families.json linguist-generated=true
 packages/rari/src/vite/transform/react-refresh-runtime.ts linguist-vendored=true

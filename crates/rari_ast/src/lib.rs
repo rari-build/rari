@@ -19,12 +19,16 @@ mod cjs_parse;
 #[cfg(feature = "emit")]
 mod emit;
 mod exports;
+#[cfg(feature = "lex")]
+mod lexing;
 mod parsed_source;
 mod parsing;
 mod source_range;
 mod str_ext;
 #[cfg(feature = "transpiling")]
 mod transpiling;
+#[cfg(feature = "type_strip")]
+mod type_strip;
 mod types;
 
 #[cfg(feature = "cjs")]
@@ -33,12 +37,16 @@ pub use deno_media_type::*;
 #[cfg(feature = "emit")]
 pub use emit::*;
 pub use exports::*;
+#[cfg(feature = "lex")]
+pub use lexing::*;
 pub use parsed_source::*;
 pub use parsing::*;
 pub use source_range::*;
 pub use str_ext::*;
 #[cfg(feature = "transpiling")]
 pub use transpiling::*;
+#[cfg(feature = "type_strip")]
+pub use type_strip::*;
 pub use types::*;
 
 pub type ModuleSpecifier = url::Url;

@@ -1,0 +1,95 @@
+[package]
+name = "rari_node"
+edition = { workspace = true }
+authors = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+publish = false
+build = "build.rs"
+
+[features]
+sync_fs = ["deno_fs/sync_fs", "deno_package_json/sync", "node_resolver/sync"]
+
+[dependencies]
+base64 = { workspace = true }
+boxed_error = "0.2.3"
+brotli = { workspace = true }
+bytes = "1.12.2"
+deno_core = { workspace = true }
+deno_dotenv = "0.29.0"
+deno_error = { workspace = true }
+deno_fs = { workspace = true }
+deno_inspector_server = "0.34.0"
+deno_io = { workspace = true }
+deno_native_certs = "0.3.1"
+deno_net = { workspace = true }
+deno_node_crypto = { workspace = true }
+deno_os = { workspace = true }
+deno_package_json = { workspace = true }
+deno_path_util = { workspace = true }
+deno_permissions = { workspace = true }
+deno_process = { workspace = true }
+deno_resolver = { workspace = true }
+deno_tls = { workspace = true }
+hdrhistogram = "7.6.0"
+idna = "1.1.0"
+ipnet = "2.12.3"
+libc = { workspace = true }
+libnghttp2 = "1.68.0"
+libz-sys = { version = "1.1.33", default-features = false }
+log = { version = "0.4.35", features = ["kv"] }
+node_resolver = { workspace = true }
+node_shim = "0.35.0"
+rand = "0.10.4"
+rari_ast = { workspace = true, features = ["lex", "transpiling", "type_strip"] }
+rustls-tokio-stream = { workspace = true }
+rustls-webpki = "0.103.17"
+serde = { workspace = true }
+smallvec = { workspace = true }
+socket2 = { version = "0.6.5", features = ["all"] }
+sys_traits = { workspace = true, features = ["real", "winapi", "libc"] }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
+tokio-eld = "0.3"
+url = { workspace = true, features = ["serde", "expose_internals"] }
+webpki-root-certs = "1.0.12"
+zstd = "0.14.5"
+
+[build-dependencies]
+cc = "1"
+
+[target.'cfg(unix)'.dependencies]
+errno = "0.3.15"
+nix = { workspace = true, features = ["user"] }
+
+[target.'cfg(windows)'.dependencies]
+deno_subprocess_windows = "0.55.0"
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Media",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_System_WindowsProgramming",
+  "Wdk",
+  "Wdk_System",
+  "Wdk_System_SystemInformation",
+  "Win32_Security",
+  "Win32_System_Pipes",
+  "Wdk_Storage_FileSystem",
+  "Win32_System_Registry",
+  "Win32_System_Kernel",
+  "Win32_System_Threading",
+  "Win32_UI",
+  "Win32_UI_Shell",
+  "Win32_Networking_WinSock",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_System_Console",
+  "Win32_System_ProcessStatus",
+  "Win32_System_SystemInformation",
+] }
+
+[package.metadata.cargo-machete]
+ignored = ["rustls-webpki"]
+
+[lints]
+workspace = true

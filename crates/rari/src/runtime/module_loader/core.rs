@@ -17,12 +17,12 @@ use deno_core::{
     ModuleSource, ModuleSourceCode, ModuleSpecifier, ModuleType, ResolutionKind, resolve_import,
 };
 use deno_error::JsErrorBox;
-use deno_node::NodeResolver;
 use deno_resolver::npm::DenoInNpmPackageChecker;
 use node_resolver::{
     NodeResolution, NodeResolutionKind, ResolutionMode, errors::NodeResolveErrorKind,
 };
 use rari_ast::MediaType;
+use rari_node::NodeResolver;
 use sys_traits::impls::RealSys;
 
 use super::{

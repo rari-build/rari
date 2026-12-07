@@ -22,7 +22,7 @@ pub fn substitute_version_placeholders_in_source(source: &str) -> String {
         return source.to_string();
     }
 
-    let result: Cow<str> = source.cow_replace(NODE_VERSION_TOKEN, deno_node::NODE_VERSION);
+    let result: Cow<str> = source.cow_replace(NODE_VERSION_TOKEN, rari_node::NODE_VERSION);
 
     if result.contains(V8_VERSION_TOKEN) {
         return result.cow_replace(V8_VERSION_TOKEN, VERSION_STRING).into_owned();

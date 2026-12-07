@@ -279,6 +279,26 @@ prepare-binaries:
 prepare-binaries-dev:
     cargo run --manifest-path tools/prepare-binaries/Cargo.toml -- --dev
 
+# Sync rari_node's Node polyfills from denoland/deno at a pinned revision
+# (defaults to crates/rari_node/DENO_REV; bump it together with the forked ops)
+sync-node-polyfills rev="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    REV_FILE=crates/rari_node/DENO_REV
+    REV="{{rev}}"
+    if [ -z "$REV" ]; then REV=$(cat "$REV_FILE"); fi
+    TMP=$(mktemp -d)
+    trap 'rm -rf "$TMP"' EXIT
+    git -C "$TMP" init -q
+    git -C "$TMP" remote add origin https://github.com/denoland/deno.git
+    git -C "$TMP" sparse-checkout set --no-cone /ext/node/polyfills/
+    git -C "$TMP" fetch -q --depth 1 --filter=blob:none origin "$REV"
+    git -C "$TMP" checkout -q FETCH_HEAD
+    rm -rf crates/rari_node/polyfills
+    cp -R "$TMP/ext/node/polyfills" crates/rari_node/polyfills
+    echo "$REV" > "$REV_FILE"
+    echo "Synced crates/rari_node/polyfills to denoland/deno@$REV"
+
 # Bundle React CJS into ESM for rari's V8 runtime (emits .js into the rari crate)
 bundle-react-esm: _ensure-node-deps
     pnpm --filter @rari/bundle-react-esm bundle

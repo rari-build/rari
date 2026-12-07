@@ -11,12 +11,11 @@ readme = { workspace = true }
 keywords = { workspace = true }
 categories = { workspace = true }
 
-[lib]
-crate-type = ["rlib"]
-
 [dependencies]
 # === rari Crates ===
 rari_ast = { workspace = true, features = ["transpiling", "cjs"] }
+rari_napi = { workspace = true }
+rari_node = { workspace = true }
 rari_runtime = { workspace = true }
 
 # === Core Runtime Dependencies ===
@@ -49,14 +48,10 @@ deno_signals = { workspace = true }
 deno_telemetry = { workspace = true }
 
 # === Node.js Integration ===
-deno_node = { workspace = true }
 deno_node_crypto = { workspace = true }
 deno_node_sqlite = { workspace = true }
 deno_resolver = { workspace = true }
 node_resolver = { workspace = true }
-
-# === FFI & NAPI ===
-deno_napi = { workspace = true }
 
 # === Deno Tooling ===
 deno_package_json = { workspace = true }
@@ -142,7 +137,7 @@ cow-utils = { workspace = true }
 dashmap = "6.2.1"
 lru = "0.19.2"
 parking_lot = { workspace = true }
-redis = { version = "1.8.3", default-features = false, features = ["tokio-comp"] }
+redis = { version = "1.8.4", default-features = false, features = ["tokio-comp"] }
 redb = "5.0.1"
 regex = { workspace = true }
 rustc-hash = { workspace = true }

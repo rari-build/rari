@@ -1,0 +1,46 @@
+[package]
+name = "rari_napi"
+edition = { workspace = true }
+authors = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+publish = false
+build = "build.rs"
+links = "rari_napi"
+
+[dependencies]
+deno_core = { workspace = true }
+deno_error = { workspace = true }
+deno_permissions = { workspace = true }
+denort_helper = "0.58.0"
+libc = { workspace = true }
+libloading = "0.9.1"
+libuv-sys-lite = { version = "=1.48.4", features = ["dyn-symbols"] }
+log = { version = "0.4.35", features = ["kv"] }
+napi_sym = "0.190.0"
+object = { version = "0.41.0", default-features = false, features = ["read_core", "pe"] }
+rari_node = { workspace = true }
+thiserror = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Media",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_System_WindowsProgramming",
+  "Wdk",
+  "Wdk_System",
+  "Wdk_System_SystemInformation",
+  "Win32_Security",
+  "Win32_System_Pipes",
+  "Wdk_Storage_FileSystem",
+  "Win32_System_Registry",
+  "Win32_System_Kernel",
+  "Win32_System_Threading",
+  "Win32_UI",
+  "Win32_UI_Shell",
+] }
+
+[lints]
+workspace = true

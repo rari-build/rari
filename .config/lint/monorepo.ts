@@ -4,6 +4,7 @@ import type { OxlintConfig } from 'vite-plus/lint'
 import { fmt as rariFmt, lint as rariLint } from '../../packages/lint/src/vite'
 
 export const monorepoIgnorePatterns: string[] = [
+  'crates/rari_node/polyfills/**',
   'packages/*/bin',
   'packages/rari-*/',
   'packages/use-cache-*/',
