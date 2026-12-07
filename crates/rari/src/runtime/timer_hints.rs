@@ -141,7 +141,10 @@ mod windows_wakeup {
                         SetWaitableTimer(self.timer, &raw const due_time, 0, None, ptr::null(), 0)
                     };
                     if armed == 0 {
-                        return false;
+                        let millis =
+                            timeout.as_micros().div_ceil(1000).clamp(1, u128::from(INFINITE - 1));
+                        let millis = u32::try_from(millis).unwrap_or(INFINITE - 1);
+                        return unsafe { WaitForSingleObject(self.event, millis) } != WAIT_FAILED;
                     }
                     let handles = [self.event, self.timer];
                     unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) }
