@@ -1,5 +1,6 @@
 import type { ElementType, ReactElement, ReactNode } from 'react'
-import { mergeFlightRefresh, unwrapFulfilledFlightNode } from '@rari/runtime/flight/merge-refresh'
+import { mergeFlightRefresh } from '@rari/runtime/flight/merge-refresh'
+import { unwrapFulfilledFlightNode } from '@rari/runtime/flight/react-helpers'
 import { createElement, Fragment, isValidElement, Suspense } from 'react'
 import { describe, expect, it } from 'vite-plus/test'
 import { fulfilledFlightNode } from '../../helpers/flight-thenable'

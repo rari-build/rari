@@ -28,7 +28,7 @@ async function resolveFeedExport(defaultExport: unknown): Promise<Feed> {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion dynamic feed module default export
     const feedExport = defaultExport as () => Feed | Promise<Feed>
     const feedResult = feedExport()
-    const resolved = feedResult instanceof Promise ? await feedResult : feedResult
+    const resolved = await feedResult
     if (!isFeed(resolved)) throw new Error('Feed default export must resolve to a feed object')
 
     return resolved

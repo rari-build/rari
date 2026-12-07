@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { FlightContent } from './react-helpers'
 import { createElement, Fragment, isValidElement } from 'react'
+import { isFlightThenable } from '@/shared/utils/type-guards'
 
 function isRenderableFlightItem(item: unknown): boolean {
   return (
@@ -24,4 +25,15 @@ export function normalizeFlightContent(content: FlightContent): FlightContent {
 
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion non-renderable flight arrays are returned unchanged
   return content as FlightContent
+}
+
+export async function resolveFlightContent(content: FlightContent): Promise<ReactNode> {
+  let current: FlightContent = normalizeFlightContent(content)
+  for (let i = 0; i < 10 && isFlightThenable<ReactNode>(current); i += 1) {
+    current = normalizeFlightContent(await current)
+  }
+  if (isFlightThenable<ReactNode>(current)) {
+    throw new Error('[rari] Flight content did not resolve to a React node')
+  }
+  return current
 }

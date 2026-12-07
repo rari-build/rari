@@ -27,12 +27,6 @@ export function registerNavigate(
   }
 
   navigateFunction = fn
-
-  window.dispatchEvent(
-    new CustomEvent('rari:register-navigate', {
-      detail: { navigate: fn },
-    }),
-  )
 }
 
 export function deregisterNavigate(): void {
@@ -42,8 +36,6 @@ export function deregisterNavigate(): void {
   }
 
   navigateFunction = null
-
-  window.dispatchEvent(new CustomEvent('rari:deregister-navigate'))
 }
 
 export async function navigate(href: string, options?: NavigationOptions): Promise<void> {

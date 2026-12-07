@@ -7,6 +7,9 @@ export type FlightContent = ReactNode | ReactPromise<ReactNode>
 const REACT_SUSPENSE_TYPE = Symbol.for('react.suspense')
 const REACT_LAZY_TYPE = Symbol.for('react.lazy')
 
+export const LAYOUT_REUSE_ELEMENT = 'rari-layout-reuse'
+export const LAYOUT_PATH_PROP = 'data-rari-layout-path'
+
 export function isDocumentRoot(node: ReactNode): node is ReactElement {
   return isValidElement(node) && (node.type === 'html' || node.type === 'HTML')
 }
@@ -14,13 +17,30 @@ export function isDocumentRoot(node: ReactNode): node is ReactElement {
 export function childList(children: ReactNode): ReactNode[] {
   if (children == null || children === false || children === true) return []
   if (!Array.isArray(children)) return [children]
-  const out: ReactNode[] = []
-  for (let index = 0; index < children.length; index += 1) {
-    const child: unknown = children[index]
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    out.push(child as ReactNode)
-  }
-  return out
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return [...(children as readonly ReactNode[])]
+}
+
+export function elementChildren(element: ReactElement): ReactNode {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return (element.props as { children?: ReactNode }).children
+}
+
+export function propsWithoutChildren(props: unknown): Record<string, unknown> {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  const next: Record<string, unknown> = { ...(props as Record<string, unknown>) }
+  delete next.children
+  return next
+}
+
+export function isLayoutReuseMarker(element: ReactElement): boolean {
+  return element.type === LAYOUT_REUSE_ELEMENT
+}
+
+export function layoutPathOf(element: ReactElement): string | undefined {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  const path = (element.props as Record<string, unknown>)[LAYOUT_PATH_PROP]
+  return typeof path === 'string' && path !== '' ? path : undefined
 }
 
 export function isSuspenseElement(element: ReactElement): boolean {
@@ -35,17 +55,8 @@ function isErrorBoundaryWrapper(element: ReactElement): boolean {
   return isRecord(element.props) && 'errorComponentId' in (element.props as object)
 }
 
-function isLayoutReuseElement(element: ReactElement): boolean {
-  return element.type === 'rari-layout-reuse'
-}
-
-function elementChildren(element: ReactElement): ReactNode {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return (element.props as { children?: ReactNode }).children
-}
-
 function shouldUnwrapThrough(element: ReactElement): boolean {
-  if (isLayoutReuseElement(element) || isErrorBoundaryWrapper(element)) return true
+  if (isLayoutReuseMarker(element) || isErrorBoundaryWrapper(element)) return true
   if (isSuspenseElement(element)) return false
   if (typeof element.type === 'string') return false
   return true
@@ -212,4 +223,35 @@ function isPendingFlightThenable(value: unknown): boolean {
   if (!isRecord(value)) return true
   if (isSettledFlightStatus(value.status)) return false
   return true
+}
+
+export function fulfilledFlightValue(content: unknown): unknown {
+  if (!isRecord(content) || content.status !== 'fulfilled') return undefined
+  return content.value
+}
+
+function fulfilledThenableValue(value: unknown): unknown {
+  if (!isRecord(value)) return undefined
+  if (value.status === 'fulfilled') return value.value
+  if (isRecord(value._payload) && value._payload.status === 'fulfilled') return value._payload.value
+  return undefined
+}
+
+export function unwrapFulfilledFlightNode(node: FlightContent): ReactNode {
+  let current: unknown = node
+  for (let depth = 0; depth < 10; depth += 1) {
+    if (!isFlightThenable(current) && (!isRecord(current) || !isRecord(current._payload))) {
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+      return current as ReactNode
+    }
+    const fulfilled = fulfilledThenableValue(current)
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    if (fulfilled === undefined) return current as ReactNode
+    if (fulfilled == null || fulfilled === false || fulfilled === true) {
+      return fulfilled
+    }
+    current = fulfilled
+  }
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return current as ReactNode
 }

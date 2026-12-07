@@ -3,6 +3,8 @@ import {
   createTemporaryReferenceSet,
   encodeReply,
 } from 'virtual:react-flight-client'
+import { RARI_EVENTS } from '@/shared/rari-events'
+import { emitRariEvent } from '@/shared/router-bus'
 import { serializeRouterState } from '../flight/route-cache'
 import { markActionRevalidation, scheduleActionFlightRefresh } from './flight-refresh'
 
@@ -32,7 +34,7 @@ function applyRedirect(redirect: string, response: Response) {
     }
 
     markActionRevalidation(response)
-    window.dispatchEvent(new CustomEvent('rari:rsc-invalidate'))
+    emitRariEvent(RARI_EVENTS.rscInvalidate)
   } catch {
     // Ignore malformed redirect targets.
   }
@@ -41,12 +43,14 @@ function applyRedirect(redirect: string, response: Response) {
 export async function callServer(id: string, args: readonly unknown[]): Promise<unknown> {
   const temporaryReferences = createTemporaryReferenceSet()
   const encoded = await encodeReply(args, { temporaryReferences })
-  const { headers, body } = buildActionRequestBody(encoded)
-  headers.Accept = 'text/x-component'
-  headers['rsc-action-id'] = id
-  headers['rari-router-state'] = serializeRouterState()
+  const headers: Record<string, string> = {
+    'Accept': 'text/x-component',
+    'rsc-action-id': id,
+    'rari-router-state': serializeRouterState(),
+  }
+  if (typeof encoded === 'string') headers['Content-Type'] = 'text/plain;charset=UTF-8'
 
-  const response = await fetchActionResponse(headers, body)
+  const response = await fetch(actionPostUrl(), { method: 'POST', headers, body: encoded })
 
   const redirectResult = tryActionRedirect(response)
   if (redirectResult != null) return redirectResult
@@ -58,32 +62,11 @@ export async function callServer(id: string, args: readonly unknown[]): Promise<
     temporaryReferences,
   })
 
-  const actionResult: unknown = flightResponse.a
-  const resolvedActionResult: unknown =
-    actionResult instanceof Promise ? await actionResult : actionResult
+  const resolvedActionResult: unknown = await flightResponse.a
 
   scheduleActionFlightRefresh(response, flightResponse, resolvedActionResult)
 
   return resolvedActionResult
-}
-
-function buildActionRequestBody(encoded: string | FormData): {
-  headers: Record<string, string>
-  body: BodyInit
-} {
-  const headers: Record<string, string> = {}
-  if (typeof encoded === 'string') {
-    headers['Content-Type'] = 'text/plain;charset=UTF-8'
-    return { headers, body: encoded }
-  }
-  return { headers, body: encoded }
-}
-
-async function fetchActionResponse(
-  headers: Readonly<Record<string, string>>,
-  body: BodyInit,
-): Promise<Response> {
-  return fetch(actionPostUrl(), { method: 'POST', headers, body })
 }
 
 function tryActionRedirect(response: Response): { redirect: string } | null {

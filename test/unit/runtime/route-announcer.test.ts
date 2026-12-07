@@ -1,3 +1,5 @@
+import { RARI_EVENTS } from '@rari/shared/rari-events'
+import { emitRariEvent } from '@rari/shared/router-bus'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import {
   getRouteAnnouncement,
@@ -35,7 +37,6 @@ function createFakeElement(): FakeElement {
 
 function createFakeDom(options: Readonly<{ title?: string; h1?: string; pathname?: string }> = {}) {
   const elements = new Map<string, FakeElement>()
-  const listeners = new Map<string, Array<(event: Event) => void>>()
   const frames: Array<() => void> = []
 
   const document = {
@@ -54,9 +55,7 @@ function createFakeDom(options: Readonly<{ title?: string; h1?: string; pathname
 
   const window = {
     location: { pathname: options.pathname ?? '/' },
-    addEventListener: (type: string, listener: (event: Event) => void) => {
-      listeners.set(type, [...(listeners.get(type) ?? []), listener])
-    },
+    dispatchEvent: () => true,
   }
 
   vi.stubGlobal('document', document)
@@ -69,9 +68,8 @@ function createFakeDom(options: Readonly<{ title?: string; h1?: string; pathname
   return {
     document,
     announcer: () => elements.get('__rari-route-announcer'),
-    dispatch: (type: string, detail: unknown = { navigationId: 1 }) => {
-      const event = new CustomEvent(type, { detail })
-      for (const listener of listeners.get(type) ?? []) listener(event)
+    commit: (detail: unknown = { navigationId: 1 }) => {
+      emitRariEvent(RARI_EVENTS.navigateCommitted, detail)
     },
     flushFrames: () => {
       for (const callback of frames.splice(0)) callback()
@@ -80,17 +78,20 @@ function createFakeDom(options: Readonly<{ title?: string; h1?: string; pathname
 }
 
 describe('route announcer', () => {
+  let uninstall = () => {}
+
   beforeEach(() => {
     vi.unstubAllGlobals()
   })
 
   afterEach(() => {
+    uninstall()
     vi.unstubAllGlobals()
   })
 
   it('creates a polite, atomic, visually hidden live region on install', () => {
     const dom = createFakeDom()
-    installRouteAnnouncer()
+    uninstall = installRouteAnnouncer()
 
     const announcer = dom.announcer()
     expect(announcer?.attributes['aria-live']).toBe('polite')
@@ -101,10 +102,10 @@ describe('route announcer', () => {
 
   it('announces the new page title on the next frame after a committed navigation', () => {
     const dom = createFakeDom({ title: 'Home' })
-    installRouteAnnouncer()
+    uninstall = installRouteAnnouncer()
 
     dom.document.title = 'About'
-    dom.dispatch('rari:navigate-committed')
+    dom.commit()
     expect(dom.announcer()?.textContent).toBe('')
 
     dom.flushFrames()
@@ -113,11 +114,11 @@ describe('route announcer', () => {
 
   it('clears before each deferred announcement so a repeated title is re-announced', () => {
     const dom = createFakeDom({ title: 'Docs' })
-    installRouteAnnouncer()
+    uninstall = installRouteAnnouncer()
 
-    dom.dispatch('rari:navigate-committed', { navigationId: 1 })
+    dom.commit({ navigationId: 1 })
     dom.flushFrames()
-    dom.dispatch('rari:navigate-committed', { navigationId: 2 })
+    dom.commit({ navigationId: 2 })
     expect(dom.announcer()?.textContent).toBe('')
     dom.flushFrames()
 
@@ -126,9 +127,9 @@ describe('route announcer', () => {
 
   it('does not announce a hard navigation, since the outgoing title would be read', () => {
     const dom = createFakeDom({ title: 'Old page' })
-    installRouteAnnouncer()
+    uninstall = installRouteAnnouncer()
 
-    dom.dispatch('rari:navigate-committed', { navigationId: 1, hardNavigation: true })
+    dom.commit({ navigationId: 1, hardNavigation: true })
     dom.flushFrames()
 
     expect(dom.announcer()?.writes).toEqual([])

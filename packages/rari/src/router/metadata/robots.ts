@@ -21,7 +21,7 @@ async function resolveRobotsExport(defaultExport: unknown): Promise<Robots> {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion dynamic robots module default export
     const robotsExport = defaultExport as () => Robots | Promise<Robots>
     const robotsResult = robotsExport()
-    const resolved = robotsResult instanceof Promise ? await robotsResult : robotsResult
+    const resolved = await robotsResult
     if (!isRobots(resolved))
       throw new Error('Robots default export must resolve to a robots object')
 

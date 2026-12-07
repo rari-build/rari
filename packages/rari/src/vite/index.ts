@@ -587,12 +587,18 @@ import { callServer as rariCallServer } from 'rari/runtime/call-server';
 
 const module = { exports: {} };
 const exports = module.exports;
-(function(module, exports, require) {
+(function(module, exports, require, __webpack_require__, __webpack_chunk_load__, __webpack_get_script_filename__) {
 ${embeddedSource}
 })(module, module.exports, function require(id) {
   if (id === 'react') return React;
   if (id === 'react-dom') return ReactDOM;
   throw new Error('Cannot require "' + id + '" from react-server-dom-webpack client bundle');
+}, function __webpack_require__(id) {
+  return globalThis.__rari_require__(id);
+}, function __webpack_chunk_load__(chunkId) {
+  return globalThis.__rari_chunk_load__(chunkId);
+}, function __webpack_get_script_filename__(chunkId) {
+  return globalThis.__rari_get_script_filename__(chunkId);
 });
 
 const rariFindSourceMapURL = import.meta.env.DEV
@@ -940,11 +946,15 @@ function detectClientComponentExportMeta(
 
 function buildLazyLoaderEntry(
   componentPath: string,
+  projectRoot: string,
   moduleAnalysisCache: ModuleAnalysisCache,
 ): string {
-  const relativePath = toPosixPath(path.relative(process.cwd(), componentPath))
+  const relativePath = toPosixPath(path.relative(projectRoot, componentPath))
   const componentId = relativePath.replace(TSX_EXT_REGEX, '')
-  const registrationPath = relativePath.startsWith('..') ? toPosixPath(componentPath) : relativePath
+  const registrationPath =
+    relativePath.startsWith('..') || path.isAbsolute(relativePath)
+      ? toPosixPath(componentPath)
+      : relativePath
   const { exportName, displayName } = detectClientComponentExportMeta(
     componentPath,
     moduleAnalysisCache,
@@ -995,9 +1005,7 @@ globalThis['~clientComponents'] = globalThis['~clientComponents'] || {};
   };
   globalThis['~clientComponents']["${fullId}"] = entry;
   globalThis['~clientComponents']["${ext.path}"] = entry;
-}
-globalThis['~clientComponentPaths'] = globalThis['~clientComponentPaths'] || {};
-globalThis['~clientComponentPaths']["${ext.path}"] = "${exportName}";`
+}`
       }),
     )
     .join('\n')
@@ -1033,7 +1041,7 @@ async function buildVirtualEntryClientModule(
   })
 
   const lazyLoaderRegistry = clientComponentsArray
-    .map(componentPath => buildLazyLoaderEntry(componentPath, moduleAnalysisCache))
+    .map(componentPath => buildLazyLoaderEntry(componentPath, projectRoot, moduleAnalysisCache))
     .join(',\n')
 
   const external = buildExternalClientRegistrations(externalClientComponents)
@@ -1048,7 +1056,6 @@ for (const [path, config] of Object.entries(lazyComponentRegistry)) {
   globalThis['~clientComponents'][config.id] = config;
   const fullId = path + '#' + config.exportName;
   globalThis['~clientComponents'][fullId] = config;
-  globalThis['~clientComponentPaths'][path] = config.id;
 }
 `
 
@@ -2703,44 +2710,6 @@ ${clientTransformedCode}`
     mdx: options.mdx,
   })
 
-  const webpackRequirePatchPlugin: Plugin = {
-    name: 'rari:patch-react-server-dom-webpack',
-    transform(code) {
-      if (
-        !code.includes('__webpack_require__') &&
-        !code.includes('__webpack_chunk_load__') &&
-        !code.includes('__webpack_get_script_filename__')
-      )
-        return null
-
-      let modifiedCode = code
-
-      if (modifiedCode.includes('__webpack_chunk_load__'))
-        modifiedCode = modifiedCode.replaceAll('__webpack_chunk_load__', '__rari_chunk_load__')
-
-      if (modifiedCode.includes('__webpack_get_script_filename__'))
-        modifiedCode = modifiedCode.replaceAll(
-          '__webpack_get_script_filename__',
-          '__rari_get_script_filename__',
-        )
-
-      if (modifiedCode.includes('__webpack_require__.u'))
-        modifiedCode = modifiedCode.replaceAll('__webpack_require__.u', '({}).u')
-
-      if (modifiedCode.includes('__webpack_require__'))
-        modifiedCode = modifiedCode.replaceAll('__webpack_require__', '__rari_rsc_require__')
-
-      if (modifiedCode !== code) {
-        return {
-          code: modifiedCode,
-          map: null,
-        }
-      }
-
-      return null
-    },
-  }
-
   const plugins: Plugin[] = [...createReactRefreshPlugins()]
 
   if (options.compiler != null && options.compiler !== false)
@@ -2755,7 +2724,6 @@ ${clientTransformedCode}`
     createStaticImagePlugin(),
     createMovedFontImportGuard(),
     ...(fontPlugin ? [fontPlugin] : []),
-    webpackRequirePatchPlugin,
     serverBuildPlugin,
     createFindSourceMapURLPlugin(projectRoot),
   )

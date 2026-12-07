@@ -19,9 +19,10 @@ import {
 import { createFromFetch, createFromReadableStream } from 'virtual:react-flight-client'
 import { syncNavigationTransitionFromWindow } from '@/router/navigation/navigation-transition-store'
 import { captureIndexedFormData, restoreIndexedFormData } from '@/shared/form-state'
+import { RARI_EVENTS } from '@/shared/rari-events'
+import { emitRariEvent, onRariEvent } from '@/shared/router-bus'
 import {
   errorMessage,
-  getCustomEventDetail,
   isAbortError,
   isError,
   isFlightThenable,
@@ -38,11 +39,16 @@ import {
   routeLocationFromPendingHistory,
 } from './commit-navigation-payload'
 import { FlightDocument } from './layout-router'
-import { isLayoutReuseMarker } from './merge-refresh'
-import { normalizeFlightContent } from './normalize-flight-content'
+import { normalizeFlightContent, resolveFlightContent } from './normalize-flight-content'
 import { PendingLoadingLeafContext } from './pending-loading'
 import { resolvePendingScrollToTop } from './pending-scroll'
-import { flightTreeMaySuspend, isDocumentRoot, leafHasLoadingFallback } from './react-helpers'
+import {
+  flightTreeMaySuspend,
+  fulfilledFlightValue,
+  isDocumentRoot,
+  isLayoutReuseMarker,
+  leafHasLoadingFallback,
+} from './react-helpers'
 import { resolvePreviousDocument } from './resolve-previous-document'
 import { containsLayoutSlot, currentRouteLocation, flightRouteCache } from './route-cache'
 
@@ -179,8 +185,8 @@ function isNavigationStartDetail(detail: unknown): detail is {
 
 function peekFulfilledFlightContent(content: FlightContent): ReactNode | undefined {
   if (!isFlightThenable<ReactNode>(content)) return content
-  if (!isRecord(content) || content.status !== 'fulfilled') return undefined
-  return isReactNode(content.value) ? content.value : undefined
+  const value = fulfilledFlightValue(content)
+  return isReactNode(value) ? value : undefined
 }
 
 function isMergeableFlightRoot(node: ReactNode): boolean {
@@ -208,16 +214,12 @@ function emitNavigateError(
   error: Error,
 ): void {
   console.error('[rari] AppRouter: Navigation failed:', error)
-  window.dispatchEvent(
-    new CustomEvent('rari:navigate-error', {
-      detail: {
-        from: detail.from,
-        to: detail.to,
-        error,
-        navigationId: detail.navigationId,
-      },
-    }),
-  )
+  emitRariEvent(RARI_EVENTS.navigateError, {
+    from: detail.from,
+    to: detail.to,
+    error,
+    navigationId: detail.navigationId,
+  })
 }
 
 function shouldScrollToTopForNavigation(detail: NavigationDetail): boolean {
@@ -249,7 +251,7 @@ async function mergeNavigatedFlightPayload(
   | { readonly kind: 'error'; readonly error: Error }
   | { readonly kind: 'superseded' }
 > {
-  const resolvedElement = await unwrapFlightContent(parsedPayload.element)
+  const resolvedElement = await resolveFlightContent(parsedPayload.element)
   if (currentNavigationId !== navigationId) return { kind: 'superseded' }
   if (!isMergeableFlightRoot(resolvedElement)) {
     return {
@@ -322,17 +324,6 @@ async function mergeNavigatedFlightPayload(
   return { kind: 'payload', payload: softNavPayload }
 }
 
-async function unwrapFlightContent(content: FlightContent): Promise<ReactNode> {
-  let current: FlightContent = normalizeFlightContent(content)
-  for (let i = 0; i < 10 && isFlightThenable<ReactNode>(current); i += 1) {
-    current = normalizeFlightContent(await current)
-  }
-  if (isFlightThenable<ReactNode>(current)) {
-    throw new Error('[rari] AppRouter: Flight content did not resolve to a React node')
-  }
-  return current
-}
-
 // oxlint-disable-next-line sonarjs/cognitive-complexity
 export function AppRouterProvider({
   children,
@@ -396,11 +387,7 @@ export function AppRouterProvider({
           flightRouteCache.evictLeaf(evict.pathname, evict.search)
       }
     }
-    window.dispatchEvent(
-      new CustomEvent('rari:navigate-committed', {
-        detail: { navigationId: pendingNavigationId },
-      }),
-    )
+    emitRariEvent(RARI_EVENTS.navigateCommitted, { navigationId: pendingNavigationId })
   }, [rscPayload, renderKey, committedNavigationId])
 
   useEffect(() => {
@@ -578,7 +565,7 @@ export function AppRouterProvider({
       }
 
       const parsed = parseRscFlightProtocol(rscFlightProtocol)
-      const resolvedElement = await unwrapFlightContent(parsed.element)
+      const resolvedElement = await resolveFlightContent(parsed.element)
       if (!isDocumentRoot(resolvedElement)) {
         throw new Error(
           '[rari] AppRouter: refetched Flight content did not resolve to an <html> document root',
@@ -765,11 +752,10 @@ export function AppRouterProvider({
             detail.pendingHistory?.url != null && detail.pendingHistory.url !== ''
               ? detail.pendingHistory.url
               : detail.to
-          window.dispatchEvent(
-            new CustomEvent('rari:navigate-committed', {
-              detail: { navigationId: detail.navigationId, hardNavigation: true },
-            }),
-          )
+          emitRariEvent(RARI_EVENTS.navigateCommitted, {
+            navigationId: detail.navigationId,
+            hardNavigation: true,
+          })
           window.location.assign(href)
           return null
         }
@@ -844,9 +830,8 @@ export function AppRouterProvider({
       }
     }
 
-    const handleNavigate = async (event: Event) => {
-      const detail = getCustomEventDetail(event, isNavigationDetail)
-      if (!detail) return
+    const handleNavigate = async (detail: unknown) => {
+      if (!isNavigationDetail(detail)) return
       if (detail.navigationId !== currentNavigationIdRef.current) return
 
       scrollPositionRef.current = {
@@ -971,10 +956,10 @@ export function AppRouterProvider({
       }
     }
 
-    const handleActionFlightRefresh = (event: Event) => {
-      const detail = getCustomEventDetail(event, isActionFlightRefreshDetail)
+    const handleActionFlightRefresh = (detail: unknown) => {
       if (
-        detail?.element == null ||
+        !isActionFlightRefreshDetail(detail) ||
+        detail.element == null ||
         (!isReactNode(detail.element) && !isFlightThenable<ReactNode>(detail.element))
       )
         return
@@ -1010,7 +995,7 @@ export function AppRouterProvider({
 
         void (async () => {
           try {
-            const resolvedRefresh = await unwrapFlightContent(refreshElement)
+            const resolvedRefresh = await resolveFlightContent(refreshElement)
             if (refreshGeneration !== actionRefreshGenerationRef.current) return
             const { pathname: currentPath, search: currentSearch } = currentRouteLocation()
             if (`${currentPath}${currentSearch}` !== expectedRoute) return
@@ -1096,9 +1081,8 @@ export function AppRouterProvider({
       }
     }
 
-    const handleNavigationStart = (event: Event) => {
-      const detail = getCustomEventDetail(event, isNavigationStartDetail)
-      if (!detail) return
+    const handleNavigationStart = (detail: unknown) => {
+      if (!isNavigationStartDetail(detail)) return
 
       preloadedModuleIdsRef.current.clear()
       currentNavigationIdRef.current = detail.navigationId
@@ -1108,44 +1092,22 @@ export function AppRouterProvider({
       setPendingLoadingLeaf(null)
     }
 
-    const handleManifestUpdated = async () => {
-      try {
-        const applied = await refetchAndCacheIfCurrent()
-        if (!applied) return
-        setHmrError(null)
-      } catch (error) {
-        console.error('Manifest update error:', errorMessage(error, String(error)))
-        if (consecutiveFailuresRef.current >= MAX_RETRIES) handleFallbackReload()
-      }
-    }
-
-    const onNavigate = (event: Event) => {
-      void handleNavigate(event)
-    }
-    const onAppRouterRerender = () => {
-      void handleAppRouterRerender()
-    }
-    const onRscInvalidate = () => {
-      void handleRscInvalidate()
-    }
-    const onManifestUpdated = () => {
-      void handleManifestUpdated()
-    }
-
-    window.addEventListener('rari:navigation-start', handleNavigationStart)
-    window.addEventListener('rari:navigate', onNavigate)
-    window.addEventListener('rari:app-router-rerender', onAppRouterRerender)
-    window.addEventListener('rari:action-flight-refresh', handleActionFlightRefresh)
-    window.addEventListener('rari:rsc-invalidate', onRscInvalidate)
-    window.addEventListener('rari:app-router-manifest-updated', onManifestUpdated)
+    const unsubscribers = [
+      onRariEvent(RARI_EVENTS.navigationStart, handleNavigationStart),
+      onRariEvent(RARI_EVENTS.navigate, detail => {
+        void handleNavigate(detail)
+      }),
+      onRariEvent(RARI_EVENTS.appRouterRerender, () => {
+        void handleAppRouterRerender()
+      }),
+      onRariEvent(RARI_EVENTS.actionFlightRefresh, handleActionFlightRefresh),
+      onRariEvent(RARI_EVENTS.rscInvalidate, () => {
+        void handleRscInvalidate()
+      }),
+    ]
 
     return () => {
-      window.removeEventListener('rari:navigation-start', handleNavigationStart)
-      window.removeEventListener('rari:navigate', onNavigate)
-      window.removeEventListener('rari:app-router-rerender', onAppRouterRerender)
-      window.removeEventListener('rari:action-flight-refresh', handleActionFlightRefresh)
-      window.removeEventListener('rari:rsc-invalidate', onRscInvalidate)
-      window.removeEventListener('rari:app-router-manifest-updated', onManifestUpdated)
+      for (const unsubscribe of unsubscribers) unsubscribe()
     }
   }, [])
 

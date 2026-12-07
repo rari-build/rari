@@ -1,8 +1,7 @@
 import type { ReactElement, ReactNode } from 'react'
 import type { FlightContent } from './react-helpers'
 import { isFlightThenable } from '@/shared/utils/type-guards'
-import { unwrapFulfilledFlightNode } from './merge-refresh'
-import { isDocumentRoot } from './react-helpers'
+import { isDocumentRoot, unwrapFulfilledFlightNode } from './react-helpers'
 
 export function resolvePreviousDocument(
   previousElement: FlightContent | undefined,

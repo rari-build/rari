@@ -70,8 +70,6 @@ export interface GlobalWithRari {
     markUseCacheDynamic?: () => void
   }
   '~clientComponents'?: Record<string, ComponentInfo>
-  '~clientComponentPaths'?: Record<string, string>
-  '~clientComponentNames'?: Record<string, string>
 }
 
 export type WindowWithRari = Window & GlobalWithRari
@@ -80,8 +78,6 @@ declare global {
   interface GlobalThis {
     '~rari'?: GlobalWithRari['~rari']
     '~clientComponents'?: GlobalWithRari['~clientComponents']
-    '~clientComponentPaths'?: GlobalWithRari['~clientComponentPaths']
-    '~clientComponentNames'?: GlobalWithRari['~clientComponentNames']
     '~rariExecuteProxy'?: (
       request: Readonly<{
         readonly url: string
@@ -100,7 +96,7 @@ declare global {
         body?: string
       }
     }>
-    '__rari_rsc_require__'?: (id: string) => unknown
+    '__rari_require__'?: (id: string) => unknown
     '__rari_client_ready'?: boolean
     '__rari_f'?: ReadonlyArray<0 | string | readonly [2, string]>
     '__rari_chunk_load__'?: (chunkId: string) => Promise<unknown>
@@ -110,7 +106,5 @@ declare global {
   interface Window {
     '~rari'?: GlobalWithRari['~rari']
     '~clientComponents'?: GlobalWithRari['~clientComponents']
-    '~clientComponentPaths'?: GlobalWithRari['~clientComponentPaths']
-    '~clientComponentNames'?: GlobalWithRari['~clientComponentNames']
   }
 }

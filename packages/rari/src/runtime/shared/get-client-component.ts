@@ -3,11 +3,7 @@ import type { ComponentInfo } from './types'
 import { createElement } from 'react'
 import { toPosixPath } from '@/shared/utils/path'
 import { isComponentType, isFunction, isRecord, toError } from '@/shared/utils/type-guards'
-import {
-  getClientComponentNames,
-  getClientComponentPaths,
-  getClientComponents,
-} from './rari-global'
+import { getClientComponents } from './rari-global'
 import './types'
 
 type LazyComponentInfo = ComponentInfo
@@ -15,23 +11,6 @@ type LazyComponentInfo = ComponentInfo
 interface ComponentLookup {
   info: LazyComponentInfo
   exportName?: string
-}
-
-function getPathVariants(path: string): string[] {
-  return path.startsWith('./') ? [path, path.slice(2)] : [path, `./${path}`]
-}
-
-function getLookupPathCandidates(path: string): string[] {
-  const normalized = toPosixPath(path)
-  const candidates = new Set<string>([normalized])
-
-  const srcIndex = normalized.indexOf('/src/')
-  if (srcIndex !== -1) candidates.add(normalized.slice(srcIndex + 1))
-
-  const componentsIndex = normalized.indexOf('/components/')
-  if (componentsIndex !== -1) candidates.add(normalized.slice(componentsIndex + 1))
-
-  return [...candidates]
 }
 
 function resolveExportName(
@@ -44,54 +23,6 @@ function resolveExportName(
   if (registryExportName != null && registryExportName !== '') return registryExportName
 
   return undefined
-}
-
-export function pathsMatch(registryPath: string, candidatePath: string): boolean {
-  const normalizedRegistryPath = toPosixPath(registryPath)
-  const normalizedCandidatePath = toPosixPath(candidatePath)
-
-  if (normalizedRegistryPath === normalizedCandidatePath) return true
-
-  if (
-    normalizedCandidatePath.includes('/') &&
-    normalizedRegistryPath.endsWith(`/${normalizedCandidatePath}`)
-  ) {
-    return true
-  }
-
-  if (
-    normalizedRegistryPath.includes('/') &&
-    normalizedCandidatePath.endsWith(`/${normalizedRegistryPath}`)
-  ) {
-    return true
-  }
-
-  return false
-}
-
-function findComponentInfoByPath(
-  baseId: string,
-  exportName: string | undefined,
-  clientComponents: Readonly<{ readonly [key: string]: LazyComponentInfo }>,
-): ComponentLookup | null {
-  for (const candidateBaseId of getLookupPathCandidates(baseId)) {
-    for (const variant of getPathVariants(candidateBaseId)) {
-      const componentInfo = Object.values(clientComponents).find(info => {
-        if (typeof info.path !== 'string' || info.path === '') return false
-
-        return pathsMatch(info.path, variant)
-      })
-
-      if (componentInfo) {
-        return {
-          info: componentInfo,
-          exportName: resolveExportName(componentInfo, exportName),
-        }
-      }
-    }
-  }
-
-  return null
 }
 
 // oxlint-disable-next-line typescript/promise-function-async
@@ -153,139 +84,25 @@ function getComponentFromInfo(componentInfo: LazyComponentInfo, exportName?: str
   return null
 }
 
-function getIdCandidates(id: string): string[] {
-  const normalizedId = toPosixPath(id)
-  return normalizedId === id ? [normalizedId] : [normalizedId, id]
-}
-
 function findComponentInfo(id: string): ComponentLookup | null {
   const clientComponents = getClientComponents()
-  const clientComponentPaths = getClientComponentPaths()
-  const clientComponentNames = getClientComponentNames()
 
-  const normalizedId = toPosixPath(id)
-  const direct = findDirectComponentInfo(id, clientComponents)
-  if (direct != null) return direct
-
-  const hashIndex = normalizedId.indexOf('#')
-  const baseId = hashIndex === -1 ? normalizedId : normalizedId.slice(0, hashIndex)
-  const exportName = hashIndex === -1 ? undefined : normalizedId.slice(hashIndex + 1)
-
-  const byBase = findComponentInfoByBaseId(id, exportName, clientComponents)
-  if (byBase != null) return byBase
-
-  const byPathOrName = findComponentInfoByPathOrName(
-    id,
-    baseId,
-    exportName,
-    clientComponents,
-    clientComponentPaths,
-    clientComponentNames,
-  )
-  if (byPathOrName != null) return byPathOrName
-
-  return findComponentInfoByPath(baseId, exportName, clientComponents)
-}
-
-function findDirectComponentInfo(
-  id: string,
-  clientComponents: Readonly<Record<string, ComponentInfo>>,
-): ComponentLookup | null {
-  for (const candidateId of getIdCandidates(id)) {
-    if (!(candidateId in clientComponents)) continue
-    const componentInfo = clientComponents[candidateId]
-    const hashIndex = candidateId.indexOf('#')
-    const exportNameFromId = hashIndex === -1 ? undefined : candidateId.slice(hashIndex + 1)
+  if (id in clientComponents) {
+    const hashIndex = id.lastIndexOf('#')
+    const exportName = hashIndex === -1 ? undefined : id.slice(hashIndex + 1)
     return {
-      info: componentInfo,
-      exportName: resolveExportName(componentInfo, exportNameFromId),
+      info: clientComponents[id],
+      exportName: resolveExportName(clientComponents[id], exportName),
     }
   }
-  return null
-}
 
-function findComponentInfoByBaseId(
-  id: string,
-  exportName: string | undefined,
-  clientComponents: Readonly<Record<string, ComponentInfo>>,
-): ComponentLookup | null {
-  for (const candidateId of getIdCandidates(id)) {
-    const candidateHashIndex = candidateId.indexOf('#')
-    const candidateBaseId =
-      candidateHashIndex === -1 ? candidateId : candidateId.slice(0, candidateHashIndex)
-    if (!(candidateBaseId in clientComponents)) continue
-    return {
-      info: clientComponents[candidateBaseId],
-      exportName: resolveExportName(clientComponents[candidateBaseId], exportName),
-    }
-  }
-  return null
-}
-
-function findComponentInfoByPathOrName(
-  id: string,
-  baseId: string,
-  exportName: string | undefined,
-  clientComponents: Readonly<Record<string, ComponentInfo>>,
-  clientComponentPaths: Readonly<Record<string, string>>,
-  clientComponentNames: Readonly<Record<string, string>>,
-): ComponentLookup | null {
-  const candidateBaseIds =
-    toPosixPath(id) !== id
-      ? [baseId, id.includes('#') ? id.slice(0, id.indexOf('#')) : id]
-      : [baseId]
-
-  for (const candidateBaseId of candidateBaseIds) {
-    const byPath = lookupByPathVariants(
-      candidateBaseId,
-      exportName,
-      clientComponents,
-      clientComponentPaths,
-    )
-    if (byPath != null) return byPath
-
-    const byName = lookupByComponentName(
-      candidateBaseId,
-      exportName,
-      clientComponents,
-      clientComponentNames,
-    )
-    if (byName != null) return byName
-  }
-  return null
-}
-
-function lookupByPathVariants(
-  candidateBaseId: string,
-  exportName: string | undefined,
-  clientComponents: Readonly<Record<string, ComponentInfo>>,
-  clientComponentPaths: Readonly<Record<string, string>>,
-): ComponentLookup | null {
-  for (const variant of getPathVariants(candidateBaseId)) {
-    if (!(variant in clientComponentPaths)) continue
-    const componentId = clientComponentPaths[variant]
-    if (componentId !== '' && componentId in clientComponents) {
-      return {
-        info: clientComponents[componentId],
-        exportName: resolveExportName(clientComponents[componentId], exportName),
-      }
-    }
-  }
-  return null
-}
-
-function lookupByComponentName(
-  candidateBaseId: string,
-  exportName: string | undefined,
-  clientComponents: Readonly<Record<string, ComponentInfo>>,
-  clientComponentNames: Readonly<Record<string, string>>,
-): ComponentLookup | null {
-  if (!(candidateBaseId in clientComponentNames)) return null
-  const componentId = clientComponentNames[candidateBaseId]
-  if (componentId === '' || !(componentId in clientComponents)) return null
+  const hashIndex = id.lastIndexOf('#')
+  if (hashIndex === -1) return null
+  const baseId = id.slice(0, hashIndex)
+  if (!(baseId in clientComponents)) return null
   return {
-    info: clientComponents[componentId],
-    exportName: resolveExportName(clientComponents[componentId], exportName),
+    info: clientComponents[baseId],
+    exportName: id.slice(hashIndex + 1),
   }
 }
 
@@ -385,7 +202,7 @@ export function requireClientComponent(id: string): any {
   const lookup = findComponentInfo(id)
   if (!lookup) {
     if (import.meta.env.DEV)
-      console.warn(`[rari] __rari_rsc_require__: component "${id}" not found in registry`)
+      console.warn(`[rari] __rari_require__: component "${id}" not found in registry`)
 
     return {}
   }

@@ -2,8 +2,15 @@
 import type { ReactElement, ReactNode } from 'react'
 import type { SegmentPath } from './router-state'
 import { cloneElement, createElement, isValidElement } from 'react'
-import { isLayoutReuseMarker, layoutPathOf } from './merge-refresh'
-import { childList, isDocumentRoot } from './react-helpers'
+import {
+  childList,
+  elementChildren,
+  isDocumentRoot,
+  isLayoutReuseMarker,
+  LAYOUT_PATH_PROP,
+  layoutPathOf,
+  propsWithoutChildren,
+} from './react-helpers'
 import { buildFlightRouterState, segmentPathFromPathname } from './router-state'
 
 export type { SegmentPath } from './router-state'
@@ -88,22 +95,14 @@ export function segmentPathFromLayoutPath(layoutPath: string): SegmentPath {
   return layoutPath.replace(/^\//, '').split('/').filter(Boolean)
 }
 
-function elementChildrenOf(element: ReactElement): ReactNode {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return (element.props as { children?: ReactNode }).children
-}
-
-function propsWithoutChildren(element: ReactElement): Record<string, unknown> {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  const next: Record<string, unknown> = { ...(element.props as Record<string, unknown>) }
-  delete next.children
-  return next
-}
-
 function cloneWithChildren(node: ReactElement, nextKids: ReactNode): ReactElement {
   const list = childList(nextKids)
   // oxlint-disable-next-line react/no-clone-element
-  return cloneElement(node, propsWithoutChildren(node), ...(list.length === 0 ? [null] : list))
+  return cloneElement(
+    node,
+    propsWithoutChildren(node.props),
+    ...(list.length === 0 ? [null] : list),
+  )
 }
 
 export function isLayoutSlot(element: ReactElement): boolean {
@@ -119,13 +118,13 @@ export function containsLayoutSlot(node: ReactNode): boolean {
   }
   if (!isValidElement(node)) return false
   if (isLayoutSlot(node)) return true
-  return containsLayoutSlot(elementChildrenOf(node))
+  return containsLayoutSlot(elementChildren(node))
 }
 
 function layoutSlot(path: string): ReactElement {
   return createElement(LAYOUT_SLOT_ELEMENT, {
-    'data-rari-layout-path': path,
-    'style': { display: 'contents' },
+    [LAYOUT_PATH_PROP]: path,
+    style: { display: 'contents' },
   })
 }
 
@@ -144,7 +143,7 @@ function collectLayoutPaths(node: ReactNode, out: string[]): void {
   const path = layoutPathOf(node)
   if (path != null && !out.includes(path)) out.push(path)
 
-  for (const child of childList(elementChildrenOf(node))) {
+  for (const child of childList(elementChildren(node))) {
     collectLayoutPaths(child, out)
   }
 }
@@ -167,11 +166,11 @@ function hollowNestedStamps(
       isChildLayoutPath(parentPath, path) &&
       !isLayoutSlot(node)
     ) {
-      nested.push({ path, content: elementChildrenOf(node) })
+      nested.push({ path, content: elementChildren(node) })
       return layoutSlot(path)
     }
 
-    const kids = elementChildrenOf(node)
+    const kids = elementChildren(node)
     if (kids == null) return node
     const nextKids = walk(kids)
     if (Object.is(nextKids, kids)) return node
@@ -184,7 +183,7 @@ function hollowNestedStamps(
 function findStampOrSlot(root: ReactElement, layoutPath: string): ReactElement | null {
   if (layoutPathOf(root) === layoutPath) return root
 
-  for (const child of childList(elementChildrenOf(root))) {
+  for (const child of childList(elementChildren(root))) {
     if (!isValidElement(child)) continue
     const found = findStampOrSlot(child, layoutPath)
     if (found != null) return found
@@ -225,11 +224,11 @@ function splitDocumentStamps(document: ReactElement): {
 
     const path = layoutPathOf(node)
     if (path != null && !isLayoutSlot(node) && !isLayoutReuseMarker(node)) {
-      entries.push({ path, content: elementChildrenOf(node) })
+      entries.push({ path, content: elementChildren(node) })
       return cloneWithChildren(node, layoutSlot(path))
     }
 
-    const kids = elementChildrenOf(node)
+    const kids = elementChildren(node)
     if (kids == null) return node
     const nextKids = walk(kids)
     if (Object.is(nextKids, kids)) return node
@@ -254,7 +253,7 @@ function unwrapReuseMarkers(refresh: ReactElement): {
     const path = layoutPathOf(content)
     if (path == null) return { targetPath: null, content: refresh }
     targetPath = path
-    content = elementChildrenOf(content)
+    content = elementChildren(content)
   }
 
   return { targetPath, content }
@@ -400,7 +399,7 @@ class FlightRouteCache {
     for (const path of paths) {
       const stamp = findStampOrSlot(content, path)
       if (stamp == null || isLayoutSlot(stamp)) continue
-      this.writeStampContent(path, elementChildrenOf(stamp), pathname, search)
+      this.writeStampContent(path, elementChildren(stamp), pathname, search)
     }
     return true
   }

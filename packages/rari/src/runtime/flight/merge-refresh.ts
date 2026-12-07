@@ -1,21 +1,23 @@
 import type { ReactElement, ReactNode } from 'react'
-import type { FlightContent } from './react-helpers'
 import { Children, cloneElement, createElement, Fragment, isValidElement } from 'react'
 import {
   hasClientReferenceId,
   isClientReferenceType,
   isFlightThenable,
-  isRecord,
 } from '@/shared/utils/type-guards'
+import {
+  isDocumentRoot,
+  isLayoutReuseMarker,
+  layoutPathOf,
+  propsWithoutChildren,
+  unwrapFulfilledFlightNode,
+} from './react-helpers'
 
 // oxlint-disable typescript/no-unsafe-type-assertion
 interface ElementProps {
   children?: ReactNode
   readonly [key: string]: unknown
 }
-
-const LAYOUT_REUSE_ELEMENT = 'rari-layout-reuse'
-const LAYOUT_REUSE_PATH_PROP = 'data-rari-layout-path'
 
 function isClientComponentElement(element: ReactElement): boolean {
   return isClientReferenceType(element.type)
@@ -25,22 +27,8 @@ function isHeadElement(element: ReactElement): boolean {
   return element.type === 'head' || element.type === 'HEAD'
 }
 
-function isHtmlElement(element: ReactElement): boolean {
-  return element.type === 'html' || element.type === 'HTML'
-}
-
 function isBodyElement(element: ReactElement): boolean {
   return element.type === 'body' || element.type === 'BODY'
-}
-
-export function isLayoutReuseMarker(element: ReactElement): boolean {
-  return element.type === LAYOUT_REUSE_ELEMENT
-}
-
-export function layoutPathOf(element: ReactElement): string | undefined {
-  const props = element.props as ElementProps
-  const path = props[LAYOUT_REUSE_PATH_PROP]
-  return typeof path === 'string' && path !== '' ? path : undefined
 }
 
 export function setChildrenAtLayoutPath(
@@ -56,7 +44,7 @@ export function setChildrenAtLayoutPath(
   if (slot == null) return null
 
   const parentProps = slot.parent.props as ElementProps
-  const kids = elementChildren(slot.parent)
+  const kids = elementChildArray(slot.parent)
   const existing = kids[slot.slotIndex]
   if (!isValidElement(existing)) return null
 
@@ -72,15 +60,6 @@ export function setChildrenAtLayoutPath(
     cloneWithMergedChildren(slot.parent, parentProps, nextKids),
   )
   return isValidElement(replaced) ? replaced : null
-}
-
-function propsWithoutChildren(props: {
-  readonly children?: ReactNode
-  readonly [key: string]: unknown
-}): Record<string, unknown> {
-  const next: Record<string, unknown> = { ...props }
-  delete next.children
-  return next
 }
 
 function matchingClientShell(current: ReactElement, refresh: ReactElement): boolean {
@@ -100,7 +79,7 @@ function matchingClientShell(current: ReactElement, refresh: ReactElement): bool
   return (current.key ?? null) === (refresh.key ?? null)
 }
 
-function elementChildren(element: ReactElement): ReactNode[] {
+function elementChildArray(element: ReactElement): ReactNode[] {
   return childArray((element.props as ElementProps).children)
 }
 
@@ -190,29 +169,6 @@ function isResourceHeadLink(element: ReactElement): boolean {
   )
 }
 
-function fulfilledThenableValue(value: unknown): unknown {
-  if (!isRecord(value)) return undefined
-  if (value.status === 'fulfilled') return value.value
-  if (isRecord(value._payload) && value._payload.status === 'fulfilled') return value._payload.value
-  return undefined
-}
-
-export function unwrapFulfilledFlightNode(node: FlightContent): ReactNode {
-  let current: unknown = node
-  for (let depth = 0; depth < 10; depth += 1) {
-    if (!isFlightThenable(current) && (!isRecord(current) || !isRecord(current._payload))) {
-      return current as ReactNode
-    }
-    const fulfilled = fulfilledThenableValue(current)
-    if (fulfilled === undefined) return current as ReactNode
-    if (fulfilled == null || fulfilled === false || fulfilled === true) {
-      return fulfilled
-    }
-    current = fulfilled
-  }
-  return current as ReactNode
-}
-
 function expandFulfilledFlightChild(child: ReactNode): ReactNode[] {
   const resolved = unwrapFulfilledFlightNode(child)
   if (Array.isArray(resolved)) {
@@ -223,7 +179,7 @@ function expandFulfilledFlightChild(child: ReactNode): ReactNode[] {
     return out
   }
   if (isValidElement(resolved) && resolved.type === Fragment) {
-    return expandFulfilledFlightChildren(elementChildren(resolved))
+    return expandFulfilledFlightChildren(elementChildArray(resolved))
   }
   if (resolved == null || resolved === false || resolved === true) return []
   return [resolved]
@@ -247,7 +203,7 @@ function flattenHeadChildren(kids: readonly ReactNode[]): ReactNode[] {
   const out: ReactNode[] = []
   for (const child of kids) {
     if (isValidElement(child) && child.type === Fragment) {
-      out.push(...flattenHeadChildren(elementChildren(child)))
+      out.push(...flattenHeadChildren(elementChildArray(child)))
       continue
     }
     out.push(child)
@@ -313,8 +269,8 @@ function refreshHasDescription(refreshKids: readonly ReactNode[]): boolean {
 
 function mergeDocumentHeads(currentHead: ReactElement, refreshHead: ReactElement): ReactElement {
   const currentProps = currentHead.props as ElementProps
-  const flatCurrentKids = flattenHeadChildren(elementChildren(currentHead))
-  const refreshKids = elementChildren(refreshHead)
+  const flatCurrentKids = flattenHeadChildren(elementChildArray(currentHead))
+  const refreshKids = elementChildArray(refreshHead)
   const flatRefreshKids = flattenHeadChildren(refreshKids)
   const hasRefreshTitle = refreshHasTitle(flatRefreshKids)
   const hasRefreshDescription = refreshHasDescription(flatRefreshKids)
@@ -478,7 +434,7 @@ function findNestedLayoutSlot(
   current: ReactElement,
   path: string,
 ): { readonly parent: ReactElement; readonly slotIndex: number } | null {
-  const kids = elementChildren(current)
+  const kids = elementChildArray(current)
   for (let index = 0; index < kids.length; index += 1) {
     const child = kids[index]
     if (isValidElement(child)) {
@@ -498,7 +454,7 @@ function findLayoutSlotByPath(
   current: ReactElement,
   path: string,
 ): { readonly parent: ReactElement; readonly slotIndex: number } | null {
-  const kids = elementChildren(current)
+  const kids = elementChildArray(current)
   const directIndex = findDirectLayoutSlotIndex(kids, path)
   if (directIndex >= 0) return { parent: current, slotIndex: directIndex }
   return findNestedLayoutSlot(current, path)
@@ -530,7 +486,7 @@ function spliceOpaqueLayoutSlot(
 
 function replaceStampChildren(existing: ReactElement, nextPage: ReactNode): ReactNode {
   if (nextPage == null || nextPage === false || nextPage === true) return nextPage
-  const kids = elementChildren(existing)
+  const kids = elementChildArray(existing)
   if (kids.length === 1) return mergeFlightRefresh(kids[0], nextPage)
   return nextPage
 }
@@ -552,7 +508,7 @@ function spliceAtLayoutPath(
   if (slot == null) return null
 
   const parentProps = slot.parent.props as ElementProps
-  const kids = elementChildren(slot.parent)
+  const kids = elementChildArray(slot.parent)
   const nextKids = [...kids]
   const existing = kids[slot.slotIndex]
   if (isOpaqueMultiSlot(existing) || (!isValidElement(existing) && isFlightThenable(existing))) {
@@ -605,7 +561,7 @@ function replaceElementInTree(
   if (root === target) return replacement
 
   const props = root.props as ElementProps
-  const kids = elementChildren(root)
+  const kids = elementChildArray(root)
   const nextKids: ReactNode[] = []
   let changed = false
   for (const child of kids) {
@@ -627,8 +583,8 @@ function replaceElementInTree(
 
 function mergeDocumentWithReuse(current: ReactElement, refresh: ReactElement): ReactElement {
   const currentProps = current.props as ElementProps
-  const currentKids = elementChildren(current)
-  const refreshKids = elementChildren(refresh)
+  const currentKids = elementChildArray(current)
+  const refreshKids = elementChildArray(refresh)
 
   const currentHead = currentKids.find(child => isValidElement(child) && isHeadElement(child))
   const refreshHead = refreshKids.find(child => isValidElement(child) && isHeadElement(child))
@@ -667,7 +623,7 @@ function mergeHtmlDocumentWithReuseMarker(
   path: string | undefined,
 ): ReactElement {
   const currentProps = current.props as ElementProps
-  const currentKids = elementChildren(current)
+  const currentKids = elementChildArray(current)
   const bodyIndex = currentKids.findIndex(child => isValidElement(child) && isBodyElement(child))
   const currentBody = bodyIndex >= 0 ? currentKids[bodyIndex] : undefined
   const splicedBody = isValidElement(currentBody)
@@ -724,14 +680,14 @@ export function mergeFlightRefresh(current: ReactNode, refresh: ReactNode): Reac
     const refreshProps = refresh.props as ElementProps
     const path = layoutPathOf(refresh)
 
-    if (isHtmlElement(current)) {
+    if (isDocumentRoot(current)) {
       return mergeHtmlDocumentWithReuseMarker(current, refreshProps, path)
     }
 
     return spliceLayoutReuseChildren(current, refreshProps.children, path)
   }
 
-  if (isHtmlElement(current) && isHtmlElement(refresh) && treeContainsReuseMarker(refresh)) {
+  if (isDocumentRoot(current) && isDocumentRoot(refresh) && treeContainsReuseMarker(refresh)) {
     return mergeDocumentWithReuse(current, refresh)
   }
 

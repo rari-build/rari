@@ -1,5 +1,7 @@
 import type { ActionRevalidationKind } from './revalidation-kind'
 import { isValidElement } from 'react'
+import { RARI_EVENTS } from '@/shared/rari-events'
+import { emitRariEvent } from '@/shared/router-bus'
 import { isFlightThenable, isRecord } from '@/shared/utils/type-guards'
 import { currentRouteLocation, flightRouteCache } from '../flight/route-cache'
 import {
@@ -55,8 +57,6 @@ export function scheduleActionFlightRefresh(
   flightResponse: ActionFlightResponseShape,
   actionResult: unknown,
 ): void {
-  if (typeof globalThis.dispatchEvent !== 'function') return
-
   const revalidationKind = parseActionRevalidationKind(response.headers.get('x-action-revalidated'))
   if (revalidationKind === ActionDidNotRevalidate) return
 
@@ -73,15 +73,11 @@ export function scheduleActionFlightRefresh(
   const revalidatedPath = response.headers.get('x-action-revalidated-path') ?? undefined
 
   const applyRefresh = () => {
-    globalThis.dispatchEvent(
-      new CustomEvent('rari:action-flight-refresh', {
-        detail: {
-          element: refreshElement,
-          revalidationKind,
-          revalidatedPath,
-        } satisfies ActionFlightRefreshDetail,
-      }),
-    )
+    emitRariEvent(RARI_EVENTS.actionFlightRefresh, {
+      element: refreshElement,
+      revalidationKind,
+      revalidatedPath,
+    } satisfies ActionFlightRefreshDetail)
   }
 
   if (typeof requestAnimationFrame === 'function') {

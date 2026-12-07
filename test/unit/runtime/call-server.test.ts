@@ -2,6 +2,8 @@
 import { callServer } from '@rari/runtime/actions/call-server'
 import { scheduleActionFlightRefresh } from '@rari/runtime/actions/flight-refresh'
 import { serializeRouterState } from '@rari/runtime/flight/route-cache'
+import { RARI_EVENTS } from '@rari/shared/rari-events'
+import { onRariEvent } from '@rari/shared/router-bus'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 
 const flightClientMocks = vi.hoisted(() => ({
@@ -119,10 +121,10 @@ describe('callServer', () => {
   })
 
   it('refetches the page when x-action-redirect targets the current URL', async () => {
-    const windowDispatch = vi.fn<(event: Event) => boolean>()
+    const invalidations = vi.fn<(detail: unknown) => void>()
+    const unsubscribe = onRariEvent(RARI_EVENTS.rscInvalidate, invalidations)
     vi.stubGlobal('window', {
       location: { pathname: '/actions', search: '', href: 'http://localhost/actions' },
-      dispatchEvent: windowDispatch,
     })
     vi.mocked(globalThis.fetch).mockResolvedValueOnce(
       new Response('', {
@@ -138,8 +140,8 @@ describe('callServer', () => {
 
     expect(result).toEqual({ redirect: '/actions' })
     expect(flightClientMocks.createFromFetch).not.toHaveBeenCalled()
-    expect(windowDispatch).toHaveBeenCalledOnce()
-    expect(windowDispatch.mock.calls[0]?.[0].type).toBe('rari:rsc-invalidate')
+    unsubscribe()
+    expect(invalidations).toHaveBeenCalledOnce()
   })
 
   it('throws when the server returns a plain text error', async () => {
