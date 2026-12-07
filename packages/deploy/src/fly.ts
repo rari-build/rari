@@ -121,7 +121,7 @@ function getDockerInstallSteps(cwd: string): DockerInstallSteps {
 function createDockerfile(cwd: string, { copy, install }: DockerInstallSteps) {
   const dockerfile = `FROM node:24-slim
 
-RUN apt-get update && apt-get install -y libfontconfig1 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y ca-certificates libfontconfig1 && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
