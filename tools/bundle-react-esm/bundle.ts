@@ -5,10 +5,10 @@ import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { build } from 'rolldown'
+import { esmExternalRequirePlugin } from 'rolldown/plugins'
 import { patchBrowserClientForFormActions } from '../../packages/rari/src/shared/patch-flight-browser-client.ts'
 import { isRecord } from '../../packages/rari/src/shared/utils/type-guards.ts'
 import { patchFizzNodeForRari } from './patch-fizz-node.ts'
-import { assertExternalsRewritten, rewriteExternalRequires } from './rewrite-external-requires.ts'
 
 const require = createRequire(import.meta.url)
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
@@ -499,18 +499,38 @@ function bundleShimEntry(entry: BundleEntry): void {
   writeVendorBundle(entry, entry.source)
 }
 
+function assertNoExternalRequires(
+  entryName: string,
+  code: string,
+  packages: readonly string[],
+): void {
+  for (const pkg of packages) {
+    const escaped = pkg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    if (new RegExp(`\\b[A-Za-z_$][\\w$]*\\(([\`"'])${escaped}(?:/[^\`"']*)?\\1\\)`).test(code))
+      throw new Error(`External require for "${pkg}" survived bundling in ${entryName}`)
+  }
+}
+
 async function bundleCjsEntry(entry: BundleEntry): Promise<void> {
   const virtualId = `\0virtual:${entry.name}`
   const { source: entrySource, tempPath } = createEntrySource(entry)
 
   const externalPatterns: (string | RegExp)[] = [/^node:/]
+  const requireExternals: RegExp[] = []
 
   const resolveOverrides: Record<string, string> = {}
   if (entry.externals) {
     for (const [pkg, target] of Object.entries(entry.externals)) {
-      externalPatterns.push(new RegExp(`^${pkg}$`), new RegExp(`^${pkg}/`))
+      requireExternals.push(new RegExp(`^${pkg}$`), new RegExp(`^${pkg}/`))
       resolveOverrides[pkg] = target
     }
+  }
+
+  const resolveExternalTarget = (id: string): string => {
+    for (const [pkg, target] of Object.entries(resolveOverrides)) {
+      if (id === pkg || id.startsWith(`${pkg}/`)) return target
+    }
+    return id
   }
 
   try {
@@ -523,11 +543,13 @@ async function bundleCjsEntry(entry: BundleEntry): Promise<void> {
         format: 'esm',
         minify: true,
         exports: 'named',
+        paths: resolveExternalTarget,
       },
       resolve: {
         conditionNames: ['production', 'default'],
       },
       plugins: [
+        esmExternalRequirePlugin({ external: requireExternals }),
         {
           name: 'virtual-entry',
           resolveId(source) {
@@ -548,16 +570,8 @@ async function bundleCjsEntry(entry: BundleEntry): Promise<void> {
       ],
     })
 
-    const output = result.output[0]
-    // Rolldown emits external CJS deps as `__require("pkg")` (unminified) or a
-    // short helper call (minified), which throw in deno_core's V8 (no `require`).
-    // Rewrite them into a static ESM import of the shared vendor module so the
-    // whole runtime resolves to ONE React instance (file:///react_vendor/react.js).
-    let code = output.code
-    if (entry.externals) {
-      code = rewriteExternalRequires(code, entry.externals)
-      assertExternalsRewritten(entry.name, code, entry.externals)
-    }
+    let code = result.output[0].code
+    if (entry.externals) assertNoExternalRequires(entry.name, code, Object.keys(entry.externals))
 
     if (code.includes('__webpack_chunk_load__'))
       code = code.replaceAll('__webpack_chunk_load__', '__rari_chunk_load__')
