@@ -7,17 +7,17 @@ publish = false
 
 [dependencies]
 anyhow = { workspace = true }
-clap = { workspace = true }
+clap = { workspace = true, features = ["derive"] }
 colored = { workspace = true }
 crossterm = "0.29.0"
 open = "5.4.5"
 ratatui = "0.30.2"
 regex = { workspace = true }
 semver = "1.0.28"
-serde = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["fs", "macros", "process", "rt-multi-thread", "time"] }
-urlencoding = "2.1.3"
+urlencoding = { workspace = true }
 
 [lints]
 workspace = true

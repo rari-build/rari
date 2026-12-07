@@ -380,6 +380,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn node_builtins_lex_and_strip_types_with_oxc() {
+        let runtime = JsExecutionRuntime::with_pool_size(None, 1);
+        let result = runtime
+            .execute_script(
+                "node_oxc_ops".into(),
+                r"(async () => {
+                    const { stripTypeScriptTypes } = await import('node:module');
+                    const assert = (await import('node:assert')).default;
+                    let message = null;
+                    try {
+                        assert.ok(typeof 1 === 'string');
+                    } catch (error) {
+                        message = error.message;
+                    }
+                    let enumError = null;
+                    try {
+                        stripTypeScriptTypes('enum A { B }');
+                    } catch (error) {
+                        enumError = error.code;
+                    }
+                    return {
+                        strip: stripTypeScriptTypes('const x: number = 1;'),
+                        transform: stripTypeScriptTypes('enum A { B }', { mode: 'transform' }).includes('A[A['),
+                        enumError,
+                        message,
+                    };
+                })()"
+                    .into(),
+            )
+            .await
+            .expect("script should run");
+
+        assert_eq!(result["strip"], "const x         = 1;");
+        assert_eq!(result["transform"], true);
+        assert_eq!(result["enumError"], "ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX");
+        assert!(
+            result["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("assert.ok(typeof 1 === 'string')")),
+            "{result}"
+        );
+    }
+
+    #[tokio::test]
     async fn request_scoped_render_state_survives_delete() {
         let runtime = JsExecutionRuntime::with_pool_size(None, 1);
         let result = runtime

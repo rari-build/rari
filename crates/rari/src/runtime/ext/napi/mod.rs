@@ -1,5 +1,5 @@
 use deno_core::{Extension, ExtensionArguments};
-use deno_napi::deno_napi;
+use rari_napi::deno_napi;
 
 use super::{ExtensionTrait, lazy};
 

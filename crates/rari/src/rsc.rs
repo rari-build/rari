@@ -529,8 +529,8 @@ mod tests {
 
         let dependencies = extract_dependencies(code);
         assert_eq!(dependencies.len(), 2);
-        assert!(dependencies.contains(&"./Button".to_string()));
-        assert!(dependencies.contains(&"../components/Card".to_string()));
+        assert!(dependencies.iter().any(|item| item == "./Button"));
+        assert!(dependencies.iter().any(|item| item == "../components/Card"));
     }
 
     #[test]
@@ -654,9 +654,9 @@ mod tests {
         let order = registry.get_unloaded_components_in_order();
 
         assert_eq!(order.len(), 3);
-        assert!(order.contains(&"ComponentX".to_string()));
-        assert!(order.contains(&"ComponentY".to_string()));
-        assert!(order.contains(&"ComponentZ".to_string()));
+        assert!(order.iter().any(|item| item == "ComponentX"));
+        assert!(order.iter().any(|item| item == "ComponentY"));
+        assert!(order.iter().any(|item| item == "ComponentZ"));
     }
 
     #[test]
@@ -766,15 +766,15 @@ mod tests {
             .expect("Failed to register ComponentC");
 
         let deps_a = registry.get_dependencies("ComponentA").unwrap();
-        assert!(deps_a.contains(&"utils/ComponentB".to_string()));
-        assert!(deps_a.contains(&"lib/ComponentC".to_string()));
+        assert!(deps_a.iter().any(|item| item == "utils/ComponentB"));
+        assert!(deps_a.iter().any(|item| item == "lib/ComponentC"));
 
         let deps_b = registry.get_dependencies("utils\\ComponentB").unwrap();
-        assert!(deps_b.contains(&"lib/ComponentC".to_string()));
+        assert!(deps_b.iter().any(|item| item == "lib/ComponentC"));
 
         let dependents_c = registry.get_dependents("lib/ComponentC").unwrap();
-        assert!(dependents_c.contains(&"ComponentA".to_string()));
-        assert!(dependents_c.contains(&"utils/ComponentB".to_string()));
+        assert!(dependents_c.iter().any(|item| item == "ComponentA"));
+        assert!(dependents_c.iter().any(|item| item == "utils/ComponentB"));
     }
 
     #[test]

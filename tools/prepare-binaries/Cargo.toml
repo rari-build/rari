@@ -7,7 +7,7 @@ publish = false
 
 [dependencies]
 anyhow = { workspace = true }
-clap = { workspace = true }
+clap = { workspace = true, features = ["derive"] }
 colored = { workspace = true }
 cow-utils = { workspace = true }
 tokio = { workspace = true, features = ["macros", "process", "rt-multi-thread"] }

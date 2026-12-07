@@ -13,16 +13,17 @@ visit = ["oxc/ast_visit"]
 cjs = ["visit"]
 emit = ["codegen", "dep:base64"]
 transpiling = ["emit", "semantic", "visit", "oxc/transformer"]
+lex = ["dep:oxc_parser", "oxc_parser/benchmarking"]
+type_strip = ["visit"]
 
 [dependencies]
 base64 = { workspace = true, optional = true }
 deno_error = { workspace = true }
 deno_media_type = { workspace = true }
 oxc = { version = "0.161.0", features = ["semantic", "ast_visit"] }
-percent-encoding = "2.3.2"
-serde = { workspace = true }
+oxc_parser = { version = "0.161.0", optional = true }
+serde = { workspace = true, features = ["derive"] }
 thiserror = { workspace = true }
-unicode-width = "0.2.3"
 url = { workspace = true }
 
 [dev-dependencies]

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use deno_core::{Extension, ExtensionArguments, extension};
-use deno_node::deno_node;
 use deno_resolver::npm::DenoInNpmPackageChecker;
+use rari_node::deno_node;
 use resolvers::{NpmPackageFolderResolverImpl, Resolver};
 use sys_traits::impls::RealSys;
 

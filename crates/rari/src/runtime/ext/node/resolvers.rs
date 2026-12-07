@@ -10,7 +10,6 @@ use std::{
 use deno_core::FastString;
 use deno_error::JsErrorBox;
 use deno_fs::{FileSystem, RealFs};
-use deno_node::{NodeExtInitServices, NodeRequireLoader, NodeResolver};
 use deno_package_json::{PackageJsonCache, PackageJsonCacheResult, PackageJsonRc};
 use deno_permissions::{CheckedPath, PermissionsContainer};
 use deno_process::NpmProcessStateProvider;
@@ -27,6 +26,7 @@ use node_resolver::{
     errors::{PackageFolderResolveError, PackageJsonLoadError},
 };
 use rari_ast::{MediaType, ModuleSpecifier};
+use rari_node::{NodeExtInitServices, NodeRequireLoader, NodeResolver};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use sys_traits::{FileType, FsCanonicalize, impls::RealSys};
