@@ -357,6 +357,25 @@ function scanImportFromClause(
   return { sources: [], end: pos }
 }
 
+const PROMISE_MEMBERS = new Set(['then', 'catch', 'finally'])
+
+function isPrecededByTypeof(source: string, i: number): boolean {
+  let k = i - 1
+  while (k >= 0 && isWhitespaceCode(source.charCodeAt(k))) k--
+  return k >= 5 && isKeywordAt(source, k - 5, 'typeof')
+}
+
+function isTypeMemberAfterImportCall(source: string, specifierEnd: number, len: number): boolean {
+  let pos = skipTrivia(source, specifierEnd, len)
+  if (source.charCodeAt(pos) !== CH_CLOSE_PAREN) return false
+  pos = skipTrivia(source, pos + 1, len)
+  if (source.charCodeAt(pos) !== CH_DOT) return false
+  pos = skipTrivia(source, pos + 1, len)
+  const start = pos
+  while (pos < len && isIdentifierPartCode(source.charCodeAt(pos))) pos++
+  return pos > start && !PROMISE_MEMBERS.has(source.slice(start, pos))
+}
+
 function collectImportSourcesAt(
   source: string,
   i: number,
@@ -375,8 +394,10 @@ function collectImportSourcesAt(
   if (source.charCodeAt(pos) === CH_OPEN_PAREN) {
     pos++
     const specifier = readImportModuleSpecifier(source, pos, len)
-    if (specifier) return { sources: [specifier.source], end: specifier.end }
-    return { sources: [], end: pos }
+    if (!specifier) return { sources: [], end: pos }
+    if (isPrecededByTypeof(source, i) || isTypeMemberAfterImportCall(source, specifier.end, len))
+      return { sources: [], end: specifier.end }
+    return { sources: [specifier.source], end: specifier.end }
   }
 
   const sideEffect = readImportModuleSpecifier(source, pos, len)
