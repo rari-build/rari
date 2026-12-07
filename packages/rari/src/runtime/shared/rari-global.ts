@@ -25,18 +25,6 @@ export function getClientComponents(): Record<string, ComponentInfo> {
   return root['~clientComponents']
 }
 
-export function getClientComponentPaths(): Record<string, string> {
-  const root = getRariGlobalRoot()
-  root['~clientComponentPaths'] ??= {}
-  return root['~clientComponentPaths']
-}
-
-export function getClientComponentNames(): Record<string, string> {
-  const root = getRariGlobalRoot()
-  root['~clientComponentNames'] ??= {}
-  return root['~clientComponentNames']
-}
-
 export function getRariWindow(): WindowWithRari | null {
   if (typeof window === 'undefined') return null
 

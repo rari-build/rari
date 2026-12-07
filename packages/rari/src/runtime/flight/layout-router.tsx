@@ -1,9 +1,13 @@
 import type { ReactElement, ReactNode } from 'react'
 import type { PendingLoadingLeaf } from './pending-loading'
 import { cloneElement, createElement, isValidElement, Suspense, useSyncExternalStore } from 'react'
-import { isLayoutReuseMarker, layoutPathOf } from './merge-refresh'
 import { isPendingLoadingLeaf, usePendingLoadingLeaf } from './pending-loading'
-import { childList, unwrapLoadingSuspense } from './react-helpers'
+import {
+  childList,
+  isLayoutReuseMarker,
+  layoutPathOf,
+  unwrapLoadingSuspense,
+} from './react-helpers'
 import { containsLayoutSlot, flightRouteCache, isLayoutSlot } from './route-cache'
 
 export interface FlightLayoutRouterProps {

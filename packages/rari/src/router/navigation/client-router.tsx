@@ -5,13 +5,10 @@ import type { NavigationError } from './error-handler'
 import type { NavigationOptions } from './types'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flightRouteCache, navigationRouterState } from '@/runtime/flight/route-cache'
+import { RARI_EVENTS } from '@/shared/rari-events'
+import { emitRariEvent, onRariEvent } from '@/shared/router-bus'
 import { normalizePath } from '@/shared/utils/path'
-import {
-  getCustomEventDetail,
-  isAbortError,
-  isHistoryState,
-  isRecord,
-} from '@/shared/utils/type-guards'
+import { isAbortError, isHistoryState, isRecord } from '@/shared/utils/type-guards'
 import { debounce } from './debounce'
 import { NavigationErrorHandler } from './error-handler'
 import { extractPathname, isExternalUrl } from './match'
@@ -63,22 +60,21 @@ async function waitForNavigationSettlement(
   }
 
   return new Promise(resolve => {
+    const unsubscribers: Array<() => void> = []
+
     function cleanup() {
-      window.removeEventListener('rari:navigate-committed', onCommitted)
-      window.removeEventListener('rari:navigate-error', onError)
+      for (const unsubscribe of unsubscribers) unsubscribe()
       signal.removeEventListener('abort', onAbort)
     }
 
-    function onCommitted(event: Event) {
-      const detail = getCustomEventDetail(event, isNavigateCommittedDetail)
-      if (detail?.navigationId !== navigationId) return
+    function onCommitted(detail: unknown) {
+      if (!isNavigateCommittedDetail(detail) || detail.navigationId !== navigationId) return
       cleanup()
       resolve('committed')
     }
 
-    function onError(event: Event) {
-      const detail = getCustomEventDetail(event, isNavigateErrorDetail)
-      if (detail?.navigationId !== navigationId) return
+    function onError(detail: unknown) {
+      if (!isNavigateErrorDetail(detail) || detail.navigationId !== navigationId) return
       cleanup()
       resolve({ error: detail.error })
     }
@@ -88,8 +84,10 @@ async function waitForNavigationSettlement(
       resolve({ error: new DOMException('Aborted', 'AbortError') })
     }
 
-    window.addEventListener('rari:navigate-committed', onCommitted)
-    window.addEventListener('rari:navigate-error', onError)
+    unsubscribers.push(
+      onRariEvent(RARI_EVENTS.navigateCommitted, onCommitted),
+      onRariEvent(RARI_EVENTS.navigateError, onError),
+    )
     signal.addEventListener('abort', onAbort, { once: true })
   })
 }
@@ -182,14 +180,10 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
   const cancelAllPendingNavigations = () => {
     for (const [, pending] of pendingNavigationsRef.current.entries()) {
       if (pending.bodyHandedOff) {
-        window.dispatchEvent(
-          new CustomEvent('rari:navigate-error', {
-            detail: {
-              navigationId: pending.navigationId,
-              error: new DOMException('Aborted', 'AbortError'),
-            },
-          }),
-        )
+        emitRariEvent(RARI_EVENTS.navigateError, {
+          navigationId: pending.navigationId,
+          error: new DOMException('Aborted', 'AbortError'),
+        })
       } else {
         pending.abortController.abort()
       }
@@ -302,16 +296,12 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
     pendingNavigationsRef.current.delete(targetPath)
 
     if (options.emitEvent !== false) {
-      window.dispatchEvent(
-        new CustomEvent('rari:navigate-error', {
-          detail: {
-            from: fromRoute,
-            to: targetPath,
-            error: navError,
-            navigationId,
-          },
-        }),
-      )
+      emitRariEvent(RARI_EVENTS.navigateError, {
+        from: fromRoute,
+        to: targetPath,
+        error: navError,
+        navigationId,
+      })
     }
   }
 
@@ -338,11 +328,7 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
     navigationIdCounterRef.current += 1
     const navigationId = navigationIdCounterRef.current
 
-    window.dispatchEvent(
-      new CustomEvent('rari:navigation-start', {
-        detail: { navigationId, targetPath },
-      }),
-    )
+    emitRariEvent(RARI_EVENTS.navigationStart, { navigationId, targetPath })
 
     const navigationPromise = (async () => {
       const fromRoute = committedUrlRef.current
@@ -409,34 +395,26 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
         if (pending != null) pending.bodyHandedOff = true
         if (abortControllerRef.current === abortController) abortControllerRef.current = null
 
-        window.dispatchEvent(
-          new CustomEvent('rari:navigate', {
-            detail: {
-              from: new URL(fromRoute, window.location.origin).pathname,
-              to: pathname,
-              navigationId,
-              options,
-              abortSignal: abortController.signal,
-              rscResponse: response,
-              revalidationMark,
-              pendingHistory: {
-                url: settledUrl,
-                state: settledHistoryState,
-                replace: options.replace === true,
-              },
-            },
-          }),
-        )
+        emitRariEvent(RARI_EVENTS.navigate, {
+          from: new URL(fromRoute, window.location.origin).pathname,
+          to: pathname,
+          navigationId,
+          options,
+          abortSignal: abortController.signal,
+          rscResponse: response,
+          revalidationMark,
+          pendingHistory: {
+            url: settledUrl,
+            state: settledHistoryState,
+            replace: options.replace === true,
+          },
+        })
 
         if (navigationIdCounterRef.current !== navigationId) {
-          window.dispatchEvent(
-            new CustomEvent('rari:navigate-error', {
-              detail: {
-                navigationId,
-                error: new DOMException('Aborted', 'AbortError'),
-              },
-            }),
-          )
+          emitRariEvent(RARI_EVENTS.navigateError, {
+            navigationId,
+            error: new DOMException('Aborted', 'AbortError'),
+          })
           return
         }
 

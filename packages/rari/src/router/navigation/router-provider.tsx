@@ -3,9 +3,10 @@
 import type { ReactNode } from 'react'
 import type { NavigationOptions } from './types'
 import type { RouterContextValue } from './use-router'
-import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
-import { getCustomEventDetail, isRecord } from '@/shared/utils/type-guards'
-import { getNavigate } from './navigate'
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
+import { RARI_EVENTS } from '@/shared/rari-events'
+import { emitRariEvent } from '@/shared/router-bus'
+import { navigate } from './navigate'
 import {
   getNavigationTransitionServerSnapshot,
   getNavigationTransitionSnapshot,
@@ -13,12 +14,6 @@ import {
   syncNavigationTransitionFromWindow,
 } from './navigation-transition-store'
 import { RouterContext } from './use-router'
-
-function isRegisterNavigateDetail(
-  detail: unknown,
-): detail is { navigate: (href: string, options?: NavigationOptions) => Promise<void> } {
-  return isRecord(detail) && typeof detail.navigate === 'function'
-}
 
 export interface RouterProviderProps {
   readonly children: ReactNode
@@ -31,34 +26,9 @@ export function RouterProvider({ children, initialPathname }: RouterProviderProp
     getNavigationTransitionSnapshot,
     () => getNavigationTransitionServerSnapshot(initialPathname),
   )
-  const navigateRef = useRef<((href: string, options?: NavigationOptions) => Promise<void>) | null>(
-    null,
-  )
 
   useEffect(() => {
     syncNavigationTransitionFromWindow()
-  }, [])
-
-  useEffect(() => {
-    const existingNavigate = getNavigate()
-    if (existingNavigate) navigateRef.current = existingNavigate
-
-    const handleRegisterNavigate = (event: Event) => {
-      const detail = getCustomEventDetail(event, isRegisterNavigateDetail)
-      if (detail) navigateRef.current = detail.navigate
-    }
-
-    const handleDeregisterNavigate = () => {
-      navigateRef.current = null
-    }
-
-    window.addEventListener('rari:register-navigate', handleRegisterNavigate)
-    window.addEventListener('rari:deregister-navigate', handleDeregisterNavigate)
-
-    return () => {
-      window.removeEventListener('rari:register-navigate', handleRegisterNavigate)
-      window.removeEventListener('rari:deregister-navigate', handleDeregisterNavigate)
-    }
   }, [])
 
   const searchParams = useMemo(
@@ -73,22 +43,9 @@ export function RouterProvider({ children, initialPathname }: RouterProviderProp
     () => ({
       pathname: snapshot.pathname,
       searchParams,
-      push: async (href: string, options?: NavigationOptions) => {
-        if (navigateRef.current) {
-          await navigateRef.current(href, options)
-        } else {
-          console.warn('[rari] Router not ready, falling back to window.location')
-          window.location.href = href
-        }
-      },
-      replace: async (href: string, options?: NavigationOptions) => {
-        if (navigateRef.current) {
-          await navigateRef.current(href, { ...options, replace: true })
-        } else {
-          console.warn('[rari] Router not ready, falling back to window.location')
-          window.location.replace(href)
-        }
-      },
+      push: async (href: string, options?: NavigationOptions) => navigate(href, options),
+      replace: async (href: string, options?: NavigationOptions) =>
+        navigate(href, { ...options, replace: true }),
       back: () => {
         window.history.back()
       },
@@ -96,18 +53,7 @@ export function RouterProvider({ children, initialPathname }: RouterProviderProp
         window.history.forward()
       },
       refresh: () => {
-        window.dispatchEvent(new CustomEvent('rari:app-router-rerender'))
-      },
-      prefetch: async (href: string) => {
-        try {
-          const url = new URL(href, window.location.origin)
-          await fetch(url.pathname + url.search, {
-            headers: { Accept: 'text/x-component' },
-            priority: 'low',
-          })
-        } catch (error) {
-          console.warn('[rari] Prefetch failed:', error)
-        }
+        emitRariEvent(RARI_EVENTS.appRouterRerender)
       },
     }),
     [snapshot.pathname, searchParams],

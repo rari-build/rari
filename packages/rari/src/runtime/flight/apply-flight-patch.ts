@@ -1,7 +1,12 @@
 import type { ReactElement, ReactNode } from 'react'
 import { isValidElement } from 'react'
-import { isLayoutReuseMarker, mergeFlightRefresh } from './merge-refresh'
-import { flightTreeMaySuspend, isDocumentRoot, leafHasLoadingFallback } from './react-helpers'
+import { mergeFlightRefresh } from './merge-refresh'
+import {
+  flightTreeMaySuspend,
+  isDocumentRoot,
+  isLayoutReuseMarker,
+  leafHasLoadingFallback,
+} from './react-helpers'
 import { flightRouteCache } from './route-cache'
 
 export interface PendingLeafEviction {

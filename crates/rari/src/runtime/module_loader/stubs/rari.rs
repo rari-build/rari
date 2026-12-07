@@ -8,7 +8,6 @@ export function useRouter() {
     back() {},
     forward() {},
     refresh() {},
-    prefetch() { return Promise.resolve(); },
   };
 }
 

@@ -1,26 +1,20 @@
+import { RARI_EVENTS } from '@/shared/rari-events'
+import { emitRariEvent } from '@/shared/router-bus'
 import { isRecord } from '@/shared/utils/type-guards'
 import { installRscChunkLoader, requireClientComponent } from '../shared/get-client-component'
-import {
-  getClientComponentNames,
-  getClientComponentPaths,
-  getClientComponents,
-  getRariGlobal,
-  getRariWindowBag,
-} from '../shared/rari-global'
+import { getClientComponents, getRariGlobal, getRariWindowBag } from '../shared/rari-global'
 
 getRariGlobal().isDevelopment = process.env.NODE_ENV !== 'production'
 
 getClientComponents()
-getClientComponentNames()
-getClientComponentPaths()
 
 declare global {
-  var __rari_rsc_require__: typeof requireClientComponent | undefined
+  var __rari_require__: typeof requireClientComponent | undefined
 }
 
 if (typeof window !== 'undefined') {
   installRscChunkLoader()
-  Reflect.set(globalThis, '__rari_rsc_require__', requireClientComponent)
+  Reflect.set(globalThis, '__rari_require__', requireClientComponent)
 }
 
 if (typeof window !== 'undefined') {
@@ -162,11 +156,7 @@ if (import.meta.hot) {
     'vite:beforeFullReload',
     data => {
       if (isServerComponent(data.path)) {
-        window.dispatchEvent(
-          new CustomEvent('rari:rsc-invalidate', {
-            detail: { filePath: data.path },
-          }),
-        )
+        emitRariEvent(RARI_EVENTS.rscInvalidate, { filePath: data.path })
       }
     },
     hasReloadPath,
@@ -179,22 +169,14 @@ if (import.meta.hot) {
       const timestamp = data.t != null && data.t !== 0 ? data.t : data.timestamp
 
       if (componentId != null && componentId !== '') {
-        window.dispatchEvent(
-          new CustomEvent('rari:rsc-invalidate', {
-            detail: {
-              componentId,
-              filePath: data.filePath != null && data.filePath !== '' ? data.filePath : data.file,
-              type: 'server-component',
-              timestamp,
-            },
-          }),
-        )
+        emitRariEvent(RARI_EVENTS.rscInvalidate, {
+          componentId,
+          filePath: data.filePath != null && data.filePath !== '' ? data.filePath : data.file,
+          type: 'server-component',
+          timestamp,
+        })
       } else if (data.path != null && data.path !== '' && isServerComponent(data.path)) {
-        window.dispatchEvent(
-          new CustomEvent('rari:rsc-invalidate', {
-            detail: { filePath: data.path },
-          }),
-        )
+        emitRariEvent(RARI_EVENTS.rscInvalidate, { filePath: data.path })
       }
     },
     isServerComponentUpdatedPayload,
@@ -266,16 +248,12 @@ if (import.meta.hot) {
 
       if (data.metadataChanged && data.metadata) applyHmrMetadataUpdate(data.metadata)
 
-      window.dispatchEvent(
-        new CustomEvent('rari:app-router-rerender', {
-          detail: {
-            routePath: data.routePath,
-            affectedRoutes: data.affectedRoutes ?? (data.routePath != null ? [data.routePath] : []),
-            currentPath: window.location.pathname,
-            preserveParams: true,
-          },
-        }),
-      )
+      emitRariEvent(RARI_EVENTS.appRouterRerender, {
+        routePath: data.routePath,
+        affectedRoutes: data.affectedRoutes ?? (data.routePath != null ? [data.routePath] : []),
+        currentPath: window.location.pathname,
+        preserveParams: true,
+      })
     } catch (error) {
       console.error('[rari] HMR: App router update failed:', error)
     }
@@ -286,11 +264,7 @@ if (import.meta.hot) {
   registerHandler(
     'rari:server-action-updated',
     data => {
-      window.dispatchEvent(
-        new CustomEvent('rari:rsc-invalidate', {
-          detail: { filePath: data.filePath, type: 'server-action' },
-        }),
-      )
+      emitRariEvent(RARI_EVENTS.rscInvalidate, { filePath: data.filePath, type: 'server-action' })
     },
     hasActionFilePath,
   )

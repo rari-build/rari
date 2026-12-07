@@ -283,16 +283,15 @@ export default function LogoutButton() {
 
 The hook returns:
 
-| Method / Property         | Description                                   |
-| ------------------------- | --------------------------------------------- |
-| `push(href, options?)`    | Navigate to a new URL (adds history entry)    |
-| `replace(href, options?)` | Navigate without adding a history entry       |
-| `back()`                  | Go back (equivalent to browser back button)   |
-| `forward()`               | Go forward                                    |
-| `refresh()`               | Re-render the current route                   |
-| `prefetch(href)`          | Prefetch a route for faster future navigation |
-| `pathname`                | Current pathname (reactive)                   |
-| `searchParams`            | Current URL search params (reactive)          |
+| Method / Property         | Description                                 |
+| ------------------------- | ------------------------------------------- |
+| `push(href, options?)`    | Navigate to a new URL (adds history entry)  |
+| `replace(href, options?)` | Navigate without adding a history entry     |
+| `back()`                  | Go back (equivalent to browser back button) |
+| `forward()`               | Go forward                                  |
+| `refresh()`               | Re-render the current route                 |
+| `pathname`                | Current pathname (reactive)                 |
+| `searchParams`            | Current URL search params (reactive)        |
 
 ### Navigation Options
 
@@ -328,28 +327,6 @@ function FilteredList() {
 - **`<a>` tags**: the default. Use for all standard navigation.
 - **`navigate()`**: for navigation outside React components, or when you don't need reactive route state.
 - **`useRouter()`**: for components that need to navigate _and_ read route state.
-
-## Prefetching
-
-You can prefetch routes programmatically using the `useRouter` hook:
-
-```tsx
-'use client'
-
-import { useRouter } from 'rari/router'
-
-export default function ProductCard({ href }: { href: string }) {
-  const router = useRouter()
-
-  return (
-    <div onMouseEnter={() => router.prefetch(href)}>
-      <a href={href}>View Product</a>
-    </div>
-  )
-}
-```
-
-Automatic link prefetching is not built in. The streaming architecture and route caching keep navigation fast enough that it hasn't been necessary. This may change in a future release based on feedback.
 
 ## Why No Link Component?
 

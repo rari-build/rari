@@ -1,3 +1,6 @@
+import { RARI_EVENTS } from '@/shared/rari-events'
+import { onRariEvent } from '@/shared/router-bus'
+
 const ANNOUNCER_ID = '__rari-route-announcer'
 
 const VISUALLY_HIDDEN =
@@ -26,20 +29,18 @@ export function getRouteAnnouncement(): string {
   return window.location.pathname
 }
 
-function isHardNavigation(event: Event): boolean {
-  if (!(event instanceof CustomEvent)) return false
-  const detail: unknown = event.detail
+function isHardNavigation(detail: unknown): boolean {
   return (
     typeof detail === 'object' && detail !== null && Reflect.get(detail, 'hardNavigation') === true
   )
 }
 
-export function installRouteAnnouncer(): void {
-  if (typeof document === 'undefined') return
+export function installRouteAnnouncer(): () => void {
+  if (typeof document === 'undefined') return () => {}
   getAnnouncer()
 
-  window.addEventListener('rari:navigate-committed', event => {
-    if (isHardNavigation(event)) return
+  return onRariEvent(RARI_EVENTS.navigateCommitted, detail => {
+    if (isHardNavigation(detail)) return
     const announcer = getAnnouncer()
     announcer.textContent = ''
     requestAnimationFrame(() => {

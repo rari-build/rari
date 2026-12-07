@@ -16,7 +16,6 @@ export interface RouterContextValue {
   back: () => void
   forward: () => void
   refresh: () => void
-  prefetch: (href: string) => Promise<void>
 }
 
 export const RouterContext = createContext<RouterContextValue | null>(null)

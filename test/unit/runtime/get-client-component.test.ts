@@ -1,7 +1,6 @@
 import type { ComponentInfo, GlobalWithRari } from '@rari/runtime/shared/types'
 import {
   installRscChunkLoader,
-  pathsMatch,
   requireClientComponent,
 } from '@rari/runtime/shared/get-client-component'
 import { describe, expect, it, vi } from 'vite-plus/test'
@@ -32,111 +31,50 @@ function requireModule(id: string): RequiredClientModule {
   return castMock<RequiredClientModule>(module)
 }
 
-describe('pathsMatch', () => {
-  it('matches identical normalized paths', () => {
-    expect(pathsMatch('src/components/Foo.tsx', 'src/components/Foo.tsx')).toBe(true)
-    expect(pathsMatch('src\\components\\Foo.tsx', 'src/components/Foo.tsx')).toBe(true)
-  })
+function lazyComponent(path: string): ComponentInfo {
+  return {
+    id: path,
+    path,
+    type: 'client',
+    registered: false,
+    loader: async () => Promise.resolve({ default: () => null, Named: () => null }),
+  }
+}
 
-  it('matches path-boundary-aware suffixes', () => {
-    expect(pathsMatch('src/components/Foo.tsx', 'components/Foo.tsx')).toBe(true)
-    expect(pathsMatch('components/Foo.tsx', 'src/components/Foo.tsx')).toBe(true)
-  })
+describe('requireClientComponent id resolution', () => {
+  it('resolves an exact manifest id', () => {
+    const entry = lazyComponent('src/components/Foo.tsx')
+    setClientComponents({ 'src/components/Foo.tsx#default': entry })
 
-  it('rejects basename-only matches', () => {
-    expect(pathsMatch('src/a/Button.tsx', 'Button.tsx')).toBe(false)
-    expect(pathsMatch('src/b/Button.tsx', 'Button.tsx')).toBe(false)
-  })
-
-  it('rejects unrelated paths that only share a basename', () => {
-    expect(pathsMatch('src/a/Button.tsx', 'src/b/Button.tsx')).toBe(false)
-    expect(pathsMatch('src/a/Button.tsx', 'b/Button.tsx')).toBe(false)
-  })
-
-  it('rejects partial segment matches without a path boundary', () => {
-    expect(pathsMatch('src/components/Foo.tsx', 'Foo.tsx')).toBe(false)
-    expect(pathsMatch('src/components/FooBar.tsx', 'Foo.tsx')).toBe(false)
-  })
-})
-
-describe('requireClientComponent path resolution', () => {
-  it('does not resolve ambiguous basename-only component ids', () => {
-    const componentA: ComponentInfo = {
-      id: 'btn-a',
-      path: 'src/a/Button.tsx',
-      type: 'client',
-      registered: false,
-      loader: async () => Promise.resolve({ default: () => null }),
+    try {
+      expect(requireModule('src/components/Foo.tsx#default').default).toBeTypeOf('function')
+      expect(entry.loadPromise).toBeDefined()
+    } finally {
+      setClientComponents({})
     }
-    const componentB: ComponentInfo = {
-      id: 'btn-b',
-      path: 'src/b/Button.tsx',
-      type: 'client',
-      registered: false,
-      loader: async () => Promise.resolve({ default: () => null }),
-    }
+  })
 
+  it('resolves a non-primary export through the module path', () => {
+    const entry = lazyComponent('src/components/Foo.tsx')
+    setClientComponents({ 'src/components/Foo.tsx': entry })
+
+    try {
+      expect(requireClientComponent('src/components/Foo.tsx#Named')).not.toEqual({})
+      expect(entry.loadPromise).toBeDefined()
+    } finally {
+      setClientComponents({})
+    }
+  })
+
+  it('does not guess between modules that share a path suffix', () => {
     setClientComponents({
-      'btn-a': componentA,
-      'btn-b': componentB,
+      'src/a/components/Button.tsx': lazyComponent('src/a/components/Button.tsx'),
+      'src/b/components/Button.tsx': lazyComponent('src/b/components/Button.tsx'),
     })
 
     try {
+      expect(requireClientComponent('components/Button.tsx#default')).toEqual({})
       expect(requireClientComponent('Button.tsx')).toEqual({})
-    } finally {
-      setClientComponents({})
-    }
-  })
-
-  it('resolves components by boundary-aware path suffix', () => {
-    const componentInfo: ComponentInfo = {
-      id: 'btn-a',
-      path: 'src/a/Button.tsx',
-      type: 'client',
-      registered: false,
-      loader: async () => Promise.resolve({ default: () => null }),
-    }
-
-    setClientComponents({
-      'btn-a': componentInfo,
-    })
-
-    try {
-      const module = requireModule('a/Button.tsx')
-      expect(module.default).toBeTypeOf('function')
-    } finally {
-      setClientComponents({})
-    }
-  })
-
-  it('skips registry stubs missing path when scanning by path', () => {
-    const Image = () => null
-    const fullEntry: ComponentInfo = {
-      id: 'Image',
-      path: 'rari/image',
-      type: 'client',
-      registered: true,
-      component: { default: Image, Image },
-    }
-
-    const codeBlockEntry: ComponentInfo = {
-      id: 'CodeBlock',
-      path: 'src/components/CodeBlock.tsx',
-      type: 'client',
-      registered: false,
-      loader: async () => Promise.resolve({ default: () => null }),
-    }
-
-    Reflect.set(globalThis, '~clientComponents', {
-      'rari/image#Image': fullEntry,
-      'rari/image': { component: { default: Image, Image } },
-      'src/components/CodeBlock.tsx': codeBlockEntry,
-    })
-
-    try {
-      const module = requireModule('components/CodeBlock.tsx')
-      expect(module.default).toBeTypeOf('function')
-      expect(codeBlockEntry.loadPromise).toBeDefined()
     } finally {
       setClientComponents({})
     }

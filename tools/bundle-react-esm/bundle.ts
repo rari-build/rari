@@ -374,12 +374,12 @@ const entries: BundleEntry[] = [
     // Stub out webpack-specific module loading since we're bundling to a single ESM file
     banner: `
 // Stub webpack's module loading system (not needed in our bundled ESM context)
-globalThis.__rari_rsc_require__ = function(id) {
+globalThis.__rari_require__ = function(id) {
   // Module resolution is handled by our SSR module registry
   const ssrModules = globalThis['~rari']?.ssrModules || {};
   return ssrModules[id] || {};
 };
-globalThis.__rari_rsc_require__.u = function(chunkId) {
+globalThis.__rari_require__.u = function(chunkId) {
   // Chunk loading not needed - everything is bundled
   return '';
 };
@@ -409,7 +409,7 @@ globalThis.__rari_rsc_require__.u = function(chunkId) {
 globalThis.__rari_chunk_load__ = function(chunkId) {
   return Promise.resolve();
 };
-globalThis.__rari_rsc_require__ = function(id) {
+globalThis.__rari_require__ = function(id) {
   const ssrModules = globalThis['~rari']?.ssrModules || {};
   return ssrModules[id] || {};
 };
@@ -565,7 +565,7 @@ async function bundleCjsEntry(entry: BundleEntry): Promise<void> {
     if (code.includes('__webpack_require__')) {
       if (code.includes('__webpack_require__.u'))
         code = code.replaceAll('__webpack_require__.u', '({}).u')
-      code = code.replaceAll('__webpack_require__', '__rari_rsc_require__')
+      code = code.replaceAll('__webpack_require__', '__rari_require__')
     }
 
     writeVendorBundle(entry, code)
