@@ -156,11 +156,12 @@ interface GlobalThis {
     blockingHeadScriptsHtml?: string
     blockingHeadByStream?: Record<string, string>
     componentLoader?: {
-      registerComponent: (
-        moduleSpecifier: string,
-        componentId: string,
-        skipGlobalBinding?: boolean,
-      ) => Promise<unknown>
+      registerComponent: (moduleSpecifier: string, componentId: string) => Promise<unknown>
+      registerServerAction: (moduleSpecifier: string, actionId: string) => Promise<unknown>
+      markClientComponent: (componentId: string) => void
+      stageHmrComponent: (moduleSpecifier: string, componentId: string) => Promise<unknown>
+      commitHmrComponent: (componentId: string) => unknown
+      discardHmrComponent: (componentId: string) => unknown
     }
     cookies?: () => unknown
     headers?: () => unknown
@@ -258,8 +259,6 @@ interface GlobalThis {
       pumpChunk: (text: string) => Promise<boolean>,
     ) => Promise<void>
     streaming?: { complete?: boolean }
-    loadFullReactVendors?: () => boolean
-    loadRscReactVendors?: () => boolean
   }
 }
 

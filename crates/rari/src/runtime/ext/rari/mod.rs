@@ -13,7 +13,7 @@ extension!(
         "core/rari.ts",
         "http/api_handler.ts",
         "react/component_loader.ts",
-        "react/vendor_loaders.ts",
+        "react/react_globals.ts",
         "http/cookies.ts",
         "http/headers.ts",
         "cache/use_cache.ts",

@@ -5,12 +5,7 @@ use std::{
 
 use parking_lot::Mutex;
 
-use super::{
-    constants::{
-        LOAD_FULL_REACT_VENDORS_SCRIPT, LOAD_RSC_VENDORS_SCRIPT, component_registration_script,
-    },
-    pipelines::RenderPipelines,
-};
+use super::{constants::component_registration_script, pipelines::RenderPipelines};
 use crate::{
     error::RariError,
     rsc::{self, ComponentRegistry},
@@ -48,16 +43,6 @@ impl RscRenderer {
             return Ok(());
         }
 
-        self.runtime
-            .broadcast_script(
-                "init_rsc_namespace",
-                r"(function() {
-                    if (!globalThis['~rsc']) globalThis['~rsc'] = {};
-                    if (!globalThis['~rsc'].modules) globalThis['~rsc'].modules = {};
-                })()",
-            )
-            .await?;
-
         match self.pipelines.preload_streaming_pipeline().await {
             Ok(true) => {}
             Ok(false) => {
@@ -94,22 +79,6 @@ impl RscRenderer {
                 .map_err(|e| {
                     RariError::internal(format!("resync: inject imageSizeConfig failed: {e}"))
                 })?;
-        }
-
-        let vendors = runtime
-            .execute_script(
-                "<resync_load_react_server>".to_string(),
-                LOAD_RSC_VENDORS_SCRIPT.to_string(),
-            )
-            .await
-            .map_err(|e| RariError::internal(format!("resync: load RSC vendors failed: {e}")))?;
-        if vendors.as_bool() == Some(false) {
-            let _ = runtime
-                .execute_script(
-                    "resync_setup_react_vendors".to_string(),
-                    LOAD_FULL_REACT_VENDORS_SCRIPT.to_string(),
-                )
-                .await?;
         }
 
         for (name, script) in RenderPipelines::streaming_scripts()? {

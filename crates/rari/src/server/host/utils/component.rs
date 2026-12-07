@@ -184,23 +184,6 @@ pub fn has_top_level_use_server_directive(code: &str) -> bool {
     scan_directives(code).top_level.use_server
 }
 
-pub fn wrap_server_action_module(code: &str, module_id: &str) -> String {
-    if code.contains("Self-registering Production Component") {
-        return code.to_string();
-    }
-
-    let module_key = format!("__module_loaded_{}", module_id.cow_replace(&['/', '-'][..], "_"));
-
-    format!(
-        r"
-if (!globalThis.{module_key}) {{
-    globalThis.{module_key} = true;
-    {code}
-}}
-"
-    )
-}
-
 pub fn extract_component_id(file_path: &str) -> Result<String, RariError> {
     let path = Path::new(file_path);
 

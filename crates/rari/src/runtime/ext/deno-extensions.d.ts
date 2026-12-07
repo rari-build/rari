@@ -361,12 +361,26 @@ declare module 'ext:rari/react/metadata_collector.ts' {}
 declare module 'ext:rari/react/metadata_head.ts' {}
 declare module 'ext:rari/rsc/rsc_modules.ts' {}
 
-declare module 'ext:rari/react/vendor_loaders.ts' {
-  export function loadFullReactVendors(): boolean
-  export function loadRscReactVendors(): boolean
-}
+declare module 'ext:rari/react/react_globals.ts' {}
 
-declare module 'ext:rari/react/vendor/react.js' {}
-declare module 'ext:rari/react/vendor/react-dom-server-node.js' {}
-declare module 'ext:rari/react/vendor/react-server-dom-webpack-client.js' {}
-declare module 'ext:rari/react/vendor/react-server-dom-webpack-server.js' {}
+declare module 'ext:rari/react/vendor/react.js' {
+  const React: NonNullable<GlobalThis['React']>
+  export default React
+}
+declare module 'ext:rari/react/vendor/react-dom-server-node.js' {
+  export const renderToPipeableStream: NonNullable<
+    GlobalThis['~reactServer']
+  >['renderToPipeableStream']
+}
+declare module 'ext:rari/react/vendor/react-server-dom-webpack-client.js' {
+  export const createFromReadableStream: NonNullable<
+    GlobalThis['~flightClient']
+  >['createFromReadableStream']
+}
+declare module 'ext:rari/react/vendor/react-server-dom-webpack-server.js' {
+  type FlightServer = NonNullable<GlobalThis['~reactServerRenderer']>
+  export const renderToPipeableStream: FlightServer['renderToPipeableStream']
+  export const decodeAction: FlightServer['decodeAction']
+  export const decodeFormState: FlightServer['decodeFormState']
+  export const decodeReply: FlightServer['decodeReply']
+}

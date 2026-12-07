@@ -4,8 +4,8 @@ use deno_core::FastString;
 use tokio::sync::OnceCell;
 
 use super::constants::{
-    ACTION_SCRIPT, LOAD_FULL_REACT_VENDORS_SCRIPT, LOAD_RSC_VENDORS_SCRIPT, ROUTE_COMPOSER_SCRIPT,
-    RSC_RENDERER_SCRIPT, STREAMING_FIZZ_SCRIPT, STREAMING_PIPELINE_READY_CHECK,
+    ACTION_SCRIPT, ROUTE_COMPOSER_SCRIPT, RSC_RENDERER_SCRIPT, STREAMING_FIZZ_SCRIPT,
+    STREAMING_PIPELINE_READY_CHECK,
 };
 use crate::{
     error::RariError,
@@ -65,7 +65,7 @@ impl RenderPipelines {
     }
 
     pub(crate) async fn preload_streaming_pipeline(&self) -> Result<bool, RariError> {
-        if !self.try_load_full_react_vendors().await? {
+        if !self.react_vendors_ready().await? {
             return Ok(false);
         }
         self.load_pipeline_scripts(PipelineScripts::Streaming).await?;
@@ -75,13 +75,6 @@ impl RenderPipelines {
     }
 
     async fn load_rsc_pipeline(&self) -> Result<(), RariError> {
-        self.runtime
-            .broadcast_script("<load_react_server>", LOAD_RSC_VENDORS_SCRIPT)
-            .await
-            .map_err(|e| {
-                RariError::internal(format!("Failed to load React Server renderer: {e}"))
-            })?;
-
         self.load_pipeline_scripts(PipelineScripts::Rsc).await?;
 
         let ready = self
@@ -103,7 +96,7 @@ impl RenderPipelines {
     }
 
     async fn load_streaming_pipeline(&self) -> Result<(), RariError> {
-        if !self.try_load_full_react_vendors().await? {
+        if !self.react_vendors_ready().await? {
             return Err(RariError::internal(
                 "React vendor modules failed to initialize".to_string(),
             ));
@@ -125,11 +118,7 @@ impl RenderPipelines {
         Ok(())
     }
 
-    async fn try_load_full_react_vendors(&self) -> Result<bool, RariError> {
-        self.runtime
-            .broadcast_script("setup_react_vendors", LOAD_FULL_REACT_VENDORS_SCRIPT)
-            .await
-            .map_err(|e| RariError::internal(format!("Failed to load React vendors: {e}")))?;
+    async fn react_vendors_ready(&self) -> Result<bool, RariError> {
         let result = self
             .runtime
             .execute_script(

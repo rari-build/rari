@@ -107,7 +107,6 @@ function takeActionCall(): ServerActionCall {
 async function runServerAction(): Promise<Record<string, unknown>> {
   try {
     const call = takeActionCall()
-    if (typeof g['~rari']?.loadRscReactVendors === 'function') g['~rari'].loadRscReactVendors()
 
     const flightServer = g['~reactServerRenderer'] as FlightServerActions | undefined // oxlint-disable-line typescript/no-unsafe-type-assertion
     if (

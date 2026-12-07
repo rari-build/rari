@@ -2,8 +2,6 @@ async function encodeActionFlight(
   binaryKey: string,
   requestId: string,
 ): Promise<{ '~actionFlight': true }> {
-  if (typeof g['~rari']?.loadRscReactVendors === 'function') g['~rari'].loadRscReactVendors()
-
   const actionResult = g['~rari']?.pendingActionResults?.get(requestId)
   const refreshElement = g['~rari']?.actionRefreshElement
   const renderedSearch = g['~rari']?.actionRefreshSearch ?? ''
