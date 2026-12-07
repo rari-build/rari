@@ -46,14 +46,48 @@ pub fn type_strip(code: &str, options: &TypeStripOptions) -> Result<String, Type
 
     let mut bytes = code.as_bytes().to_vec();
     for span in stripper.blanks {
-        let range = span.start as usize..(span.end as usize).min(bytes.len());
-        for byte in bytes.get_mut(range).into_iter().flatten() {
-            if !matches!(*byte, b'\n' | b'\r') {
-                *byte = b' ';
+        let Some(source) = code.get(span.start as usize..span.end as usize) else {
+            continue;
+        };
+        for (offset, c) in source.char_indices() {
+            if is_js_whitespace_or_line_terminator(c) {
+                continue;
+            }
+            let start = span.start as usize + offset;
+            let blank: &[u8] = match c.len_utf8() {
+                1 => b" ",
+                2 => "\u{00A0}".as_bytes(),
+                3 => "\u{2002}".as_bytes(),
+                _ => " \u{FEFF}".as_bytes(),
+            };
+            if let Some(target) = bytes.get_mut(start..start + blank.len()) {
+                target.copy_from_slice(blank);
             }
         }
     }
     Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+const fn is_js_whitespace_or_line_terminator(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0009}'
+            | '\u{000A}'
+            | '\u{000B}'
+            | '\u{000C}'
+            | '\u{000D}'
+            | '\u{0020}'
+            | '\u{00A0}'
+            | '\u{1680}'
+            | '\u{2000}'
+            ..='\u{200A}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202F}'
+                | '\u{205F}'
+                | '\u{3000}'
+                | '\u{FEFF}'
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -594,5 +628,17 @@ mod tests {
     #[test]
     fn empty_code() {
         assert_eq!(stripped(""), "");
+    }
+
+    #[test]
+    fn non_ascii_types_keep_byte_and_utf16_positions() {
+        let code = "let a: \"é中😀\" = 1; foo();\nlet b: \"\u{2028}\" = 2;";
+        let out = stripped(code);
+        assert_eq!(out.len(), code.len());
+        let utf16_col = |s: &str| s.find("foo").map(|i| s[..i].encode_utf16().count());
+        assert_eq!(utf16_col(&out), utf16_col(code));
+        assert_eq!(out.matches('\u{2028}').count(), 1);
+        assert!(out.starts_with("let a"));
+        assert!(!out.contains('é') && !out.contains('中') && !out.contains('😀'));
     }
 }
