@@ -10,9 +10,17 @@ const PUBLIC_EVENTS: ReadonlySet<RariEventName> = new Set([
   RARI_EVENTS.navigateError,
 ])
 
-const listeners = new Map<RariEventName, Set<RariEventListener>>()
+declare global {
+  var __rariRouterBus: Map<RariEventName, Set<RariEventListener>> | undefined
+}
+
+function getListeners(): Map<RariEventName, Set<RariEventListener>> {
+  globalThis.__rariRouterBus ??= new Map()
+  return globalThis.__rariRouterBus
+}
 
 export function onRariEvent(name: RariEventName, listener: RariEventListener): () => void {
+  const listeners = getListeners()
   let set = listeners.get(name)
   if (set == null) {
     set = new Set()
@@ -30,7 +38,7 @@ function reportListenerError(error: unknown): void {
 }
 
 export function emitRariEvent(name: RariEventName, detail?: unknown): void {
-  const set = listeners.get(name)
+  const set = getListeners().get(name)
   if (set != null) {
     for (const listener of set) {
       try {
