@@ -357,15 +357,36 @@ function scanImportFromClause(
   return { sources: [], end: pos }
 }
 
-const PROMISE_MEMBERS = new Set(['then', 'catch', 'finally'])
+const TYPE_CONTEXT_KEYWORDS = ['as', 'satisfies', 'extends', 'implements', 'keyof']
+const TYPE_ALIAS_TAIL_REGEX = /\btype\s+[\w$]+\s*(?:<[^;=]*>\s*)?$/
 
-function isPrecededByTypeof(source: string, i: number): boolean {
+function previousSignificantIndex(source: string, i: number): number {
   let k = i - 1
   while (k >= 0 && isWhitespaceCode(source.charCodeAt(k))) k--
-  return k >= 5 && isKeywordAt(source, k - 5, 'typeof')
+  return k
 }
 
-function isTypeMemberAfterImportCall(source: string, specifierEnd: number, len: number): boolean {
+function typeofStartBefore(source: string, i: number): number | null {
+  const k = previousSignificantIndex(source, i)
+  return k >= 5 && isKeywordAt(source, k - 5, 'typeof') ? k - 5 : null
+}
+
+function isTypeContextBefore(source: string, i: number): boolean {
+  const k = previousSignificantIndex(source, i)
+  if (k < 0) return false
+  const ch = source.charCodeAt(k)
+  if (ch === CH_COLON || ch === CH_PIPE || ch === CH_AMP || ch === CH_LT) return true
+  if (ch === CH_EQUALS) return TYPE_ALIAS_TAIL_REGEX.test(source.slice(Math.max(0, k - 200), k))
+  return TYPE_CONTEXT_KEYWORDS.some(
+    keyword => k + 1 >= keyword.length && isKeywordAt(source, k + 1 - keyword.length, keyword),
+  )
+}
+
+function hasUncalledMemberAfterImportCall(
+  source: string,
+  specifierEnd: number,
+  len: number,
+): boolean {
   let pos = skipTrivia(source, specifierEnd, len)
   if (source.charCodeAt(pos) !== CH_CLOSE_PAREN) return false
   pos = skipTrivia(source, pos + 1, len)
@@ -373,7 +394,21 @@ function isTypeMemberAfterImportCall(source: string, specifierEnd: number, len: 
   pos = skipTrivia(source, pos + 1, len)
   const start = pos
   while (pos < len && isIdentifierPartCode(source.charCodeAt(pos))) pos++
-  return pos > start && !PROMISE_MEMBERS.has(source.slice(start, pos))
+  if (pos === start) return false
+  return source.charCodeAt(skipTrivia(source, pos, len)) !== CH_OPEN_PAREN
+}
+
+function isTypeOnlyImportCall(
+  source: string,
+  i: number,
+  specifierEnd: number,
+  len: number,
+): boolean {
+  const typeofStart = typeofStartBefore(source, i)
+  if (typeofStart !== null) return isTypeContextBefore(source, typeofStart)
+  return (
+    isTypeContextBefore(source, i) && hasUncalledMemberAfterImportCall(source, specifierEnd, len)
+  )
 }
 
 function collectImportSourcesAt(
@@ -395,7 +430,7 @@ function collectImportSourcesAt(
     pos++
     const specifier = readImportModuleSpecifier(source, pos, len)
     if (!specifier) return { sources: [], end: pos }
-    if (isPrecededByTypeof(source, i) || isTypeMemberAfterImportCall(source, specifier.end, len))
+    if (isTypeOnlyImportCall(source, i, specifier.end, len))
       return { sources: [], end: specifier.end }
     return { sources: [specifier.source], end: specifier.end }
   }
