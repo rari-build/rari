@@ -216,7 +216,7 @@ mod tests {
         let parsed = parse_args(svec!["--eval", "console.log(42)"]).unwrap();
         let result = translate_to_deno_args(parsed, false, true);
         // Eval code should be wrapped for child_process
-        assert!(result.deno_args.contains(&"eval".to_string()));
+        assert!(result.deno_args.iter().any(|item| item == "eval"));
         // Note: deno eval has implicit permissions, so -A is not added
         // The wrapped code should contain process.getBuiltinModule("vm").runInThisContext
         assert!(
@@ -231,37 +231,37 @@ mod tests {
     fn test_translate_inspect() {
         let parsed = parse_args(svec!["--inspect", "script.js"]).unwrap();
         let result = translate_to_deno_args(parsed, false, true);
-        assert!(result.deno_args.contains(&"--inspect=127.0.0.1:9229".to_string()));
-        assert!(result.deno_args.contains(&"script.js".to_string()));
+        assert!(result.deno_args.iter().any(|item| item == "--inspect=127.0.0.1:9229"));
+        assert!(result.deno_args.iter().any(|item| item == "script.js"));
     }
 
     #[test]
     fn test_translate_inspect_brk() {
         let parsed = parse_args(svec!["--inspect-brk", "script.js"]).unwrap();
         let result = translate_to_deno_args(parsed, false, true);
-        assert!(result.deno_args.contains(&"--inspect-brk=127.0.0.1:9229".to_string()));
+        assert!(result.deno_args.iter().any(|item| item == "--inspect-brk=127.0.0.1:9229"));
     }
 
     #[test]
     fn test_translate_watch() {
         let parsed = parse_args(svec!["--watch", "script.js"]).unwrap();
         let result = translate_to_deno_args(parsed, false, true);
-        assert!(result.deno_args.contains(&"--watch".to_string()));
+        assert!(result.deno_args.iter().any(|item| item == "--watch"));
     }
 
     #[test]
     fn test_translate_no_warnings() {
         let parsed = parse_args(svec!["--no-warnings", "script.js"]).unwrap();
         let result = translate_to_deno_args(parsed, false, true);
-        assert!(result.deno_args.contains(&"--quiet".to_string()));
-        assert!(result.node_options.contains(&"--no-warnings".to_string()));
+        assert!(result.deno_args.iter().any(|item| item == "--quiet"));
+        assert!(result.node_options.iter().any(|item| item == "--no-warnings"));
     }
 
     #[test]
     fn test_translate_conditions() {
         let parsed = parse_args(svec!["--conditions", "development", "script.js"]).unwrap();
         let result = translate_to_deno_args(parsed, false, true);
-        assert!(result.deno_args.contains(&"--conditions=development".to_string()));
+        assert!(result.deno_args.iter().any(|item| item == "--conditions=development"));
     }
 
     #[test]
@@ -269,7 +269,7 @@ mod tests {
         // Test the --conditions=custom format (with equals sign)
         let parsed = parse_args(svec!["--conditions=custom", "script.js"]).unwrap();
         let result = translate_to_deno_args(parsed, false, true);
-        assert!(result.deno_args.contains(&"--conditions=custom".to_string()),);
+        assert!(result.deno_args.iter().any(|item| item == "--conditions=custom"),);
     }
 
     #[test]
@@ -277,7 +277,7 @@ mod tests {
         // Test -C custom format (short alias)
         let parsed = parse_args(svec!["-C", "custom", "script.js"]).unwrap();
         let result = translate_to_deno_args(parsed, false, true);
-        assert!(result.deno_args.contains(&"--conditions=custom".to_string()),);
+        assert!(result.deno_args.iter().any(|item| item == "--conditions=custom"),);
     }
 
     #[test]
@@ -313,17 +313,17 @@ mod tests {
     fn test_translate_test_runner() {
         let parsed = parse_args(svec!["--test", "test.js"]).unwrap();
         let result = translate_to_deno_args(parsed, false, true);
-        assert!(result.deno_args.contains(&"test".to_string()));
-        assert!(result.deno_args.contains(&"-A".to_string()));
-        assert!(result.deno_args.contains(&"test.js".to_string()));
+        assert!(result.deno_args.iter().any(|item| item == "test"));
+        assert!(result.deno_args.iter().any(|item| item == "-A"));
+        assert!(result.deno_args.iter().any(|item| item == "test.js"));
     }
 
     #[test]
     fn test_translate_test_with_watch() {
         let parsed = parse_args(svec!["--test", "--watch", "test.js"]).unwrap();
         let result = translate_to_deno_args(parsed, false, true);
-        assert!(result.deno_args.contains(&"test".to_string()));
-        assert!(result.deno_args.contains(&"--watch".to_string()));
+        assert!(result.deno_args.iter().any(|item| item == "test"));
+        assert!(result.deno_args.iter().any(|item| item == "--watch"));
     }
 
     #[test]
@@ -335,7 +335,7 @@ mod tests {
             let parsed = parse_args(svec![subcommand, "jsr:@std/http/file-server"]).unwrap();
             let result = translate_to_deno_args(parsed, false, true);
             assert_eq!(result.deno_args[0], subcommand);
-            assert!(!result.deno_args.contains(&"run".to_string()));
+            assert!(!result.deno_args.iter().any(|item| item == "run"));
         }
     }
 
