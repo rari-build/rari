@@ -4896,6 +4896,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "mach2"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "76f73e6a42c27a75b23b28b48d624c604198b62333d1c88b9939fed29fc63cb3"
+
+[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7078,6 +7084,7 @@ dependencies = [
  "image",
  "libc",
  "lru 0.19.2",
+ "mach2",
  "nix 0.30.1",
  "node_resolver",
  "parking_lot 0.13.0",
