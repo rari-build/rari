@@ -312,7 +312,7 @@ primary_region = "iad"
   cpus = 1
 ```
 
-The generated `Dockerfile` installs `libfontconfig1`, installs dependencies with the package manager matching your lockfile (npm, pnpm, yarn, or bun), runs `rari build`, and starts the server on port 8080 with `RARI_HOST=0.0.0.0`.
+The generated `Dockerfile` installs `ca-certificates` and `libfontconfig1`, installs dependencies with the package manager matching your lockfile (npm, pnpm, yarn, or bun), runs `rari build`, and starts the server on port 8080 with `RARI_HOST=0.0.0.0`.
 
 ### Deploying to Fly.io
 
@@ -350,7 +350,7 @@ For containerized deployments, a minimal Dockerfile:
 ```dockerfile title="Dockerfile"
 FROM node:24.21-slim
 
-RUN apt-get update && apt-get install -y libfontconfig1 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y ca-certificates libfontconfig1 && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
