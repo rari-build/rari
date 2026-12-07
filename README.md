@@ -64,8 +64,6 @@ Huge thanks to these companies for supporting rari:
 
 [Neon](https://get.neon.com/KDQudHN) makes serverless Postgres with branching and scale to zero.
 
-Want to help keep rari going? [GitHub Sponsors](https://github.com/sponsors/skiniks) is the easiest way, or [reach out](https://github.com/rari-build/rari/discussions).
-
 ## License
 
 [MIT](LICENSE)
