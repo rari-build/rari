@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "noCheck": true,
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": ["polyfills"]
+}
