@@ -70,6 +70,18 @@ export async function load() {
     expect(analysis.importSources).toContain('@acme/pkg')
   })
 
+  it('ignores import() used as a type', () => {
+    const source = `
+type Res = import('node:http').ServerResponse
+type Mod = typeof import('node:fs')
+export function handle(res: import('node:net').Socket) {
+  return import('./runtime').then(m => m.run(res))
+}
+`
+
+    expect(analyzeModuleSource(source).importSources).toEqual(['./runtime'])
+  })
+
   it('matches legacy directive helpers', () => {
     const source = `"use server"
 

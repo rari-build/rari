@@ -969,6 +969,8 @@ export function transformInlineServerActions(
   code: string,
   moduleId: string,
 ): InlineServerActionTransformResult | null {
+  if (!code.includes(USE_SERVER)) return null
+
   const actions = locateInlineUseServerActions(code)
   if (actions.length === 0) return null
 
