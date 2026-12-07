@@ -6,6 +6,15 @@
 
 
 **Full Changelog**: https://github.com/rari-build/rari/compare/create-rari-app@0.5.36...create-rari-app@0.6.0
+## [create-rari-app@0.5.36] - 2026-11-16
+
+### 💼 Other
+
+- bump deps and actions by @skiniks
+- bump rari by @skiniks
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/create-rari-app@0.5.35...create-rari-app@0.5.36
 ## [create-rari-app@0.5.35] - 2026-11-12
 
 ### 🐛 Bug Fixes
@@ -194,15 +203,15 @@
 
 
 **Full Changelog**: https://github.com/rari-build/rari/compare/create-rari-app@0.5.17...create-rari-app@0.5.18
-## [0.14.12] - 2026-06-16
+## [create-rari-app@0.5.17] - 2026-06-16
 
 ### 🚀 Features
 
 - *(cli)* add clean command to rari CLI (#218) by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/v0.14.11...v0.14.12
-## [0.14.9] - 2026-06-11
+**Full Changelog**: https://github.com/rari-build/rari/compare/create-rari-app@0.5.16...create-rari-app@0.5.17
+## [create-rari-app@0.5.16] - 2026-06-11
 
 ### 🚀 Features
 
@@ -213,7 +222,15 @@
 - *(router)* reorganize imports and enhance utility functions by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/create-rari-app@0.5.15...v0.14.9
+**Full Changelog**: https://github.com/rari-build/rari/compare/create-rari-app@0.5.15...create-rari-app@0.5.16
+## [create-rari-app@0.5.12] - 2026-06-02
+
+### 💼 Other
+
+- Merge remote-tracking branch 'origin/main' into fix/rsc-suspense-state-leak by @skiniks
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/create-rari-app@0.5.11...create-rari-app@0.5.12
 ## [create-rari-app@0.5.9] - 2026-05-23
 
 ### 🚜 Refactor
@@ -436,6 +453,14 @@
 
 
 **Full Changelog**: https://github.com/rari-build/rari/compare/create-rari-app@0.3.6...create-rari-app@0.3.7
+## [create-rari-app@0.3.6] - 2026-01-21
+
+### 💼 Other
+
+- standardize rari branding to lowercase by @skiniks
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/create-rari-app@0.3.4...create-rari-app@0.3.6
 ## [create-rari-app@0.3.2] - 2026-01-13
 
 ### ⚙️ Miscellaneous Tasks
@@ -494,14 +519,22 @@
 
 
 **Full Changelog**: https://github.com/rari-build/rari/compare/create-rari-app@0.2.9...create-rari-app@0.2.11
-## [0.5.6] - 2025-12-09
+## [create-rari-app@0.2.6] - 2025-12-09
 
 ### ⚙️ Miscellaneous Tasks
 
 - upgrade dependencies and enhance linting rules by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/create-rari-app@0.2.5...v0.5.6
+**Full Changelog**: https://github.com/rari-build/rari/compare/create-rari-app@0.2.5...create-rari-app@0.2.6
+## [create-rari-app@0.2.5] - 2025-12-03
+
+### 💼 Other
+
+- Merge remote-tracking branch 'origin/main' by @skiniks
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/create-rari-app@0.2.4...create-rari-app@0.2.5
 ## [create-rari-app@0.2.4] - 2025-11-24
 
 ### 🚜 Refactor
@@ -592,7 +625,7 @@
 
 - @abw made their first contribution
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/v0.1.5...create-rari-app@0.1.8
+**Full Changelog**: https://github.com/rari-build/rari/compare/create-rari-app@0.1.6...create-rari-app@0.1.8
 ## [create-rari-app@0.1.6] - 2025-08-07
 
 ### 🐛 Bug Fixes
@@ -604,4 +637,3 @@
 - *(create-rari-app)* bump version to 0.1.5 and update App component by @skiniks
 
 
-**Full Changelog**: https://github.com/rari-build/rari/compare/v0.1.3...create-rari-app@0.1.6
