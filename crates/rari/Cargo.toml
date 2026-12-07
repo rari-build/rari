@@ -144,6 +144,9 @@ rustc-hash = { workspace = true }
 smallvec = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
+[target.'cfg(target_vendor = "apple")'.dependencies]
+mach2 = "0.8.0"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
   "Win32_Foundation",
