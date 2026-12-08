@@ -6,6 +6,8 @@ import { logError, logInfo, logSuccess, logWarn } from '@rari/logger'
 export { logError, logInfo, logSuccess, logWarn }
 
 export const MIN_SUPPORTED_NODE_MAJOR = 24
+export const RARI_BIN = './node_modules/.bin/rari'
+export const START_COMMAND = `${RARI_BIN} start`
 
 function errorMessage(error: unknown, fallback = 'Unknown error'): string {
   if (Error.isError(error)) return error.message

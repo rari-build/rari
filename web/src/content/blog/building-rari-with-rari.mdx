@@ -226,8 +226,8 @@ graph TB
     end
 
     PackageManager -->|"npm run build"| Vite8
-    PackageManager -->|"npm start"| NodeCLI
-    NodeCLI -->|"spawns Rust binary"| HTTP
+    PackageManager -->|"rari start"| NodeCLI
+    NodeCLI -->|"execs Rust binary"| HTTP
 
     Request["HTTP Request"] --> HTTP
     HTTP --> Router
@@ -257,7 +257,7 @@ graph TB
 
 ### The CLI and build toolchain
 
-rari requires Node.js ≥ 24.21.0, but not for the runtime. Node.js powers the orchestration layer: the `rari` CLI and the build toolchain. When you run `npm start`, the Node.js CLI spawns the Rust binary and exits. The Rust binary handles all HTTP requests with its embedded V8 engine.
+rari requires Node.js ≥ 24.21.0, but not for the runtime. Node.js powers the orchestration layer: the `rari` CLI and the build toolchain. When you run `rari start`, the Node.js CLI replaces itself with the Rust binary, so no Node.js process stays running. The Rust binary handles all HTTP requests with its embedded V8 engine.
 
 You need npm/pnpm/bun/yarn to get started, but the production runtime is pure Rust + V8.
 

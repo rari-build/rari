@@ -5,6 +5,7 @@ import {
   getInstallCommand,
   logInfo,
   printDeploymentSuccess,
+  START_COMMAND,
   updatePackageJsonForProvider,
 } from './utils'
 
@@ -39,7 +40,7 @@ function createRenderYaml(cwd: string) {
     runtime: node
     plan: free
     buildCommand: npm install --include=dev && npx rari build
-    startCommand: npm start
+    startCommand: ${START_COMMAND}
     healthCheckPath: /_rari/health
     envVars:
       - key: NODE_ENV

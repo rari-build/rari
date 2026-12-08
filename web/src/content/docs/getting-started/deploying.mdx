@@ -33,6 +33,8 @@ The server binds to `127.0.0.1:3000` by default. On supported platforms (Railway
 
 `rari start` finds the rari binary for your platform and replaces itself with it, so no Node.js process stays running next to the server. Flags after `start` (`--port`, `--host`, `--mode`) go straight to the binary. On Windows, `rari start` runs the binary as a child process instead.
 
+In production, run `./node_modules/.bin/rari start` rather than `npm start`. A package manager doesn't replace itself: `npm start` stays running as the server's parent for as long as the server runs, and receives the platform's stop signal first. The deployment configs that `rari deploy` generates use `./node_modules/.bin/rari start` for this reason.
+
 On `SIGTERM` or `SIGINT`, the server stops accepting connections and lets in-flight requests and streams finish for up to `RARI_SHUTDOWN_TIMEOUT` seconds before it exits.
 
 ## Environment Variables
@@ -178,7 +180,7 @@ import { defineRailway, github, project, service } from 'railway/iac'
 export default defineRailway(() => {
   const app = service('my-app', {
     source: github('acme/my-app', { branch: 'main' }),
-    start: 'npm start',
+    start: './node_modules/.bin/rari start',
     healthcheck: '/_rari/health',
     healthcheckTimeout: 300,
     deploy: {
@@ -256,7 +258,7 @@ services:
     runtime: node
     plan: free
     buildCommand: npm install --include=dev && npx rari build
-    startCommand: npm start
+    startCommand: ./node_modules/.bin/rari start
     healthCheckPath: /_rari/health
     envVars:
       - key: NODE_ENV
@@ -339,7 +341,7 @@ npm install
 npx rari build
 
 # Start the server
-PORT=8080 npx rari start
+PORT=8080 ./node_modules/.bin/rari start
 ```
 
 The key requirements:
@@ -370,7 +372,7 @@ ENV PORT=3000
 ENV RARI_HOST=0.0.0.0
 EXPOSE 3000
 
-CMD ["npm", "start"]
+CMD ["./node_modules/.bin/rari", "start"]
 ```
 
 The server binds to `0.0.0.0` by default on Railway, Render, and Fly.io, and to `127.0.0.1` elsewhere. These are only defaults: a `RARI_HOST` you set wins, so a value such as `127.0.0.1` stops external traffic even on those platforms. In a container or on any other host that needs external traffic, set `RARI_HOST=0.0.0.0` (as in the Dockerfile above) so the server is reachable.
