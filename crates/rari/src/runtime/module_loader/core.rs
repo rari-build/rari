@@ -63,7 +63,6 @@ const NODE_CONSOLE_SCOPE_SOURCE: &str = include_str!("../ext/runtime/node_consol
 const RELATIVE_CURRENT_PATH: &str = "./";
 const RELATIVE_UP_PATH: &str = "../";
 const RARI_INTERNAL_PATH: &str = "/rari_internal/";
-const RSC_REFERENCES_SPECIFIER: &str = "react-server-dom-rari/server";
 const RARI_RSC_REFERENCES_EXPORT: &str = "rari/runtime/rsc-references";
 const RARI_MDX_REGISTRY_SPECIFIER: &str = "rari/mdx/registry";
 const RARI_MDX_REGISTRY_INTERNAL: &str = "file:///rari_internal/mdx-registry.js";
@@ -1029,6 +1028,10 @@ impl ModuleLoader for RariModuleLoader {
                 );
             }
 
+            if specifier == RARI_RSC_REFERENCES_EXPORT {
+                return self.resolve_via_node_resolver(specifier, referrer);
+            }
+
             if specifier == "rari" || specifier.starts_with("rari/") {
                 let is_ssr_context = referrer.contains("/ssr/");
                 if is_ssr_context {
@@ -1039,10 +1042,6 @@ impl ModuleLoader for RariModuleLoader {
                     );
                     return self.resolve(&rari_url, referrer, kind);
                 }
-            }
-
-            if specifier == RSC_REFERENCES_SPECIFIER {
-                return self.resolve_via_node_resolver(RARI_RSC_REFERENCES_EXPORT, referrer);
             }
 
             if specifier == RARI_MDX_REGISTRY_SPECIFIER {

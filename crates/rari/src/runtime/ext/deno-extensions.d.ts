@@ -369,7 +369,7 @@ declare module 'ext:rari/react/vendor/react.js' {
 }
 declare module 'ext:rari/react/vendor/react-dom-server-node.js' {
   export const renderToPipeableStream: NonNullable<
-    GlobalThis['~reactServer']
+    GlobalThis['~reactDomServer']
   >['renderToPipeableStream']
 }
 declare module 'ext:rari/react/vendor/react-server-dom-webpack-client.js' {
@@ -378,7 +378,7 @@ declare module 'ext:rari/react/vendor/react-server-dom-webpack-client.js' {
   >['createFromReadableStream']
 }
 declare module 'ext:rari/react/vendor/react-server-dom-webpack-server.js' {
-  type FlightServer = NonNullable<GlobalThis['~reactServerRenderer']>
+  type FlightServer = NonNullable<GlobalThis['~flightServer']>
   export const renderToPipeableStream: FlightServer['renderToPipeableStream']
   export const decodeAction: FlightServer['decodeAction']
   export const decodeFormState: FlightServer['decodeFormState']

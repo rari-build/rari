@@ -399,10 +399,6 @@ async function loadEntryClient(
   return layoutCssImports !== '' ? `${layoutCssImports}\n${body}` : body
 }
 
-async function loadRscReferences(): Promise<string> {
-  return loadRuntimeFile('rsc-references.mjs')
-}
-
 async function writeImageConfig(
   projectRoot: string,
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types
@@ -708,8 +704,6 @@ async function loadNamedVirtualModule(
       ctx.getKnownClientComponentPaths,
     )
   }
-
-  if (id === 'react-server-dom-rari/server') return loadRscReferences()
 
   const runtimeDist = RUNTIME_DIST_VIRTUALS.get(id)
   if (runtimeDist != null) return loadRuntimeDistVirtual(runtimeDist)
@@ -1545,7 +1539,7 @@ if (import.meta.hot) {
 
     const idJson = JSON.stringify(moduleId)
     if (!hasRegisterServerReferenceImport(newCode)) {
-      newCode += '\n\nimport {registerServerReference} from "react-server-dom-rari/server";\n'
+      newCode += '\n\nimport {registerServerReference} from "rari/runtime/rsc-references";\n'
     } else {
       newCode += '\n'
     }
@@ -1607,7 +1601,7 @@ if (import.meta.hot) {
     if (exportedNames.length === 0) return ''
 
     const idJson = JSON.stringify(id)
-    let newCode = 'import {registerClientReference} from "react-server-dom-rari/server";\n'
+    let newCode = 'import {registerClientReference} from "rari/runtime/rsc-references";\n'
 
     for (const name of exportedNames) {
       if (name === 'default') {
@@ -1752,7 +1746,7 @@ if (import.meta.hot) {
     }
 
     if (clientRefHelpers.size > 0) {
-      modifiedCode = ensureNamedImportFromModule(modifiedCode, 'react-server-dom-rari/server', [
+      modifiedCode = ensureNamedImportFromModule(modifiedCode, 'rari/runtime/rsc-references', [
         ...clientRefHelpers,
       ])
     }
@@ -1858,7 +1852,7 @@ if (import.meta.hot) {
     }
 
     if (collected.clientRefHelpers.size > 0) {
-      modifiedCode = ensureNamedImportFromModule(modifiedCode, 'react-server-dom-rari/server', [
+      modifiedCode = ensureNamedImportFromModule(modifiedCode, 'rari/runtime/rsc-references', [
         ...collected.clientRefHelpers,
       ])
     }
@@ -2572,8 +2566,6 @@ ${clientTransformedCode}`
         id === 'react-server-dom-webpack/client.browser'
       )
         return 'virtual:react-flight-client.ts'
-
-      if (id === 'react-server-dom-rari/server') return id
 
       if (importer != null && importer !== '' && importer.startsWith('virtual:')) {
         const resolved = resolveVirtualRelativeImport(id, importer)

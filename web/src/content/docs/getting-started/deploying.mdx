@@ -31,19 +31,24 @@ rari start
 
 The server binds to `127.0.0.1:3000` by default. On supported platforms (Railway, Render, Fly.io), it automatically binds to `0.0.0.0` so the host can route external traffic to your app.
 
+`rari start` finds the rari binary for your platform and replaces itself with it, so no Node.js process stays running next to the server. Flags after `start` (`--port`, `--host`, `--mode`) go straight to the binary. On Windows, `rari start` runs the binary as a child process instead.
+
+On `SIGTERM` or `SIGINT`, the server stops accepting connections and lets in-flight requests and streams finish for up to `RARI_SHUTDOWN_TIMEOUT` seconds before it exits.
+
 ## Environment Variables
 
-| Variable            | Description                                                               | Default                                                         |
-| ------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `PORT`              | Server port                                                               | `3000`                                                          |
-| `RSC_PORT`          | Alternative server port (fallback if `PORT` is not set)                   | `3000`                                                          |
-| `NODE_ENV`          | Environment mode                                                          | `production` for `rari start`, `development` for `rari dev`     |
-| `RUST_LOG`          | Rust runtime log level (`error`, `warn`, `info`, `debug`, `trace`)        | `error`                                                         |
-| `RARI_HOST`         | Server bind address                                                       | `127.0.0.1` (`0.0.0.0` on Railway, Render, and Fly.io)          |
-| `HOST`              | Server bind address (fallback if `RARI_HOST` is not set)                  | `127.0.0.1` (`0.0.0.0` on Railway, Render, and Fly.io)          |
-| `RARI_JS_POOL_SIZE` | Number of rendering workers (see [Rendering workers](#rendering-workers)) | CPU cores available, up to 8, in production; `1` in development |
+| Variable                | Description                                                               | Default                                                         |
+| ----------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `PORT`                  | Server port                                                               | `3000`                                                          |
+| `NODE_ENV`              | Environment mode                                                          | `production` once `dist/` exists, otherwise `development`       |
+| `RUST_LOG`              | Rust runtime log level (`error`, `warn`, `info`, `debug`, `trace`)        | `error` in production, `info` in development                    |
+| `RARI_HOST`             | Server bind address                                                       | `127.0.0.1` (`0.0.0.0` on Railway, Render, and Fly.io)          |
+| `RARI_SHUTDOWN_TIMEOUT` | Seconds to let in-flight requests finish after `SIGTERM` or `SIGINT`      | `30`                                                            |
+| `RARI_JS_POOL_SIZE`     | Number of rendering workers (see [Rendering workers](#rendering-workers)) | CPU cores available, up to 8, in production; `1` in development |
 
-`PORT` takes precedence over `RSC_PORT`, and `RARI_HOST` takes precedence over `HOST`. Most hosting platforms set `PORT` automatically.
+Command-line flags win over environment variables. Most hosting platforms set `PORT` automatically.
+
+The server also reads a `.env` file from the directory it starts in. Variables already set in the environment win over the file.
 
 ## Rendering Workers
 
@@ -368,7 +373,38 @@ EXPOSE 3000
 CMD ["npm", "start"]
 ```
 
-The server binds to `0.0.0.0` by default on Railway, Render, and Fly.io, and to `127.0.0.1` elsewhere. These are only defaults: a `RARI_HOST` or `HOST` you set wins, so a value such as `127.0.0.1` stops external traffic even on those platforms. In a container or on any other host that needs external traffic, set `RARI_HOST=0.0.0.0` (as in the Dockerfile above), or set `HOST=0.0.0.0` when `RARI_HOST` isn't set, so the server is reachable.
+The server binds to `0.0.0.0` by default on Railway, Render, and Fly.io, and to `127.0.0.1` elsewhere. These are only defaults: a `RARI_HOST` you set wins, so a value such as `127.0.0.1` stops external traffic even on those platforms. In a container or on any other host that needs external traffic, set `RARI_HOST=0.0.0.0` (as in the Dockerfile above) so the server is reachable.
+
+### Run Without Node.js
+
+The server is a single Rust binary, so the runtime image doesn't need Node.js. Build with Node, then copy the app into a slim image and run the binary as the entrypoint:
+
+```dockerfile title="Dockerfile"
+FROM node:24.21-trixie-slim AS build
+
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY . .
+RUN npx rari build
+
+FROM debian:trixie-slim
+
+RUN apt-get update && apt-get install -y ca-certificates libfontconfig1 && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY --from=build /app /app
+
+ENV PORT=3000
+ENV RARI_HOST=0.0.0.0
+EXPOSE 3000
+
+ENTRYPOINT ["/app/node_modules/rari-linux-x64/bin/rari"]
+```
+
+Use `rari-linux-arm64` on ARM hosts. Run the binary from the project directory: it reads `dist/` and `node_modules` from there, and starts in production mode because `dist/` exists. It reads the same flags and [environment variables](#environment-variables) as `rari start`, and handles `SIGTERM` itself, so container stop drains in-flight requests.
 
 ## Related
 

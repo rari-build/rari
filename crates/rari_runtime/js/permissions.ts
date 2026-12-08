@@ -1,6 +1,6 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
-/* oxlint-disable typescript/prefer-readonly-parameter-types */
 
+// oxlint-disable typescript/prefer-readonly-parameter-types
 const { core, primordials } = __bootstrap
 const { op_query_permission, op_request_permission, op_revoke_permission } = core.ops
 const {

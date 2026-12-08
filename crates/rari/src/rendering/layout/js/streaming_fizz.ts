@@ -1,5 +1,4 @@
 // oxlint-disable typescript/prefer-readonly-parameter-types
-
 ;(() => {
   if (typeof g['~rari']?.renderStreamingDocument === 'function') return
 

@@ -1,10 +1,11 @@
 import process from 'node:process'
 import {
   detectPackageManager,
-  getDeploymentConfig,
+  getStartArgs,
   isFlyEnvironment,
   isRailwayEnvironment,
   isRenderEnvironment,
+  parseCliArgv,
 } from '@rari/cli'
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test'
 
@@ -14,7 +15,6 @@ describe('cli', () => {
   beforeEach(() => {
     process.env = { ...originalEnv }
     delete process.env.RARI_HOST
-    delete process.env.HOST
   })
 
   afterEach(() => {
@@ -112,81 +112,35 @@ describe('cli', () => {
     })
   })
 
-  describe('deployment configuration', () => {
-    it('should use platform port when available', () => {
+  describe('start arguments', () => {
+    it('passes everything after start through to the binary', () => {
+      expect(getStartArgs(['start', '--port', '8080', '-H', '0.0.0.0'])).toEqual([
+        '--port',
+        '8080',
+        '-H',
+        '0.0.0.0',
+      ])
+    })
+
+    it('adds no flags of its own', () => {
       process.env.PORT = '8080'
-      const config = getDeploymentConfig()
-      expect(config.port).toBe('8080')
-    })
-
-    it('should use RSC_PORT as fallback', () => {
-      delete process.env.PORT
-      process.env.RSC_PORT = '9000'
-      const config = getDeploymentConfig()
-      expect(config.port).toBe('9000')
-    })
-
-    it('should default to 3000', () => {
-      delete process.env.PORT
-      delete process.env.RSC_PORT
-      const config = getDeploymentConfig()
-      expect(config.port).toBe('3000')
-    })
-
-    it('should handle NODE_ENV', () => {
       process.env.NODE_ENV = 'development'
-      const config = getDeploymentConfig()
-      expect(config.mode).toBe('development')
-    })
-
-    it('should default to production mode', () => {
-      delete process.env.NODE_ENV
-      const config = getDeploymentConfig()
-      expect(config.mode).toBe('production')
-    })
-
-    it('should use 0.0.0.0 for Railway environment', () => {
-      process.env.RAILWAY_ENVIRONMENT = 'production'
-      const config = getDeploymentConfig()
-      expect(config.host).toBe('0.0.0.0')
-    })
-
-    it('should use 0.0.0.0 for Render environment', () => {
-      delete process.env.RAILWAY_ENVIRONMENT
-      process.env.RENDER = 'true'
-      const config = getDeploymentConfig()
-      expect(config.host).toBe('0.0.0.0')
-    })
-
-    it('should use 0.0.0.0 for Fly environment', () => {
-      delete process.env.RAILWAY_ENVIRONMENT
-      delete process.env.RENDER
       process.env.FLY_APP_NAME = 'test-app'
-      const config = getDeploymentConfig()
-      expect(config.host).toBe('0.0.0.0')
+      expect(getStartArgs(['start'])).toEqual([])
     })
 
-    it('should prefer RARI_HOST over platform defaults', () => {
-      process.env.FLY_APP_NAME = 'test-app'
-      process.env.RARI_HOST = '192.168.1.10'
-      const config = getDeploymentConfig()
-      expect(config.host).toBe('192.168.1.10')
+    it('forwards help flags after start to the binary', () => {
+      expect(parseCliArgv(['start', '--help'])).toEqual({ command: 'start', args: ['--help'] })
+      expect(parseCliArgv(['start', '-h'])).toEqual({ command: 'start', args: ['-h'] })
     })
 
-    it('should use 127.0.0.1 for local environments', () => {
-      delete process.env.RAILWAY_ENVIRONMENT
-      delete process.env.RAILWAY_PROJECT_ID
-      delete process.env.RAILWAY_SERVICE_ID
-      delete process.env.RENDER
-      delete process.env.RENDER_SERVICE_ID
-      delete process.env.RENDER_SERVICE_NAME
-      delete process.env.FLY_APP_NAME
-      delete process.env.FLY_MACHINE_ID
-      delete process.env.FLY_ALLOC_ID
-      delete process.env.RARI_HOST
+    it('keeps top-level help for the Node CLI', () => {
+      expect(parseCliArgv(['--help']).command).toBe('help')
+      expect(parseCliArgv(['build', '-h']).command).toBe('help')
+    })
 
-      const config = getDeploymentConfig()
-      expect(config.host).toBe('127.0.0.1')
+    it('returns no arguments when start is absent', () => {
+      expect(getStartArgs(['dev', '--port', '8080'])).toEqual([])
     })
   })
 })

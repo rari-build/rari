@@ -20,8 +20,5 @@
   "bin": {
     "rari": "{BIN_PATH}"
   },
-  "files": ["LICENSE", "README.md", "{BIN_FILE}"],
-  "engines": {
-    "node": "^24.21.0 || >=26.0.0"
-  }
+  "files": ["LICENSE", "README.md", "{BIN_FILE}"]
 }

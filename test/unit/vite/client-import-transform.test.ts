@@ -53,7 +53,7 @@ describe('buildClientReferenceReplacementFromImport', () => {
 })
 
 describe('ensureNamedImportFromModule', () => {
-  const mod = 'react-server-dom-rari/server'
+  const mod = 'rari/runtime/rsc-references'
 
   it('prepends a new import when none exists', () => {
     const code = `export default function Page() {}\n`
@@ -69,7 +69,7 @@ describe('ensureNamedImportFromModule', () => {
     expect(result).toBe(
       `import { registerServerReference, registerClientReference } from ${JSON.stringify(mod)};\nexport default function Page() {}\n`,
     )
-    expect(result.match(/from "react-server-dom-rari\/server"/g)).toHaveLength(1)
+    expect(result.match(/from "rari\/runtime\/rsc-references"/g)).toHaveLength(1)
   })
 
   it('preserves a default binding when merging named imports', () => {
@@ -86,6 +86,21 @@ describe('ensureNamedImportFromModule', () => {
     const result = ensureNamedImportFromModule(code, mod, ['registerClientReference'])
 
     expect(result).toBe(`import { registerClientReference } from ${JSON.stringify(mod)};\n${code}`)
+  })
+
+  it('binds the generated name when the helper is only imported under an alias', () => {
+    const code = `import { registerClientReference as rcr } from ${JSON.stringify(mod)};\n`
+    const result = ensureNamedImportFromModule(code, mod, ['registerClientReference'])
+
+    expect(result).toBe(
+      `import { registerClientReference as rcr, registerClientReference } from ${JSON.stringify(mod)};\n`,
+    )
+  })
+
+  it('leaves the code unchanged when the helper is already bound', () => {
+    const code = `import { registerClientReference } from ${JSON.stringify(mod)};\n`
+
+    expect(ensureNamedImportFromModule(code, mod, ['registerClientReference'])).toBe(code)
   })
 })
 

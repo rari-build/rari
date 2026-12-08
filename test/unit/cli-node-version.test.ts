@@ -75,31 +75,23 @@ describe('cli node version check', () => {
 
     expect(message).toContain(`rari requires Node ${SUPPORTED_NODE_RANGE}`)
     expect(message).toContain('found 22.11.0')
-    expect(message).toContain('platform binary')
   })
 })
 
 describe('missing binary message', () => {
   it('names the package and the likely causes', () => {
-    const message = getMissingBinaryMessage('rari-linux-x64', '24.21.0')
+    const message = getMissingBinaryMessage('rari-linux-x64')
 
     expect(message).toContain('Failed to locate rari binary for rari-linux-x64')
-    expect(message).toContain(SUPPORTED_NODE_RANGE)
     expect(message).toContain('--omit=optional')
     expect(message).toContain('--include=optional')
     expect(message).toContain('supportedArchitectures')
     expect(message).toContain('npm install rari-linux-x64')
   })
 
-  it('points at the running Node version when it is unsupported', () => {
-    const message = getMissingBinaryMessage('rari-linux-x64', '22.11.0')
+  it('does not blame the Node version', () => {
+    const message = getMissingBinaryMessage('rari-linux-x64')
 
-    expect(message).toContain('you are running 22.11.0')
-  })
-
-  it('does not blame the running Node version when it is supported', () => {
-    const message = getMissingBinaryMessage('rari-linux-x64', '24.21.0')
-
-    expect(message).not.toContain('you are running')
+    expect(message).not.toContain('Node')
   })
 })

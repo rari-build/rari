@@ -1,5 +1,4 @@
 // oxlint-disable typescript/prefer-readonly-parameter-types
-
 declare namespace Deno {
   namespace core {
     namespace ops {

@@ -1,5 +1,4 @@
 // oxlint-disable typescript/prefer-readonly-parameter-types
-
 import { core } from 'ext:core/mod.js'
 
 const { initializeDebugEnv } = core.loadExtScript<

@@ -1,7 +1,8 @@
 use std::{
-    env, error,
+    env, error, future,
     io::{self, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
+    time::Duration,
 };
 
 use clap::{Arg, ArgAction, Command};
@@ -11,19 +12,34 @@ use rari::{
         Server,
         config::{Config, Mode},
         image::{ImageConfig, ImageOptimizer, scan_for_image_usage},
+        launch::{self, LaunchArgs, LaunchConfig},
     },
     telemetry,
 };
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
-use tokio::fs;
+use tokio::{fs, runtime, sync::oneshot, time};
 use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn error::Error + Send + Sync>> {
+fn main() -> Result<(), Box<dyn error::Error + Send + Sync>> {
     let matches = cli().get_matches();
 
+    let project_dir = env::current_dir()?;
+    let dotenv_result = launch::load_dotenv(&project_dir);
+
+    let runtime = runtime::Builder::new_multi_thread().enable_all().build()?;
+    let result = runtime.block_on(run(matches, &project_dir, dotenv_result));
+    runtime.shutdown_timeout(Duration::from_secs(1));
+    result
+}
+
+async fn run(
+    matches: clap::ArgMatches,
+    project_dir: &Path,
+    dotenv_result: Result<bool, dotenvy::Error>,
+) -> Result<(), Box<dyn error::Error + Send + Sync>> {
     if let Some(("optimize-images", sub_matches)) = matches.subcommand() {
         init_logging_for_subcommand(sub_matches)?;
+        log_dotenv_result(dotenv_result);
         CryptoProvider::install_default(aws_lc_rs::default_provider())
             .map_err(|_| "Failed to install rustls crypto provider")?;
         let dry_run = sub_matches.get_flag("dry-run");
@@ -35,12 +51,26 @@ async fn main() -> Result<(), Box<dyn error::Error + Send + Sync>> {
         return run_scan_images(sub_matches);
     }
 
-    init_logging(&matches)?;
+    let launch = LaunchConfig::from_process_env(
+        LaunchArgs::new(
+            matches.get_one::<String>("mode").map(String::as_str),
+            matches.get_one::<String>("host").map(String::as_str),
+            matches.get_one::<u16>("port").copied(),
+        ),
+        project_dir,
+    )?;
+    let shutdown_timeout = launch::shutdown_timeout(|name| env::var(name).ok())?;
+
+    init_logging(&matches, launch.mode)?;
+    log_dotenv_result(dotenv_result);
+    if let Some(platform) = launch.platform {
+        tracing::info!("{platform} environment detected");
+    }
 
     CryptoProvider::install_default(aws_lc_rs::default_provider())
         .map_err(|_| "Failed to install rustls crypto provider")?;
 
-    let config = load_configuration(&matches)?;
+    let config = load_configuration(&launch)?;
 
     apply_v8_flags_from_env();
 
@@ -51,7 +81,7 @@ async fn main() -> Result<(), Box<dyn error::Error + Send + Sync>> {
         e
     })?;
 
-    let result = server.start_with_shutdown(setup_shutdown_signal()).await;
+    let result = serve_until_drained(server, shutdown_timeout).await;
     telemetry::shutdown();
     result.map_err(|e| {
         tracing::error!("Server error: {}", e);
@@ -59,6 +89,52 @@ async fn main() -> Result<(), Box<dyn error::Error + Send + Sync>> {
     })?;
 
     Ok(())
+}
+
+async fn serve_until_drained(server: Server, drain_timeout: Duration) -> Result<(), RariError> {
+    let (signalled_tx, signalled_rx) = oneshot::channel::<()>();
+    let shutdown = async move {
+        setup_shutdown_signal().await;
+        tracing::info!(
+            "Shutdown signal received, draining in-flight requests (timeout {}s)",
+            drain_timeout.as_secs()
+        );
+        let _ = signalled_tx.send(());
+    };
+
+    let serve = server.start_with_shutdown(shutdown);
+    tokio::pin!(serve);
+
+    let drain_deadline = async {
+        match signalled_rx.await {
+            Ok(()) => time::sleep(drain_timeout).await,
+            Err(_) => future::pending().await,
+        }
+    };
+
+    tokio::select! {
+        result = &mut serve => {
+            if result.is_ok() {
+                tracing::info!("Server drained and stopped");
+            }
+            result
+        }
+        () = drain_deadline => {
+            tracing::warn!(
+                "Shutdown timeout of {}s elapsed with requests still in flight; exiting",
+                drain_timeout.as_secs()
+            );
+            Ok(())
+        }
+    }
+}
+
+fn log_dotenv_result(result: Result<bool, dotenvy::Error>) {
+    match result {
+        Ok(true) => tracing::debug!("Loaded environment from .env"),
+        Ok(false) => {}
+        Err(error) => tracing::warn!("Failed to load .env: {error}"),
+    }
 }
 
 fn cli() -> Command {
@@ -113,26 +189,23 @@ fn cli() -> Command {
                 .short('m')
                 .long("mode")
                 .value_name("MODE")
-                .help("Server mode: development or production")
-                .value_parser(["development", "dev", "production", "prod"])
-                .default_value("development"),
+                .help("Server mode: development or production [default: NODE_ENV, then production when dist/ exists, otherwise development]")
+                .value_parser(["development", "dev", "production", "prod"]),
         )
         .arg(
             Arg::new("host")
                 .short('H')
                 .long("host")
                 .value_name("HOST")
-                .help("Server host address")
-                .default_value("127.0.0.1"),
+                .help("Server host address [default: RARI_HOST, 0.0.0.0 on Railway/Render/Fly, otherwise 127.0.0.1]"),
         )
         .arg(
             Arg::new("port")
                 .short('p')
                 .long("port")
                 .value_name("PORT")
-                .help("Server port")
-                .value_parser(clap::value_parser!(u16))
-                .default_value("3000"),
+                .help("Server port [default: PORT, otherwise 3000]")
+                .value_parser(clap::value_parser!(u16)),
         )
         .arg(
             Arg::new("verbose")
@@ -252,20 +325,14 @@ fn init_logging_for_subcommand(matches: &clap::ArgMatches) -> Result<(), RariErr
     Ok(())
 }
 
-fn init_logging(matches: &clap::ArgMatches) -> Result<(), RariError> {
+fn init_logging(matches: &clap::ArgMatches, mode: Mode) -> Result<(), RariError> {
     let verbose = matches.get_flag("verbose");
     let quiet = matches.get_flag("quiet");
 
-    let default_level = if verbose {
-        "debug"
-    } else if quiet {
-        "warn"
-    } else {
-        "info"
-    };
+    let default_directive = launch::default_log_directive(mode, verbose, quiet);
 
     let env_filter = EnvFilter::try_from_default_env()
-        .or_else(|_| EnvFilter::try_new(format!("rari={default_level}")))
+        .or_else(|_| EnvFilter::try_new(default_directive))
         .map_err(|e| RariError::configuration(format!("Failed to create log filter: {e}")))?;
 
     tracing_subscriber::registry()
@@ -284,27 +351,12 @@ fn init_logging(matches: &clap::ArgMatches) -> Result<(), RariError> {
     Ok(())
 }
 
-fn load_configuration(matches: &clap::ArgMatches) -> Result<Config, RariError> {
-    let mode_str = matches
-        .get_one::<String>("mode")
-        .ok_or_else(|| RariError::configuration("Mode argument is required".to_string()))?;
-
-    let mode = match mode_str.as_str() {
-        "development" | "dev" => Mode::Development,
-        "production" | "prod" => Mode::Production,
-        mode => return Err(RariError::configuration(format!("Invalid mode: {mode}"))),
-    };
-
-    let mut config = Config::load_from_env_for_mode(mode)
+fn load_configuration(launch: &LaunchConfig) -> Result<Config, RariError> {
+    let mut config = Config::load_from_env_for_mode(launch.mode)
         .map_err(|e| RariError::configuration(format!("Failed to load configuration: {e}")))?;
 
-    if let Some(host) = matches.get_one::<String>("host") {
-        config.server.host.clone_from(host);
-    }
-
-    if let Some(&port) = matches.get_one::<u16>("port") {
-        config.server.port = port;
-    }
+    config.server.host.clone_from(&launch.host);
+    config.server.port = launch.port;
 
     validate_configuration(&config)?;
 
@@ -352,8 +404,6 @@ async fn setup_shutdown_signal_unix() {
     let mut sigterm = match signal(SignalKind::terminate()) {
         Ok(sigterm) => sigterm,
         Err(error) => {
-            use std::future;
-
             tracing::error!("Failed to create SIGTERM handler: {error}");
             future::pending::<()>().await;
             return;

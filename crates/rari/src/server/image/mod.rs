@@ -1,4 +1,4 @@
-use std::{env, sync::Arc};
+use std::sync::Arc;
 
 pub mod cache;
 mod config;
@@ -31,6 +31,7 @@ use crate::{
 #[non_exhaustive]
 pub struct ImageState {
     pub optimizer: Arc<ImageOptimizer>,
+    pub is_production: bool,
 }
 
 fn wants_blur_data_url(blur: Option<&str>) -> bool {
@@ -43,8 +44,7 @@ pub async fn handle_image_request(
 ) -> Result<Response, ImageError> {
     if wants_blur_data_url(params.blur.as_deref()) {
         let data_url = state.optimizer.ensure_blur_data_url(&params.url).await?;
-        let is_production = env::var("NODE_ENV").map(|v| v == "production").unwrap_or(false);
-        let cache_header = if is_production {
+        let cache_header = if state.is_production {
             "public, max-age=31536000, immutable"
         } else {
             "public, max-age=0, must-revalidate"
@@ -70,9 +70,7 @@ pub async fn handle_image_request(
         ImageFormat::Gif => "image/gif",
     };
 
-    let is_production = env::var("NODE_ENV").map(|v| v == "production").unwrap_or(false);
-
-    let cache_header = if is_production {
+    let cache_header = if state.is_production {
         "public, max-age=31536000, immutable"
     } else {
         "public, max-age=0, must-revalidate"

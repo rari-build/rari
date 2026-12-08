@@ -1,5 +1,4 @@
 // oxlint-disable typescript/prefer-readonly-parameter-types
-
 ;(function initRouteComposer() {
   if (
     typeof g['~rari']?.composeRoute === 'function' &&

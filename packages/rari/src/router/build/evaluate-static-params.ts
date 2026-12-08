@@ -8,15 +8,6 @@ const FORCE_KILL_GRACE_MS = 1_000
 export async function evaluateGenerateStaticParams(compiledPath: string): Promise<unknown> {
   const href = pathToFileURL(compiledPath).href
   const script = `
-import { registerHooks } from "node:module";
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === "react-server-dom-rari/server") {
-      return nextResolve("rari/runtime/rsc-references", context);
-    }
-    return nextResolve(specifier, context);
-  },
-});
 const mod = await import(${JSON.stringify(href)});
 const result =
   typeof mod.generateStaticParams !== "function"

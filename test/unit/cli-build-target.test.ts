@@ -4,7 +4,6 @@ import path from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
 import {
   findImageConfigPath,
-  outDirFromImageConfigPath,
   readBuildOutDir,
   readDefaultPackageTarget,
   resolveConfiguredBuildOutDir,
@@ -65,7 +64,6 @@ describe('cli build target resolution', () => {
       expect(resolveConfiguredBuildOutDir(root)).toBe(clientOutDir)
       const imageConfigPath = findImageConfigPath(root)
       expect(imageConfigPath).toBe(path.join(serverDir, 'image.json'))
-      expect(outDirFromImageConfigPath(imageConfigPath!, root)).toBe(clientOutDir)
     } finally {
       fs.rmSync(root, { recursive: true, force: true })
     }
@@ -98,7 +96,6 @@ describe('cli build target resolution', () => {
 
       const imageConfigPath = findImageConfigPath(packageRoot)
       expect(imageConfigPath).toBe(path.join(serverDir, 'image.json'))
-      expect(outDirFromImageConfigPath(imageConfigPath!, packageRoot)).toBe(clientOutDir)
 
       expect(resolveViteBuildPackageRoot(root, 'vite')).toBe(root)
     } finally {
@@ -127,7 +124,6 @@ describe('cli build target resolution', () => {
 
       const imageConfigPath = findImageConfigPath(repo)
       expect(imageConfigPath).toBe(path.join(serverDir, 'image.json'))
-      expect(outDirFromImageConfigPath(imageConfigPath!, repo)).toBe(clientOutDir)
     } finally {
       fs.rmSync(repo, { recursive: true, force: true })
     }
@@ -151,7 +147,6 @@ describe('cli build target resolution', () => {
     try {
       const imageConfigPath = findImageConfigPath(root)
       expect(imageConfigPath).toBe(path.join(serverDir, 'image.json'))
-      expect(outDirFromImageConfigPath(imageConfigPath!, root)).toBe(clientOutDir)
     } finally {
       fs.rmSync(root, { recursive: true, force: true })
     }

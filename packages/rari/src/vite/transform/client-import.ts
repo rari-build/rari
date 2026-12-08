@@ -19,28 +19,24 @@ export function ensureNamedImportFromModule(
     imp => imp.source === moduleSource && !imp.typeOnly && !imp.sideEffectOnly,
   )
 
-  const bindings = new Map<string, string>()
-  if (existing != null) {
-    for (const spec of existing.named) {
-      if (!spec.typeOnly) bindings.set(spec.imported, spec.local)
-    }
-  }
-  for (const name of names) {
-    if (!bindings.has(name)) bindings.set(name, name)
-  }
-
-  const namedList = [...bindings.entries()].map(([imported, local]) =>
-    imported === local ? imported : `${imported} as ${local}`,
-  )
+  const specs: [imported: string, local: string][] =
+    existing?.named.filter(spec => !spec.typeOnly).map(spec => [spec.imported, spec.local]) ?? []
+  const isBound = (name: string) =>
+    specs.some(([imported, local]) => imported === name && local === name)
+  const missing = [...new Set(names)].filter(name => !isBound(name))
+  if (missing.length === 0) return code
 
   if (existing?.namespaceBinding != null || existing?.named.some(spec => spec.typeOnly)) {
-    const missing = names.filter(
-      name => !existing.named.some(spec => !spec.typeOnly && spec.imported === name),
-    )
-    if (missing.length === 0) return code
-    const namedStmt = `import { ${[...new Set(missing)].join(', ')} } from ${JSON.stringify(moduleSource)};`
+    const namedStmt = `import { ${missing.join(', ')} } from ${JSON.stringify(moduleSource)};`
     return `${namedStmt}\n${code}`
   }
+
+  const namedList = [
+    ...specs.map(([imported, local]) =>
+      imported === local ? imported : `${imported} as ${local}`,
+    ),
+    ...missing,
+  ]
 
   const defaultPart = existing?.defaultBinding != null ? `${existing.defaultBinding}, ` : ''
   const stmt = `import ${defaultPart}{ ${namedList.join(', ')} } from ${JSON.stringify(moduleSource)};`

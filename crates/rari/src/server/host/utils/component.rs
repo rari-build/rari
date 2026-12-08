@@ -334,7 +334,7 @@ mod tests {
     #[test]
     fn detects_server_action_modules_via_register_server_reference() {
         assert!(is_server_action_module(
-            r#"import {registerServerReference} from "react-server-dom-rari/server";
+            r#"import {registerServerReference} from "rari/runtime/rsc-references";
 export async function addTodo() {}
 registerServerReference(addTodo, "actions", "addTodo");
 "#

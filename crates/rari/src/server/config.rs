@@ -585,22 +585,6 @@ impl Config {
     pub fn from_env_with_base(base: Option<&Path>) -> Result<Self, ConfigError> {
         let mut config = Self::default();
 
-        if let Ok(mode_str) = env::var("RARI_MODE") {
-            config.mode = match mode_str.cow_to_lowercase().as_ref() {
-                "development" | "dev" => Mode::Development,
-                "production" | "prod" => Mode::Production,
-                _ => return Err(ConfigError::Mode(mode_str)),
-            };
-        }
-
-        if let Ok(host) = env::var("RARI_HOST") {
-            config.server.host = host;
-        }
-
-        if let Ok(port_str) = env::var("RARI_PORT") {
-            config.server.port = port_str.parse().map_err(|_| ConfigError::Port(port_str))?;
-        }
-
         if let Ok(origin) = env::var("RARI_ORIGIN") {
             let origin = origin.trim().trim_end_matches('/');
             if !origin.is_empty() {
@@ -1132,10 +1116,6 @@ impl Config {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ConfigError {
-    #[error("Invalid mode: {0}")]
-    Mode(String),
-    #[error("Invalid port: {0}")]
-    Port(String),
     #[error("Invalid Vite port: {0}")]
     VitePort(String),
     #[error("Invalid config value for {0}")]
