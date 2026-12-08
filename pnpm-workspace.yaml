@@ -63,7 +63,6 @@ catalogs:
     eslint-plugin-antfu: ^3.3.1
     eslint-plugin-command: ^4.0.0
     eslint-plugin-de-morgan: ^2.3.0
-    eslint-plugin-jsonc: ^3.4.2
     eslint-plugin-perfectionist: ^5.14.0
     eslint-plugin-pnpm: ^1.9.1
     eslint-plugin-regexp: ^3.3.3

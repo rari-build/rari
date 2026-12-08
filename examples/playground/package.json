@@ -1,7 +1,7 @@
 {
   "name": "playground",
-  "type": "module",
   "private": true,
+  "type": "module",
   "scripts": {
     "dev": "rari dev",
     "build": "rari build",

@@ -1,16 +1,15 @@
 {
   "name": "@rari/monorepo",
-  "type": "module",
   "private": true,
-  "packageManager": "pnpm@12.25.1",
+  "type": "module",
   "scripts": {
     "build": "pnpm -r run build",
     "typecheck": "pnpm -r run typecheck && pnpm tsc -p crates/rari/tsconfig.json && pnpm tsc -p crates/rari_runtime/tsconfig.json",
     "clean": "pnpm -r run clean",
     "fmt": "vp fmt",
     "fmt:check": "vp fmt --check",
-    "lint": "pnpm fmt:check && pnpm -r run lint && vp lint crates/ test/ examples/ && eslint crates/ packages/ web/ examples/ test/ tools/ .config/ package.json pnpm-workspace.yaml tsconfig.json",
-    "lint:fix": "pnpm fmt && pnpm -r run lint:fix && vp lint crates/ test/ examples/ --fix && eslint crates/ packages/ web/ examples/ test/ tools/ .config/ package.json pnpm-workspace.yaml tsconfig.json --fix",
+    "lint": "pnpm fmt:check && pnpm -r run lint && vp lint crates/ test/ examples/ && eslint crates/ packages/ web/ examples/ test/ tools/ .config/ package.json pnpm-workspace.yaml",
+    "lint:fix": "pnpm fmt && pnpm -r run lint:fix && vp lint crates/ test/ examples/ --fix && eslint crates/ packages/ web/ examples/ test/ tools/ .config/ package.json pnpm-workspace.yaml --fix",
     "lint:knip": "knip",
     "test:unit": "vp test",
     "test:unit:run": "vp test run",
@@ -35,5 +34,6 @@
     "typescript": "catalog:typescript",
     "typescript-7": "catalog:typescript",
     "vite-plus": "catalog:build"
-  }
+  },
+  "packageManager": "pnpm@12.25.1"
 }

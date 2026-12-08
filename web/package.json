@@ -1,13 +1,10 @@
 {
   "name": "@rari/web",
-  "type": "module",
   "private": true,
   "description": "Runtime Accelerated Rendering Infrastructure (rari) Website",
-  "author": "Ryan Skinner",
   "license": "MIT",
-  "engines": {
-    "node": "^24.21.0 || >=26.0.0"
-  },
+  "author": "Ryan Skinner",
+  "type": "module",
   "scripts": {
     "build": "rari build",
     "dev": "rari dev",
@@ -40,5 +37,8 @@
     "tailwindcss": "catalog:tailwind",
     "typescript-7": "catalog:typescript",
     "vite-plus": "catalog:build"
+  },
+  "engines": {
+    "node": "^24.21.0 || >=26.0.0"
   }
 }
