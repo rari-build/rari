@@ -183,6 +183,7 @@ interface GlobalThis {
         readonly headContent: string
         readonly caughtErrors: unknown[]
         readonly streamId: string
+        readonly pathname?: string
       }>,
     ) => Promise<void>
     renderStaticDocument?: (
@@ -192,6 +193,7 @@ interface GlobalThis {
         readonly caughtErrors: unknown[]
         readonly streamId?: string | null
         readonly onStream?: () => void
+        readonly pathname?: string
       }>,
     ) => Promise<Uint8Array | null>
     composeRoute?: (
