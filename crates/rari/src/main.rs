@@ -2,7 +2,7 @@ use std::{
     env, error, future,
     io::{self, Write},
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use clap::{Arg, ArgAction, Command};
@@ -92,14 +92,14 @@ async fn run(
 }
 
 async fn serve_until_drained(server: Server, drain_timeout: Duration) -> Result<(), RariError> {
-    let (signalled_tx, signalled_rx) = oneshot::channel::<Instant>();
+    let (signalled_tx, signalled_rx) = oneshot::channel::<()>();
     let shutdown = async move {
         setup_shutdown_signal().await;
         tracing::info!(
             "Shutdown signal received, draining in-flight requests (timeout {}s)",
             drain_timeout.as_secs()
         );
-        let _ = signalled_tx.send(Instant::now());
+        let _ = signalled_tx.send(());
     };
 
     let serve = server.start_with_shutdown(shutdown);
@@ -107,7 +107,7 @@ async fn serve_until_drained(server: Server, drain_timeout: Duration) -> Result<
 
     let drain_deadline = async {
         match signalled_rx.await {
-            Ok(started) => time::sleep_until((started + drain_timeout).into()).await,
+            Ok(()) => time::sleep(drain_timeout).await,
             Err(_) => future::pending().await,
         }
     };
