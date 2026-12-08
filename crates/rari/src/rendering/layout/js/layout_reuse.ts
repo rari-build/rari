@@ -1,5 +1,4 @@
 // oxlint-disable typescript/prefer-readonly-parameter-types
-
 ;(function initLayoutReuse() {
   if (
     typeof g['~rari']?.wrapLayoutReuse === 'function' &&

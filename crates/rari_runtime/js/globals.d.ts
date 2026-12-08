@@ -1,5 +1,4 @@
-/* oxlint-disable typescript/no-unnecessary-type-parameters, typescript/prefer-readonly-parameter-types */
-
+// oxlint-disable typescript/no-unnecessary-type-parameters, typescript/prefer-readonly-parameter-types
 declare namespace Deno {
   type PermissionState = 'granted' | 'denied' | 'prompt'
   type PermissionName = 'read' | 'write' | 'net' | 'env' | 'sys' | 'run' | 'ffi' | 'import'

@@ -4,7 +4,6 @@
 //! caller is cancelled mid-await, the guard drops and shared state can be left
 //! inconsistent. Drive critical sections on a spawned task so they run to
 //! completion even when the request future is cancelled.
-
 use std::{future::Future, sync::Arc};
 
 use tokio::sync::{Mutex, OwnedMutexGuard};
