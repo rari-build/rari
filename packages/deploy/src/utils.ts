@@ -387,6 +387,16 @@ export function updatePackageJsonForProvider(cwd: string, config: ProviderConfig
   }
 }
 
+export function getStartCommand(cwd: string): string {
+  const packageJsonPath = join(cwd, 'package.json')
+  if (!existsSync(packageJsonPath)) return START_COMMAND
+
+  const { scripts } = parsePackageJsonLike(readFileSync(packageJsonPath, 'utf-8'))
+  if (scripts?.prestart == null || scripts.prestart === '') return START_COMMAND
+
+  return `npm run prestart && exec ${START_COMMAND}`
+}
+
 export function printDeploymentSuccess(
   providerName: string,
   nextSteps: readonly string[],

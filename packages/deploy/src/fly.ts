@@ -5,10 +5,12 @@ import { styleText } from 'node:util'
 import {
   createOrBackupConfigFile,
   getInstallCommand,
+  getStartCommand,
   logInfo,
   logSuccess,
   printDeploymentSuccess,
   RARI_BIN,
+  START_COMMAND,
   updatePackageJsonForProvider,
 } from './utils'
 
@@ -119,6 +121,11 @@ function getDockerInstallSteps(cwd: string): DockerInstallSteps {
   return { copy: 'package.json', install: ['RUN npm install'] }
 }
 
+function dockerCmd(startCommand: string): string {
+  const args = startCommand === START_COMMAND ? [RARI_BIN, 'start'] : ['sh', '-c', startCommand]
+  return `[${args.map(arg => JSON.stringify(arg)).join(', ')}]`
+}
+
 function createDockerfile(cwd: string, { copy, install }: DockerInstallSteps) {
   const dockerfile = `FROM node:24-slim
 
@@ -139,7 +146,7 @@ ENV RUST_LOG=info
 
 EXPOSE 8080
 
-CMD ["${RARI_BIN}", "start"]
+CMD ${dockerCmd(getStartCommand(cwd))}
 `
 
   createOrBackupConfigFile(cwd, 'Dockerfile', dockerfile)
