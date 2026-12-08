@@ -8,6 +8,7 @@ import {
   logInfo,
   logSuccess,
   printDeploymentSuccess,
+  RARI_BIN,
   updatePackageJsonForProvider,
 } from './utils'
 
@@ -138,7 +139,7 @@ ENV RUST_LOG=info
 
 EXPOSE 8080
 
-CMD ["npm", "start"]
+CMD ["${RARI_BIN}", "start"]
 `
 
   createOrBackupConfigFile(cwd, 'Dockerfile', dockerfile)
