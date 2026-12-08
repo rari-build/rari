@@ -2,7 +2,7 @@ import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import process from 'node:process'
 import { parseArgs, styleText } from 'node:util'
 import { logError, logInfo, logSuccess, logWarn } from '@rari/logger'
@@ -12,11 +12,7 @@ import {
   readPackageManagerFieldFromRecord,
   readViteBinFromPackageRecord,
 } from '@/shared/utils/type-guards'
-import {
-  findImageConfigPath,
-  outDirFromImageConfigPath,
-  resolveViteBuildPackageRoot,
-} from './build-target'
+import { findImageConfigPath, resolveViteBuildPackageRoot } from './build-target'
 import { getBinaryPath, getInstallationInstructions } from './platform'
 
 type PackageManager = 'pnpm' | 'yarn' | 'bun' | 'npm'
@@ -326,36 +322,11 @@ async function runViteBuild() {
 }
 
 async function preOptimizeImages() {
-  const cwd = process.cwd()
   const { viteBin } = getProjectContext()
-  const packageRoot = resolveViteBuildPackageRoot(cwd, viteBin)
+  const packageRoot = resolveViteBuildPackageRoot(process.cwd(), viteBin)
   const imageConfigPath = findImageConfigPath(packageRoot)
 
   if (imageConfigPath == null) return
-
-  const outDir = outDirFromImageConfigPath(imageConfigPath, packageRoot)
-  const serverDir = dirname(imageConfigPath)
-
-  let assetsDir = 'assets'
-  try {
-    const imageConfig = parseJsonRecord(readFileSync(imageConfigPath, 'utf-8'))
-    if (
-      imageConfig &&
-      typeof imageConfig.assetsDir === 'string' &&
-      imageConfig.assetsDir.length > 0
-    ) {
-      assetsDir = imageConfig.assetsDir.replaceAll(/^\/+|\/+$/g, '')
-    }
-  } catch {
-    // Fall back to default assets dir when config is unreadable.
-  }
-
-  const publicPath = resolve(packageRoot, 'public')
-  const distAssetsPath = resolve(outDir, assetsDir)
-  const staticImageMapPath = resolve(serverDir, 'static-image-sources.json')
-
-  if (!existsSync(publicPath) && !existsSync(distAssetsPath) && !existsSync(staticImageMapPath))
-    return
 
   try {
     const binaryPath = getBinaryPath()
@@ -584,9 +555,9 @@ ${styleText('bold', 'Notes:')}
 }
 
 async function main() {
-  loadProjectEnv()
-
   const { command, args } = parseCliArgv(process.argv.slice(2))
+
+  if (command !== 'start') loadProjectEnv()
 
   if (command == null || command === 'help') {
     printHelp()
@@ -641,7 +612,6 @@ export {
 }
 export {
   findImageConfigPath,
-  outDirFromImageConfigPath,
   readBuildOutDir,
   readDefaultPackageTarget,
   readViteRoot,

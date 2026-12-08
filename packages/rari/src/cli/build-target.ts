@@ -1,7 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { DEFAULT_CLIENT_OUT_DIR, DEFAULT_DIST_ROOT } from '@/shared/utils/dist-paths'
-import { parseJsonRecord } from '@/shared/utils/type-guards'
 
 const VITE_CONFIG_FILES = ['vite.config.ts'] as const
 
@@ -116,21 +115,6 @@ export function findImageConfigPath(packageRoot: string): string | null {
   }
 
   return null
-}
-
-export function outDirFromImageConfigPath(imageConfigPath: string, packageRoot: string): string {
-  const serverDir = dirname(imageConfigPath)
-  const distRoot = dirname(serverDir)
-  const configSource = readViteConfigSource(packageRoot)
-  const projectRoot = resolveEffectiveViteRoot(packageRoot, configSource)
-
-  const parsed = parseJsonRecord(readFileSync(imageConfigPath, 'utf8'))
-  const configured = parsed?.outDir
-  if (typeof configured === 'string' && configured !== '') {
-    return isAbsolute(configured) ? configured : resolve(projectRoot, configured)
-  }
-
-  return join(distRoot, 'client')
 }
 
 export function serverDirFromImageConfigPath(imageConfigPath: string): string {
