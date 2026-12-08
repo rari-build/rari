@@ -1,29 +1,36 @@
 {
   "name": "@rari/use-cache",
-  "type": "module",
   "version": "0.17.11",
   "description": "Native 'use cache' directive transform addon for rari",
-  "author": "Ryan Skinner",
-  "license": "MIT",
+  "keywords": [
+    "napi",
+    "react",
+    "react-server-components",
+    "rsc",
+    "rust",
+    "ssr",
+    "use-cache"
+  ],
   "homepage": "https://github.com/rari-build/rari#readme",
-  "repository": {
-    "directory": "packages/use-cache",
-    "type": "git",
-    "url": "git+https://github.com/rari-build/rari.git"
-  },
   "bugs": {
     "url": "https://github.com/rari-build/rari/issues"
   },
-  "keywords": [
-    "napi",
-    "napi-rs",
-    "rari",
-    "react",
-    "rust",
-    "server-components",
-    "transform",
-    "use-cache"
+  "license": "MIT",
+  "author": "Ryan Skinner",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rari-build/rari.git",
+    "directory": "packages/use-cache"
+  },
+  "files": [
+    "LICENSE",
+    "README.md",
+    "dist"
   ],
+  "type": "module",
+  "main": "./dist/index.mjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.mts",
   "exports": {
     ".": {
       "types": "./dist/index.d.mts",
@@ -41,23 +48,18 @@
       "default": "./dist/runtime/cache-dynamic-context.mjs"
     }
   },
-  "main": "./dist/index.mjs",
-  "module": "./dist/index.mjs",
-  "types": "./dist/index.d.mts",
-  "files": [
-    "LICENSE",
-    "README.md",
-    "dist"
-  ],
-  "engines": {
-    "node": "^24.21.0 || >=26.0.0"
-  },
   "scripts": {
     "build": "pnpm typecheck && vp pack",
     "clean": "node --eval \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\"",
     "lint": "vp lint",
     "lint:fix": "vp lint --fix",
     "typecheck": "tsc"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:typescript",
+    "typescript": "catalog:typescript",
+    "typescript-7": "catalog:typescript",
+    "vite-plus": "catalog:build"
   },
   "peerDependencies": {
     "react-server-dom-webpack": "catalog:react"
@@ -70,10 +72,7 @@
     "@rari/use-cache-win32-arm64": "0.17.11",
     "@rari/use-cache-win32-x64": "0.17.11"
   },
-  "devDependencies": {
-    "@types/node": "catalog:typescript",
-    "typescript": "catalog:typescript",
-    "typescript-7": "catalog:typescript",
-    "vite-plus": "catalog:build"
+  "engines": {
+    "node": "^24.21.0 || >=26.0.0"
   }
 }

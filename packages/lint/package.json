@@ -1,19 +1,24 @@
 {
   "name": "@rari/lint",
-  "type": "module",
   "version": "0.2.0",
   "description": "Lint and format configs for the rari framework",
-  "author": "Ryan Skinner",
-  "license": "MIT",
   "homepage": "https://github.com/rari-build/rari#readme",
-  "repository": {
-    "directory": "packages/lint",
-    "type": "git",
-    "url": "git+https://github.com/rari-build/rari.git"
-  },
   "bugs": {
     "url": "https://github.com/rari-build/rari/issues"
   },
+  "license": "MIT",
+  "author": "Ryan Skinner",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rari-build/rari.git",
+    "directory": "packages/lint"
+  },
+  "files": [
+    "LICENSE",
+    "README.md",
+    "dist"
+  ],
+  "type": "module",
   "exports": {
     "./vite": {
       "types": "./dist/vite.d.mts",
@@ -26,23 +31,12 @@
       "default": "./dist/eslint.mjs"
     }
   },
-  "files": [
-    "LICENSE",
-    "README.md",
-    "dist"
-  ],
-  "engines": {
-    "node": "^24.21.0 || >=26.0.0"
-  },
   "scripts": {
     "build": "pnpm typecheck && vp pack",
     "clean": "node --eval \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\"",
     "lint": "vp lint",
     "lint:fix": "vp lint --fix",
     "typecheck": "tsc"
-  },
-  "peerDependencies": {
-    "eslint": "catalog:lint"
   },
   "dependencies": {
     "@e18e/eslint-plugin": "catalog:lint",
@@ -52,7 +46,6 @@
     "eslint-plugin-antfu": "catalog:lint",
     "eslint-plugin-command": "catalog:lint",
     "eslint-plugin-de-morgan": "catalog:lint",
-    "eslint-plugin-jsonc": "catalog:lint",
     "eslint-plugin-perfectionist": "catalog:lint",
     "eslint-plugin-pnpm": "catalog:lint",
     "eslint-plugin-regexp": "catalog:lint",
@@ -69,5 +62,11 @@
     "typescript": "catalog:typescript",
     "typescript-7": "catalog:typescript",
     "vite-plus": "catalog:build"
+  },
+  "peerDependencies": {
+    "eslint": "catalog:lint"
+  },
+  "engines": {
+    "node": "^24.21.0 || >=26.0.0"
   }
 }

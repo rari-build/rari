@@ -1,27 +1,32 @@
 {
   "name": "@rari/font",
-  "type": "module",
   "version": "0.17.11",
   "description": "Self-hosted local and Google fonts for rari",
-  "author": "Ryan Skinner",
-  "license": "MIT",
-  "homepage": "https://github.com/rari-build/rari#readme",
-  "repository": {
-    "directory": "packages/font",
-    "type": "git",
-    "url": "git+https://github.com/rari-build/rari.git"
-  },
-  "bugs": {
-    "url": "https://github.com/rari-build/rari/issues"
-  },
   "keywords": [
     "fonts",
     "google-fonts",
-    "rari",
     "react",
-    "server-components",
+    "react-server-components",
     "vite"
   ],
+  "homepage": "https://github.com/rari-build/rari#readme",
+  "bugs": {
+    "url": "https://github.com/rari-build/rari/issues"
+  },
+  "license": "MIT",
+  "author": "Ryan Skinner",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rari-build/rari.git",
+    "directory": "packages/font"
+  },
+  "files": [
+    "LICENSE",
+    "README.md",
+    "dist"
+  ],
+  "type": "module",
+  "types": "./dist/index.d.mts",
   "exports": {
     ".": {
       "types": "./dist/index.d.mts",
@@ -40,15 +45,6 @@
       "default": "./dist/vite.mjs"
     }
   },
-  "types": "./dist/index.d.mts",
-  "files": [
-    "LICENSE",
-    "README.md",
-    "dist"
-  ],
-  "engines": {
-    "node": "^24.21.0 || >=26.0.0"
-  },
   "scripts": {
     "build": "pnpm typecheck && vp pack && node ./scripts/update-google-fonts.ts --types-only",
     "clean": "node --eval \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\"",
@@ -66,5 +62,8 @@
     "typescript": "catalog:typescript",
     "typescript-7": "catalog:typescript",
     "vite-plus": "catalog:build"
+  },
+  "engines": {
+    "node": "^24.21.0 || >=26.0.0"
   }
 }

@@ -1,36 +1,32 @@
 {
   "name": "create-rari-app",
-  "type": "module",
   "version": "0.6.0",
-  "packageManager": "pnpm@12.15.0",
-  "description": "Create Runtime Accelerated Rendering Infrastructure (rari) applications with no build configuration",
-  "author": "Ryan Skinner",
-  "license": "MIT",
+  "description": "Create rari apps",
+  "keywords": [
+    "boilerplate",
+    "create-app",
+    "framework",
+    "generator",
+    "project-template",
+    "react",
+    "react-server-components",
+    "rust",
+    "scaffolding",
+    "ssr",
+    "starter",
+    "template"
+  ],
   "homepage": "https://github.com/rari-build/rari#readme",
+  "bugs": {
+    "url": "https://github.com/rari-build/rari/issues"
+  },
+  "license": "MIT",
+  "author": "Ryan Skinner",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/rari-build/rari.git",
     "directory": "packages/create-rari-app"
   },
-  "bugs": {
-    "url": "https://github.com/rari-build/rari/issues"
-  },
-  "keywords": [
-    "boilerplate",
-    "cli",
-    "create-app",
-    "framework",
-    "generator",
-    "project-template",
-    "rari",
-    "react",
-    "rust",
-    "scaffolding",
-    "server-components",
-    "starter",
-    "template",
-    "zero-config"
-  ],
   "bin": {
     "create-rari-app": "dist/index.mjs"
   },
@@ -40,6 +36,7 @@
     "dist",
     "templates"
   ],
+  "type": "module",
   "scripts": {
     "build": "pnpm typecheck && vp pack",
     "dev": "vp pack --watch",
@@ -56,5 +53,6 @@
     "typescript": "catalog:typescript",
     "typescript-7": "catalog:typescript",
     "vite-plus": "catalog:build"
-  }
+  },
+  "packageManager": "pnpm@12.15.0"
 }

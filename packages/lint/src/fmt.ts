@@ -12,7 +12,6 @@ export const fmt: OxfmtConfig = {
   endOfLine: 'lf',
   insertFinalNewline: true,
   tabWidth: 2,
-  sortPackageJson: false,
   sortImports: {
     order: 'asc',
     newlinesBetween: false,

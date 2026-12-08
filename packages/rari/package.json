@@ -1,33 +1,42 @@
 {
   "name": "rari",
-  "type": "module",
   "version": "0.17.11",
   "description": "Runtime Accelerated Rendering Infrastructure (rari)",
-  "author": "Ryan Skinner",
-  "license": "MIT",
+  "keywords": [
+    "framework",
+    "react",
+    "react-server-components",
+    "rsc",
+    "rust",
+    "ssr",
+    "v8",
+    "vite"
+  ],
   "homepage": "https://github.com/rari-build/rari#readme",
-  "repository": {
-    "directory": "packages/rari",
-    "type": "git",
-    "url": "git+https://github.com/rari-build/rari.git"
-  },
   "bugs": {
     "url": "https://github.com/rari-build/rari/issues"
   },
-  "keywords": [
-    "deno",
-    "framework",
-    "react",
-    "rsc",
-    "rust",
-    "server-components",
-    "ssr",
-    "vite"
+  "license": "MIT",
+  "author": "Ryan Skinner",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rari-build/rari.git",
+    "directory": "packages/rari"
+  },
+  "bin": {
+    "rari": "./dist/cli.mjs"
+  },
+  "files": [
+    "LICENSE",
+    "README.md",
+    "dist"
   ],
+  "type": "module",
   "sideEffects": [
     "./dist/runtime/entry-client.mjs",
     "./dist/runtime/rsc-client-runtime.mjs"
   ],
+  "types": "dist/index.d.mts",
   "exports": {
     ".": {
       "types": "./dist/index.d.mts",
@@ -112,18 +121,6 @@
     },
     "./*.mjs": "./dist/*.mjs"
   },
-  "types": "dist/index.d.mts",
-  "bin": {
-    "rari": "./dist/cli.mjs"
-  },
-  "files": [
-    "LICENSE",
-    "README.md",
-    "dist"
-  ],
-  "engines": {
-    "node": "^24.21.0 || >=26.0.0"
-  },
   "scripts": {
     "build": "pnpm typecheck && vp pack",
     "clean": "node --eval \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\"",
@@ -131,6 +128,22 @@
     "lint:fix": "vp lint --fix",
     "typecheck": "tsc",
     "update-react-refresh-runtime": "node ./scripts/update-react-refresh-runtime.ts"
+  },
+  "dependencies": {
+    "react-server-dom-webpack": "catalog:react"
+  },
+  "devDependencies": {
+    "@mdx-js/mdx": "catalog:mdx",
+    "@rari/deploy": "workspace:*",
+    "@rari/logger": "workspace:*",
+    "@rari/use-cache": "workspace:*",
+    "@types/node": "catalog:typescript",
+    "@types/react": "catalog:react",
+    "@types/react-dom": "catalog:react",
+    "oxc-transform-react": "catalog:build",
+    "typescript": "catalog:typescript",
+    "typescript-7": "catalog:typescript",
+    "vite-plus": "catalog:build"
   },
   "peerDependencies": {
     "@mdx-js/mdx": "catalog:mdx",
@@ -154,9 +167,6 @@
       "optional": true
     }
   },
-  "dependencies": {
-    "react-server-dom-webpack": "catalog:react"
-  },
   "optionalDependencies": {
     "rari-darwin-arm64": "0.17.11",
     "rari-darwin-x64": "0.17.11",
@@ -165,17 +175,7 @@
     "rari-win32-arm64": "0.17.11",
     "rari-win32-x64": "0.17.11"
   },
-  "devDependencies": {
-    "@mdx-js/mdx": "catalog:mdx",
-    "@rari/deploy": "workspace:*",
-    "@rari/logger": "workspace:*",
-    "@rari/use-cache": "workspace:*",
-    "@types/node": "catalog:typescript",
-    "@types/react": "catalog:react",
-    "@types/react-dom": "catalog:react",
-    "oxc-transform-react": "catalog:build",
-    "typescript": "catalog:typescript",
-    "typescript-7": "catalog:typescript",
-    "vite-plus": "catalog:build"
+  "engines": {
+    "node": "^24.21.0 || >=26.0.0"
   }
 }
