@@ -3,9 +3,9 @@ import { styleText } from 'node:util'
 import {
   createOrBackupConfigFile,
   getInstallCommand,
+  getStartCommand,
   logInfo,
   printDeploymentSuccess,
-  START_COMMAND,
   updatePackageJsonForProvider,
 } from './utils'
 
@@ -40,7 +40,7 @@ function createRenderYaml(cwd: string) {
     runtime: node
     plan: free
     buildCommand: npm install --include=dev && npx rari build
-    startCommand: ${START_COMMAND}
+    startCommand: ${JSON.stringify(getStartCommand(cwd))}
     healthCheckPath: /_rari/health
     envVars:
       - key: NODE_ENV

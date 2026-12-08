@@ -6,12 +6,12 @@ import { styleText } from 'node:util'
 import {
   createOrBackupConfigFile,
   getInstallCommand,
+  getStartCommand,
   logError,
   logInfo,
   logSuccess,
   logWarn,
   printDeploymentSuccess,
-  START_COMMAND,
   updatePackageJsonForProvider,
 } from './utils'
 
@@ -150,7 +150,7 @@ function createRailwayIac(cwd: string, { name, source, includeAptPackages }: Rai
 
 export default defineRailway(() => {
   const app = service(${quote(name)}, {${sourceLine}
-    start: ${quote(START_COMMAND)},
+    start: ${quote(getStartCommand(cwd))},
     healthcheck: '/_rari/health',
     healthcheckTimeout: 300,
     deploy: {

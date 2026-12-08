@@ -257,7 +257,7 @@ graph TB
 
 ### The CLI and build toolchain
 
-rari requires Node.js ≥ 24.21.0, but not for the runtime. Node.js powers the orchestration layer: the `rari` CLI and the build toolchain. When you run `rari start`, the Node.js CLI replaces itself with the Rust binary, so no Node.js process stays running. The Rust binary handles all HTTP requests with its embedded V8 engine.
+rari requires Node.js ≥ 24.21.0, but not for the runtime. Node.js powers the orchestration layer: the `rari` CLI and the build toolchain. When you run `rari start`, the Node.js CLI replaces itself with the Rust binary, so no Node.js process stays running. On Windows, or if the process can't be replaced, the CLI runs the binary as a child process instead and stays running as its parent. The Rust binary handles all HTTP requests with its embedded V8 engine.
 
 You need npm/pnpm/bun/yarn to get started, but the production runtime is pure Rust + V8.
 
