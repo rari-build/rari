@@ -85,6 +85,13 @@ function mountApp(content: ReactNode) {
     clearServerInjectedErrors(scanRoot)
     hydrateRoot(document, content, {
       onRecoverableError(error) {
+        // Counted in every build so tests can assert that hydration needed no recovery.
+        const count: unknown = Reflect.get(globalThis, '__rari_recoverable_errors')
+        Reflect.set(
+          globalThis,
+          '__rari_recoverable_errors',
+          (typeof count === 'number' ? count : 0) + 1,
+        )
         if (import.meta.env.DEV) console.warn('[rari] Hydration mismatch:', error)
       },
     })
