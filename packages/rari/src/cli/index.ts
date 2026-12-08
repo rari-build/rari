@@ -1,7 +1,7 @@
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { accessSync, constants, existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { resolve } from 'node:path'
 import process from 'node:process'
 import { parseArgs, styleText } from 'node:util'
@@ -213,6 +213,8 @@ function loadProjectEnv() {
 }
 
 function parseCliArgv(argv: readonly string[]): { command: string | undefined; args: string[] } {
+  if (argv[0] === 'start') return { command: 'start', args: getStartArgs(argv) }
+
   const { values, positionals } = parseArgs({
     args: argv,
     options: {
@@ -402,6 +404,15 @@ function tryExecRustServer(binaryPath: string, args: readonly string[]): void {
   if (process.platform === 'win32' || typeof process.execve !== 'function') return
 
   try {
+    accessSync(binaryPath, constants.X_OK)
+  } catch (error) {
+    logWarn(
+      `rari binary is not executable, running it as a child process: ${normalizeError(error)}`,
+    )
+    return
+  }
+
+  try {
     process.execve(binaryPath, [binaryPath, ...args], process.env)
   } catch (error) {
     logWarn(`Could not exec rari binary, running it as a child process: ${normalizeError(error)}`)
@@ -574,7 +585,7 @@ async function main() {
       break
 
     case 'start':
-      await startRustServer(getStartArgs(process.argv.slice(2)))
+      await startRustServer(args)
       break
 
     case 'clean':
@@ -608,6 +619,7 @@ export {
   isFlyEnvironment,
   isRailwayEnvironment,
   isRenderEnvironment,
+  parseCliArgv,
   runCli,
 }
 export {

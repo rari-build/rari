@@ -87,6 +87,21 @@ describe('ensureNamedImportFromModule', () => {
 
     expect(result).toBe(`import { registerClientReference } from ${JSON.stringify(mod)};\n${code}`)
   })
+
+  it('binds the generated name when the helper is only imported under an alias', () => {
+    const code = `import { registerClientReference as rcr } from ${JSON.stringify(mod)};\n`
+    const result = ensureNamedImportFromModule(code, mod, ['registerClientReference'])
+
+    expect(result).toBe(
+      `import { registerClientReference as rcr, registerClientReference } from ${JSON.stringify(mod)};\n`,
+    )
+  })
+
+  it('leaves the code unchanged when the helper is already bound', () => {
+    const code = `import { registerClientReference } from ${JSON.stringify(mod)};\n`
+
+    expect(ensureNamedImportFromModule(code, mod, ['registerClientReference'])).toBe(code)
+  })
 })
 
 describe('rewriteExportDefaultAsBinding', () => {

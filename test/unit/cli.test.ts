@@ -5,6 +5,7 @@ import {
   isFlyEnvironment,
   isRailwayEnvironment,
   isRenderEnvironment,
+  parseCliArgv,
 } from '@rari/cli'
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test'
 
@@ -126,6 +127,16 @@ describe('cli', () => {
       process.env.NODE_ENV = 'development'
       process.env.FLY_APP_NAME = 'test-app'
       expect(getStartArgs(['start'])).toEqual([])
+    })
+
+    it('forwards help flags after start to the binary', () => {
+      expect(parseCliArgv(['start', '--help'])).toEqual({ command: 'start', args: ['--help'] })
+      expect(parseCliArgv(['start', '-h'])).toEqual({ command: 'start', args: ['-h'] })
+    })
+
+    it('keeps top-level help for the Node CLI', () => {
+      expect(parseCliArgv(['--help']).command).toBe('help')
+      expect(parseCliArgv(['build', '-h']).command).toBe('help')
     })
 
     it('returns no arguments when start is absent', () => {
