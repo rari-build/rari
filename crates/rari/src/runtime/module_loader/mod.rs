@@ -3,7 +3,6 @@ pub mod config;
 pub mod core;
 pub mod react_vendor;
 pub mod storage;
-pub mod stubs;
 pub mod transpiler;
 
 pub use core::RariModuleLoader;

@@ -30,11 +30,6 @@ use super::{
     config::RuntimeConfig,
     react_vendor,
     storage::ModuleStorage,
-    stubs::{
-        RARI_CALL_SERVER_STUB, RARI_CLIENT_STUB, RARI_DEFAULT_STUB, RARI_HEADERS_STUB,
-        RARI_IMAGE_CONFIG_VIRTUAL_STUB, RARI_IMAGE_RUNTIME_CONFIG_STUB, RARI_IMAGE_STUB,
-        RARI_ROUTER_STUB,
-    },
     transpiler::{needs_jsx_transpilation, needs_typescript_transpilation},
 };
 use crate::{
@@ -53,7 +48,6 @@ type RariNodeResolver =
 
 const NODE_MODULES_PATH: &str = "/node_modules/";
 const RARI_COMPONENT_PATH: &str = "/rari_component/";
-const RARI_STUB_PATH: &str = "/rari_stub/";
 const FILE_PROTOCOL: &str = "file://";
 const NODE_PREFIX: &str = "node:";
 const FUNCTIONS_MODULE: &str = "functions";
@@ -68,6 +62,12 @@ const RARI_MDX_REGISTRY_SPECIFIER: &str = "rari/mdx/registry";
 const RARI_MDX_REGISTRY_INTERNAL: &str = "file:///rari_internal/mdx-registry.js";
 const RARI_MDX_REGISTRY_MANIFEST: &str = "dist/server/manifest.json";
 const RARI_MDX_REGISTRY_EXPORT_PATH: &str = "dist/mdx/registry.mjs";
+const RARI_IMAGE_CONFIG_INTERNAL: &str = "file:///rari_internal/image-config.js";
+const RARI_IMAGE_CONFIG_MODULE: &str =
+    "import { configureImageSizes } from 'rari/image/runtime-config';
+const cfg = globalThis['~rari']?.imageSizeConfig;
+if (cfg != null) configureImageSizes(cfg);
+";
 
 fn file_url_to_path(url: &str) -> Option<PathBuf> {
     if !url.starts_with(FILE_PROTOCOL) {
@@ -122,7 +122,6 @@ fn is_virtual_referrer(referrer: &str) -> bool {
     referrer.is_empty()
         || referrer.contains(RARI_COMPONENT_PATH)
         || referrer.contains(RARI_INTERNAL_PATH)
-        || referrer.contains(RARI_STUB_PATH)
         || referrer.contains("/react_vendor/")
         || referrer.starts_with(react_vendor::NODE_VENDOR_PREFIX)
         || referrer.contains("/rari_hmr/")
@@ -619,6 +618,15 @@ impl RariModuleLoader {
                 ))));
             }
 
+            if module_name == "image-config" {
+                return Some(ModuleLoadResponse::Sync(Ok(ModuleSource::new(
+                    ModuleType::JavaScript,
+                    ModuleSourceCode::String(RARI_IMAGE_CONFIG_MODULE.to_owned().into()),
+                    module_specifier,
+                    None,
+                ))));
+            }
+
             if module_name == "mdx-registry" {
                 let stub_code = self.synthesize_mdx_registry_module();
 
@@ -704,35 +712,6 @@ impl RariModuleLoader {
         Some(ModuleLoadResponse::Sync(Ok(ModuleSource::new(
             ModuleType::JavaScript,
             ModuleSourceCode::String(content.into()),
-            module_specifier,
-            None,
-        ))))
-    }
-
-    fn handle_rari_stub_modules(
-        specifier_str: &str,
-        module_specifier: &ModuleSpecifier,
-    ) -> Option<ModuleLoadResponse> {
-        if !specifier_str.contains(RARI_STUB_PATH) {
-            return None;
-        }
-
-        let module_name =
-            specifier_str.rsplit(RARI_STUB_PATH).next().unwrap_or("").trim_end_matches(".js");
-        let stub_content = match module_name {
-            "router" => RARI_ROUTER_STUB.to_string(),
-            "headers" => RARI_HEADERS_STUB.to_string(),
-            "image" => RARI_IMAGE_STUB.to_string(),
-            "image/runtime-config" => RARI_IMAGE_RUNTIME_CONFIG_STUB.to_string(),
-            "virtual/rari-image-config" => RARI_IMAGE_CONFIG_VIRTUAL_STUB.to_string(),
-            "client" => RARI_CLIENT_STUB.to_string(),
-            "runtime/call-server" => RARI_CALL_SERVER_STUB.to_string(),
-            _ => RARI_DEFAULT_STUB.to_string(),
-        };
-
-        Some(ModuleLoadResponse::Sync(Ok(ModuleSource::new(
-            ModuleType::JavaScript,
-            ModuleSourceCode::String(stub_content.into()),
             module_specifier,
             None,
         ))))
@@ -888,7 +867,16 @@ impl ModuleLoader for RariModuleLoader {
         }
 
         if matches!(specifier, "virtual:rari-image-config" | "virtual:rari-image-config.ts") {
-            return self.resolve("file:///rari_stub/virtual/rari-image-config.js", referrer, kind);
+            return ModuleSpecifier::parse(RARI_IMAGE_CONFIG_INTERNAL)
+                .map_err(|err| JsErrorBox::generic(format!("Invalid URL: {err}")));
+        }
+
+        if matches!(specifier, "virtual:react-flight-client" | "virtual:react-flight-client.ts") {
+            return self.resolve(
+                &react_vendor::node_vendor_specifier("react-server-dom-webpack-client.js"),
+                referrer,
+                kind,
+            );
         }
 
         // App `file://` modules must not resolve to `ext:` (deno_core 0.408+).
@@ -1032,18 +1020,6 @@ impl ModuleLoader for RariModuleLoader {
                 return self.resolve_via_node_resolver(specifier, referrer);
             }
 
-            if specifier == "rari" || specifier.starts_with("rari/") {
-                let is_ssr_context = referrer.contains("/ssr/");
-                if is_ssr_context {
-                    let subpath = specifier.strip_prefix("rari").unwrap_or("");
-                    let rari_url = format!(
-                        "file:///rari_stub{}.js",
-                        if subpath.is_empty() { "/index" } else { subpath }
-                    );
-                    return self.resolve(&rari_url, referrer, kind);
-                }
-            }
-
             if specifier == RARI_MDX_REGISTRY_SPECIFIER {
                 return ModuleSpecifier::parse(RARI_MDX_REGISTRY_INTERNAL)
                     .map_err(|err| JsErrorBox::generic(format!("Invalid URL: {err}")));
@@ -1111,10 +1087,6 @@ impl ModuleLoader for RariModuleLoader {
 
         if let Some(response) = self.handle_rari_internal_modules(&specifier_str, module_specifier)
         {
-            return response;
-        }
-
-        if let Some(response) = Self::handle_rari_stub_modules(&specifier_str, module_specifier) {
             return response;
         }
 

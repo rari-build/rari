@@ -468,7 +468,40 @@
     return flightPromise
   }
 
-  function rariCreateStreamingRoot(flightStream: ReadableStream): unknown {
+  type RouterProviderComponent = (props: {
+    readonly children: unknown
+    readonly initialPathname: string
+  }) => unknown
+
+  const RARI_ROUTER_SPECIFIER = 'rari/router'
+
+  let rariRouterProviderPromise: Promise<RouterProviderComponent | null> | null = null
+
+  function rariIsRouterProvider(value: unknown): value is RouterProviderComponent {
+    return typeof value === 'function'
+  }
+
+  async function rariImportRouterProvider(): Promise<RouterProviderComponent | null> {
+    try {
+      const mod: unknown = await import(RARI_ROUTER_SPECIFIER)
+      const provider: unknown =
+        mod != null && typeof mod === 'object' ? Reflect.get(mod, 'RouterProvider') : undefined
+      return rariIsRouterProvider(provider) ? provider : null
+    } catch (error) {
+      console.error('[rari] SSR: failed to load rari/router:', error)
+      return null
+    }
+  }
+
+  async function rariLoadRouterProvider(): Promise<RouterProviderComponent | null> {
+    rariRouterProviderPromise ??= rariImportRouterProvider()
+    return rariRouterProviderPromise
+  }
+
+  async function rariCreateStreamingRoot(
+    flightStream: ReadableStream,
+    pathname: string | undefined,
+  ): Promise<unknown> {
     const react = g.React
     if (
       react == null ||
@@ -484,7 +517,12 @@
       return payload
     }
 
-    return createElement(RariStreamingApp, null)
+    const app = createElement(RariStreamingApp, null)
+    if (pathname == null) return app
+
+    const RouterProvider = await rariLoadRouterProvider()
+    if (RouterProvider == null) return app
+    return createElement(RouterProvider, { initialPathname: pathname }, app)
   }
 
   function rariFormatCaughtErrorHtml(allCaughtErrors: readonly unknown[]): string {
@@ -861,6 +899,7 @@
     headContent: string
     caughtErrors: unknown[]
     streamId: string
+    pathname?: string
   }
 
   interface RenderStaticDocumentOptions {
@@ -869,10 +908,11 @@
     caughtErrors: unknown[]
     streamId?: string | null
     onStream?: () => void
+    pathname?: string
   }
 
   async function renderStreamingDocument(options: RenderStreamingDocumentOptions) {
-    const { capturedElement, headContent, caughtErrors, streamId } = options
+    const { capturedElement, headContent, caughtErrors, streamId, pathname } = options
     if (!streamId) throw new Error('[rari] renderStreamingDocument requires streamId')
 
     const nonce = rariGetCurrentNonce()
@@ -895,7 +935,7 @@
     const { flightReadable, liveFlight, ensureSourceComplete } =
       rariCreatePullFlightFanout(rscSource)
 
-    const fullDoc = rariCreateStreamingRoot(flightReadable)
+    const fullDoc = await rariCreateStreamingRoot(flightReadable, pathname)
 
     rariStreamLog('fizz.render.start')
     const { source: fizzSource } = await rariRenderHtmlChunks(
@@ -1021,7 +1061,7 @@
       const { flightReadable, liveFlight, ensureSourceComplete } =
         rariCreatePullFlightFanout(rscSource)
 
-      const fullDoc = rariCreateStreamingRoot(flightReadable)
+      const fullDoc = await rariCreateStreamingRoot(flightReadable, options.pathname)
 
       const { source: fizzSource, suspended } = await rariRenderHtmlChunks(
         fullDoc,

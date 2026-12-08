@@ -1003,6 +1003,8 @@ impl LayoutRenderer {
                 let request_context_for_stream = request_context.clone();
 
                 let metadata_rx = metadata_rx;
+                let pathname_json =
+                    serde_json::to_string(&context.pathname).unwrap_or_else(|_| "null".to_string());
 
                 let route_match_for_prep = route_match.clone();
                 let runtime = self.streaming_runtime().await?;
@@ -1140,6 +1142,7 @@ impl LayoutRenderer {
                             headContent: (typeof blockingHead === 'string' ? blockingHead : '') + {head_content_json},
                             caughtErrors,
                             streamId: __RARI_STREAM_ID__,
+                            pathname: {pathname_json},
                         }});
 
                         {FIZZ_STREAM_ERROR_INJECTION}
@@ -1208,6 +1211,8 @@ impl LayoutRenderer {
                 let streamable =
                     request_context.as_deref().is_some_and(|ctx| ctx.action_form_state.is_none());
                 let stream_id_js = if streamable { STATIC_STREAM_ID_FROM_REQUEST } else { "null" };
+                let pathname_json =
+                    serde_json::to_string(&context.pathname).unwrap_or_else(|_| "null".to_string());
 
                 let prepared = {
                     let composition_script = composition_script.clone();
@@ -1294,6 +1299,7 @@ impl LayoutRenderer {
                                 caughtErrors,
                                 streamId: __RARI_STREAM_ID__,
                                 onStream: () => {{ streaming = true; }},
+                                pathname: {pathname_json},
                             }});
 
                             if (html === null) {{
