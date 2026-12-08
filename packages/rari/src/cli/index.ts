@@ -434,7 +434,10 @@ async function startRustServer(args: readonly string[]): Promise<void> {
 
   const rustServer = spawn(binaryPath, args, { stdio: 'inherit', cwd: process.cwd() })
 
+  let forwardedSignal: NodeJS.Signals | null = null
   const forward = (signal: NodeJS.Signals) => {
+    if (process.platform === 'win32') return
+    forwardedSignal = signal
     rustServer.kill(signal)
   }
   process.on('SIGINT', forward)
@@ -448,7 +451,8 @@ async function startRustServer(args: readonly string[]): Promise<void> {
   })
 
   rustServer.on('exit', (code: number | null, signal: NodeJS.Signals | null) => {
-    process.exit(signal == null ? (code ?? 1) : 1)
+    if (signal == null) process.exit(code ?? 1)
+    process.exit(signal === forwardedSignal ? 0 : 1)
   })
 
   return new Promise(() => {})
