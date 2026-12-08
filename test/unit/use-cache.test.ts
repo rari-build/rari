@@ -672,7 +672,7 @@ async function getData(id) {
     expect(result).not.toContain("import { cache as $$reactCache__ } from 'react'")
     expect(result).toContain("import { $$cache__ } from '@rari/use-cache/runtime/cache-wrapper'")
     expect(result).toContain(
-      "import { registerServerReference } from 'react-server-dom-rari/server'",
+      "import { registerServerReference } from 'rari/runtime/rsc-references'",
     )
     expect(result).not.toContain('$$reactCache__')
     expect(result).toContain('$$cache__')

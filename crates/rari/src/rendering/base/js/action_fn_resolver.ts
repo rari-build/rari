@@ -8,18 +8,7 @@ function parseActionId(id: string): { moduleId: string; exportName: string } {
   return { moduleId: id.slice(0, separatorIdx), exportName: id.slice(separatorIdx + 1) }
 }
 
-function resolveActionFn(
-  id: string,
-  manifest: Partial<
-    Readonly<{
-      readonly [key: string]: Readonly<{
-        readonly id: string
-        readonly chunks: readonly string[]
-        readonly name?: string
-      }>
-    }>
-  >,
-): ActionFn {
+function resolveActionFn(id: string, manifest: ServerManifest): ActionFn {
   const { moduleId, exportName } = parseActionId(id)
   const entry = manifest[id] ?? manifest[moduleId]
   const ssrModules = g['~rari']?.ssrModules

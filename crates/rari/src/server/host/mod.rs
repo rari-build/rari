@@ -114,7 +114,8 @@ impl Server {
 
         Self::log_cache_layer_budgets(&config);
 
-        let env_vars: rustc_hash::FxHashMap<String, String> = env::vars().collect();
+        let mut env_vars: rustc_hash::FxHashMap<String, String> = env::vars().collect();
+        env_vars.insert("NODE_ENV".to_string(), config.mode.to_string());
         let js_runtime = Arc::new(JsExecutionRuntime::with_pool_size(
             Some(env_vars),
             config.server.js_pool_size,
@@ -322,7 +323,8 @@ impl Server {
             ))
         });
 
-        let image_state = ImageState { optimizer: image_optimizer };
+        let image_state =
+            ImageState { optimizer: image_optimizer, is_production: config.is_production() };
 
         let mut router = Router::new()
             .route("/_rari/health", routing::get(health_check))

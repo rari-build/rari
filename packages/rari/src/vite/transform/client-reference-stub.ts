@@ -2,7 +2,7 @@ import { collectExportNames } from '../analysis/directives'
 
 export { collectExportNames }
 
-const RSC_REFERENCES_IMPORT = 'react-server-dom-rari/server'
+const RSC_REFERENCES_IMPORT = 'rari/runtime/rsc-references'
 
 /**
  * Emit a `\0client-ref:` stub module that exposes every export from the

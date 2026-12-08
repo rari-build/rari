@@ -6,6 +6,7 @@ pub mod document;
 pub mod error_response;
 pub mod host;
 pub mod image;
+pub mod launch;
 pub mod loader;
 pub mod middleware;
 pub mod og;

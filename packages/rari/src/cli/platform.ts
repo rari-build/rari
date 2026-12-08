@@ -2,7 +2,6 @@ import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
-import { isSupportedNodeVersion, SUPPORTED_NODE_RANGE } from './node-version'
 
 interface PlatformInfo {
   platform: string
@@ -84,14 +83,8 @@ function resolveBinaryPath(): string {
   }
 }
 
-export function getMissingBinaryMessage(
-  packageName: string,
-  nodeVersion: string = process.versions.node,
-): string {
+export function getMissingBinaryMessage(packageName: string): string {
   const causes = [
-    isSupportedNodeVersion(nodeVersion)
-      ? `- An unsupported Node version when dependencies were installed. rari requires Node ${SUPPORTED_NODE_RANGE}; package managers skip the platform binary on other versions (npm prints an EBADENGINE warning).`
-      : `- An unsupported Node version: rari requires Node ${SUPPORTED_NODE_RANGE}, but you are running ${nodeVersion}. Package managers skip the platform binary on unsupported versions (npm prints an EBADENGINE warning).`,
     '- Optional dependencies were skipped (for example `npm install --omit=optional`). Reinstall with `npm install --include=optional`.',
     '- The lockfile was created on another OS or CPU. For pnpm, add this platform to `supportedArchitectures` in pnpm-workspace.yaml, then reinstall.',
   ]

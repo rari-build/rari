@@ -7,8 +7,6 @@ mod types;
 
 pub(super) const MAX_OG_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 
-use std::env;
-
 use axum::{
     extract::{Path, State},
     http::{StatusCode, header},
@@ -36,12 +34,9 @@ pub async fn og_image_handler(
 
         match og_generator.generate(&normalized_path).await {
             Ok(GeneratedOgImage { data: image_data, cache_hit, is_complete }) => {
-                let is_production =
-                    env::var("NODE_ENV").map(|v| v == "production").unwrap_or(false);
-
                 let cache_header = if !is_complete {
                     "no-store"
-                } else if is_production {
+                } else if state.config.is_production() {
                     "public, max-age=31536000, immutable"
                 } else {
                     "public, max-age=0, must-revalidate"

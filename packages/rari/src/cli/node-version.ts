@@ -32,8 +32,6 @@ export function getUnsupportedNodeVersionMessage(
 
   return (
     `rari requires Node ${SUPPORTED_NODE_RANGE} (found ${version}). ` +
-    'Your package manager may also have skipped the rari platform binary, ' +
-    'because it only installs on supported Node versions. ' +
     'Upgrade Node, then reinstall your dependencies.'
   )
 }

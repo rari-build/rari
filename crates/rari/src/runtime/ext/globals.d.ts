@@ -2,6 +2,14 @@
 
 declare class WebSocketStream {}
 
+interface ServerManifestEntry {
+  id: string
+  name?: string
+  chunks: readonly string[]
+}
+
+type ServerManifest = Readonly<Partial<Record<string, Readonly<ServerManifestEntry>>>>
+
 interface GlobalThis {
   [K: string]: unknown
   'Deno': typeof Deno
@@ -36,7 +44,7 @@ interface GlobalThis {
     promises?: Record<string, unknown>
     currentBoundaryId?: string | null
   }
-  '~reactServer'?: {
+  '~reactDomServer'?: {
     renderToPipeableStream: (
       element: unknown,
       options?: Readonly<{
@@ -54,7 +62,7 @@ interface GlobalThis {
       options?: Readonly<{ ssrManifest?: unknown }>,
     ) => Promise<unknown>
   }
-  '~reactServerRenderer'?: {
+  '~flightServer'?: {
     renderToPipeableStream: (
       element: unknown,
       bundlerConfig: unknown,
@@ -62,35 +70,14 @@ interface GlobalThis {
     ) => { pipe: (destination: unknown) => unknown; abort: (reason?: unknown) => void }
     decodeAction?: (
       body: FormData,
-      serverManifest: Readonly<{
-        readonly [key: string]: Readonly<{
-          readonly id: string
-          readonly name?: string
-          readonly chunks: readonly string[]
-        }>
-      }>,
+      serverManifest: ServerManifest,
     ) => Promise<(() => Promise<unknown>) | null>
     decodeFormState?: (
       actionResult: unknown,
       body: FormData,
-      serverManifest: Readonly<{
-        readonly [key: string]: Readonly<{
-          readonly id: string
-          readonly name?: string
-          readonly chunks: readonly string[]
-        }>
-      }>,
+      serverManifest: ServerManifest,
     ) => Promise<unknown>
-    decodeReply?: (
-      body: string | FormData,
-      serverManifest: Readonly<{
-        readonly [key: string]: Readonly<{
-          readonly id: string
-          readonly name?: string
-          readonly chunks: readonly string[]
-        }>
-      }>,
-    ) => Promise<unknown>
+    decodeReply?: (body: string | FormData, serverManifest: ServerManifest) => Promise<unknown>
   }
   '~promises'?: {
     currentObject?: unknown
@@ -117,7 +104,7 @@ interface GlobalThis {
       callHandler: (requestData: any, moduleSpecifier: string, methodName: string) => Promise<any>
     }
     ssrModules?: Partial<Record<string, { default?: unknown; [key: string]: unknown }>>
-    serverManifest?: Partial<Record<string, { id: string; name?: string; chunks: string[] }>>
+    serverManifest?: Partial<Record<string, ServerManifestEntry>>
     clientReferenceManifest?: Record<string, { id: string; chunks: string; name: string }>
     actionPostUrl?: string
     actionRefreshSearch?: string

@@ -69,9 +69,9 @@ function load(fizz?: ((callbacks: Readonly<FizzCallbacks>) => void) | 'react') {
   sandbox.g = sandbox
   const piped: Readonly<Destination>[] = []
   if (fizz === 'react') {
-    sandbox['~reactServer'] = requireFromRari('react-dom/server.node')
+    sandbox['~reactDomServer'] = requireFromRari('react-dom/server.node')
   } else if (fizz) {
-    sandbox['~reactServer'] = {
+    sandbox['~reactDomServer'] = {
       renderToPipeableStream: (_element: unknown, callbacks: Readonly<FizzCallbacks>) => {
         queueMicrotask(() => {
           fizz(callbacks)

@@ -1,6 +1,6 @@
 #![expect(clippy::too_many_lines)]
 
-use std::{env, fmt::Write, str, sync::Arc};
+use std::{fmt::Write, str, sync::Arc};
 
 use axum::{
     body::{Body, Bytes},
@@ -294,10 +294,6 @@ impl ActionRevalidation {
     }
 }
 
-fn action_form_state_cookie_secure() -> bool {
-    env::var("NODE_ENV").map(|value| value == "production").unwrap_or(false)
-}
-
 fn encode_action_form_state_cookie_value(form_state: &Value) -> Option<String> {
     let json = serde_json::to_string(form_state).ok()?;
     Some(BASE64_STANDARD.encode(json))
@@ -324,12 +320,11 @@ fn extract_and_strip_form_state(value: &mut Value) -> Option<Value> {
 pub fn stage_action_form_state_cookie(
     pending_cookies: &dashmap::DashMap<PendingCookieKey, PendingCookie>,
     form_state: &Value,
+    secure: bool,
 ) {
     let Some(encoded) = encode_action_form_state_cookie_value(form_state) else {
         return;
     };
-
-    let secure = action_form_state_cookie_secure();
 
     pending_cookies.insert(
         PendingCookieKey::new(ACTION_FORM_STATE_COOKIE, Some("/"), None),
@@ -758,7 +753,11 @@ async fn handle_server_action_at_path(
     let redirect_config = state.config.redirect_config();
     if is_document_form_post {
         if let Some(form_state) = extract_and_strip_form_state(&mut value) {
-            stage_action_form_state_cookie(&request_context.pending_cookies, &form_state);
+            stage_action_form_state_cookie(
+                &request_context.pending_cookies,
+                &form_state,
+                state.config.is_production(),
+            );
         }
     }
 

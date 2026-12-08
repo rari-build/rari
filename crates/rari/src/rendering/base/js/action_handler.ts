@@ -1,38 +1,6 @@
-interface FlightServerActions {
-  decodeAction: (
-    body: FormData,
-    serverManifest: Readonly<{
-      readonly [key: string]: Readonly<{
-        readonly id: string
-        readonly name?: string
-        readonly chunks: readonly string[]
-      }>
-    }>,
-  ) => Promise<(() => Promise<unknown>) | null>
-  decodeFormState: (
-    actionResult: unknown,
-    body: FormData,
-    serverManifest: Readonly<{
-      readonly [key: string]: Readonly<{
-        readonly id: string
-        readonly name?: string
-        readonly chunks: readonly string[]
-      }>
-    }>,
-  ) => Promise<unknown>
-  decodeReply: (
-    body: string | FormData,
-    serverManifest: Readonly<{
-      readonly [key: string]: Readonly<{
-        readonly id: string
-        readonly name?: string
-        readonly chunks: readonly string[]
-      }>
-    }>,
-  ) => Promise<unknown>
-}
-
-type ServerManifest = Record<string, { id: string; name?: string; chunks: string[] }>
+type FlightServerActions = Required<
+  Pick<NonNullable<GlobalThis['~flightServer']>, 'decodeAction' | 'decodeFormState' | 'decodeReply'>
+>
 
 function takeActionBody(): Uint8Array<ArrayBuffer> {
   return Deno.core.ops.op_rari_take_action_body(g['~rari']?.currentRequestId?.() ?? '')
@@ -53,7 +21,6 @@ async function actionBodyFormData(
 async function handleFormActionMode(
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types
   flightServer: FlightServerActions,
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types
   serverManifest: ServerManifest,
   contentType: string,
 ): Promise<Record<string, unknown>> {
@@ -74,7 +41,6 @@ async function handleFormActionMode(
 async function handleReplyActionMode(
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types
   flightServer: FlightServerActions,
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types
   serverManifest: ServerManifest,
   call: Readonly<ServerActionCall>,
 ): Promise<Record<string, unknown>> {
@@ -108,7 +74,7 @@ async function runServerAction(): Promise<Record<string, unknown>> {
   try {
     const call = takeActionCall()
 
-    const flightServer = g['~reactServerRenderer'] as FlightServerActions | undefined // oxlint-disable-line typescript/no-unsafe-type-assertion
+    const flightServer = g['~flightServer'] as FlightServerActions | undefined // oxlint-disable-line typescript/no-unsafe-type-assertion
     if (
       flightServer == null ||
       typeof flightServer.decodeAction !== 'function' ||
@@ -118,8 +84,7 @@ async function runServerAction(): Promise<Record<string, unknown>> {
       throw new TypeError('Flight server action helpers not loaded')
     }
 
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    const serverManifest = (g['~rari']?.serverManifest ?? {}) as ServerManifest
+    const serverManifest: ServerManifest = g['~rari']?.serverManifest ?? {}
 
     if (call.mode === 'form')
       return await handleFormActionMode(flightServer, serverManifest, call.contentType)

@@ -53,7 +53,7 @@ describe('buildClientReferenceReplacementFromImport', () => {
 })
 
 describe('ensureNamedImportFromModule', () => {
-  const mod = 'react-server-dom-rari/server'
+  const mod = 'rari/runtime/rsc-references'
 
   it('prepends a new import when none exists', () => {
     const code = `export default function Page() {}\n`
@@ -69,7 +69,7 @@ describe('ensureNamedImportFromModule', () => {
     expect(result).toBe(
       `import { registerServerReference, registerClientReference } from ${JSON.stringify(mod)};\nexport default function Page() {}\n`,
     )
-    expect(result.match(/from "react-server-dom-rari\/server"/g)).toHaveLength(1)
+    expect(result.match(/from "rari\/runtime\/rsc-references"/g)).toHaveLength(1)
   })
 
   it('preserves a default binding when merging named imports', () => {

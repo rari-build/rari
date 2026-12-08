@@ -1,7 +1,7 @@
 import { skipNonCodeToken } from '../analysis/directives'
 
 const USE_SERVER = 'use server'
-const REGISTER_IMPORT = 'react-server-dom-rari/server'
+const REGISTER_IMPORT = 'rari/runtime/rsc-references'
 
 /** True when `code` already imports `registerServerReference` as a named binding. */
 export const REGISTER_SERVER_REFERENCE_IMPORT_RE =

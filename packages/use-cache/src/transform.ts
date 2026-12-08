@@ -50,7 +50,7 @@ export function transformUseCacheModule(
       imports.push(`import { $$cache__ } from '@rari/use-cache/runtime/cache-wrapper'`)
 
     if (result.needsRegisterRef)
-      imports.push(`import { registerServerReference } from 'react-server-dom-rari/server'`)
+      imports.push(`import { registerServerReference } from 'rari/runtime/rsc-references'`)
 
     const prologueLines = extractPrologueLines(result.code)
     const importBlock = imports.length ? `${imports.join(';\n')};\n` : ''

@@ -21,7 +21,7 @@ const source = ['stream_utils.ts', 'rsc_renderer.ts']
 function renderer(payload: Uint8Array): (element: unknown) => Promise<RscPayload> {
   const sandbox: Record<string, unknown> = { TextDecoder, TextEncoder, console }
   sandbox.g = sandbox
-  sandbox['~reactServerRenderer'] = {
+  sandbox['~flightServer'] = {
     renderToPipeableStream: () => ({
       pipe(destination: Readonly<{ write: (chunk: Uint8Array) => boolean; end: () => void }>) {
         destination.write(payload.subarray(0, 3))

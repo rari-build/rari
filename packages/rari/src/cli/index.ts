@@ -290,15 +290,6 @@ const isRailwayEnvironment = (): boolean => isPlatform('railway')
 const isRenderEnvironment = (): boolean => isPlatform('render')
 const isFlyEnvironment = (): boolean => isPlatform('fly')
 
-function getDeploymentConfig() {
-  const port = envValue('PORT') ?? envValue('RSC_PORT') ?? '3000'
-  const mode = envValue('NODE_ENV') ?? 'production'
-  const host =
-    envValue('RARI_HOST') ?? envValue('HOST') ?? (detectPlatform() ? '0.0.0.0' : '127.0.0.1')
-
-  return { port, mode, host }
-}
-
 async function runViteBuild() {
   cleanDistFolder()
   const viteBin = getProjectContext().viteBin
@@ -431,7 +422,22 @@ async function runViteDev() {
   return new Promise(() => {})
 }
 
-async function startRustServer(): Promise<void> {
+function getStartArgs(argv: readonly string[]): string[] {
+  const index = argv.indexOf('start')
+  return index === -1 ? [] : argv.slice(index + 1)
+}
+
+function tryExecRustServer(binaryPath: string, args: readonly string[]): void {
+  if (process.platform === 'win32' || typeof process.execve !== 'function') return
+
+  try {
+    process.execve(binaryPath, [binaryPath, ...args], process.env)
+  } catch (error) {
+    logWarn(`Could not exec rari binary, running it as a child process: ${normalizeError(error)}`)
+  }
+}
+
+async function startRustServer(args: readonly string[]): Promise<void> {
   let binaryPath: string
 
   try {
@@ -442,61 +448,15 @@ async function startRustServer(): Promise<void> {
     process.exit(1)
   }
 
-  const { port, mode, host } = getDeploymentConfig()
+  tryExecRustServer(binaryPath, args)
 
-  const platform = detectPlatform()
-  if (platform) {
-    const platformName = platform.name
-    logInfo(`${platformName} environment detected`)
-    logInfo(`Starting rari server for ${platformName} deployment...`)
-    logInfo(`Mode: ${mode}, Host: ${host}, Port: ${port}`)
-    logInfo(`using binary: ${binaryPath}`)
+  const rustServer = spawn(binaryPath, args, { stdio: 'inherit', cwd: process.cwd() })
+
+  const forward = (signal: NodeJS.Signals) => {
+    rustServer.kill(signal)
   }
-
-  const args = ['--mode', mode, '--port', port, '--host', host]
-
-  // Detach only for interactive terminals so Ctrl+C hits Node first (then we
-  // SIGTERM the Rust server). Under Playwright/CI (no TTY), staying in the
-  // process group prevents orphaned rari processes after webServer teardown.
-  const detachRustServer = process.platform !== 'win32' && process.stdin.isTTY
-
-  const rustServer = spawn(binaryPath, args, {
-    stdio: 'inherit',
-    cwd: process.cwd(),
-    detached: detachRustServer,
-    env: {
-      ...process.env,
-      RUST_LOG:
-        process.env.RUST_LOG != null && process.env.RUST_LOG !== ''
-          ? process.env.RUST_LOG
-          : 'error',
-    },
-  })
-
-  let shuttingDown = false
-  let forceKillTimer: NodeJS.Timeout | undefined
-
-  const shutdown = () => {
-    if (shuttingDown) return
-    shuttingDown = true
-    logInfo('shutting down...')
-    rustServer.kill('SIGTERM')
-    forceKillTimer = setTimeout(() => {
-      rustServer.kill('SIGKILL')
-      process.exit(1)
-    }, 5000)
-    forceKillTimer.unref()
-  }
-
-  process.on('SIGINT', shutdown)
-  process.on('SIGTERM', shutdown)
-  process.on('exit', () => {
-    try {
-      rustServer.kill('SIGKILL')
-    } catch {
-      // already dead
-    }
-  })
+  process.on('SIGINT', forward)
+  process.on('SIGTERM', forward)
 
   rustServer.on('error', (error: Error) => {
     logError(`Failed to start rari server: ${error.message}`)
@@ -505,23 +465,8 @@ async function startRustServer(): Promise<void> {
     process.exit(1)
   })
 
-  rustServer.on('exit', (code: number | null, signal: string | null) => {
-    if (forceKillTimer) clearTimeout(forceKillTimer)
-
-    if (signal != null && signal !== '') {
-      if (shuttingDown) {
-        logInfo(`server stopped by signal ${signal}`)
-        process.exit(0)
-      }
-      logError(`server stopped unexpectedly by signal ${signal}`)
-      process.exit(1)
-    } else if (code === 0) {
-      logSuccess('server stopped successfully')
-      process.exit(0)
-    } else {
-      logError(`server exited with code ${code}`)
-      process.exit(code != null && code !== 0 ? code : 1)
-    }
+  rustServer.on('exit', (code: number | null, signal: NodeJS.Signals | null) => {
+    process.exit(signal == null ? (code ?? 1) : 1)
   })
 
   return new Promise(() => {})
@@ -572,11 +517,10 @@ ${styleText('bold', 'Usage:')}
 
 ${styleText('bold', 'Environment Variables:')}
   ${styleText('yellow', 'PORT')}                     Server port (default: 3000)
-  ${styleText('yellow', 'RSC_PORT')}                 Alternative server port
   ${styleText('yellow', 'RARI_HOST')}                Address the server binds to (default: 0.0.0.0 on platforms, 127.0.0.1 locally)
-  ${styleText('yellow', 'HOST')}                     Fallback bind address, used when RARI_HOST is not set
-  ${styleText('yellow', 'NODE_ENV')}                 Environment (default: production for start, development for dev)
-  ${styleText('yellow', 'RUST_LOG')}                 Rust logging level (default: info)
+  ${styleText('yellow', 'NODE_ENV')}                 Server mode (default: production when dist/ exists)
+  ${styleText('yellow', 'RUST_LOG')}                 Rust log filter (default: error in production, info in development)
+  ${styleText('yellow', 'RARI_SHUTDOWN_TIMEOUT')}    Seconds to drain in-flight requests on SIGTERM/SIGINT (default: 30)
 
 ${styleText('bold', 'Examples:')}
   ${styleText('gray', '# Start development server with Vite')}
@@ -618,7 +562,7 @@ ${styleText('bold', 'Deployment:')}
   ${styleText('cyan', 'rari deploy fly')}         Creates Fly.io deployment files
 
   Platform deployment automatically detects the environment and configures:
-  - Host binding (RARI_HOST, then HOST, then 0.0.0.0 for platforms or 127.0.0.1 locally)
+  - Host binding (RARI_HOST, then 0.0.0.0 for platforms or 127.0.0.1 locally)
   - Port from platform's PORT environment variable
   - Production mode optimization
 
@@ -628,7 +572,8 @@ ${styleText('bold', 'Binary Resolution:')}
   3. Install from source with Cargo
 
 ${styleText('bold', 'Notes:')}
-  - 'rari start' defaults to production mode unless NODE_ENV is set
+  - 'rari start' runs the rari binary directly, so it reads the same flags and env as the binary
+  - 'rari start' defaults to production mode after a build unless NODE_ENV is set
   - 'rari dev' runs in development mode with Vite hot reload
   - 'rari build' cleans, type checks, and builds for production
   - Platform binary is automatically detected and used
@@ -658,7 +603,7 @@ async function main() {
       break
 
     case 'start':
-      await startRustServer()
+      await startRustServer(getStartArgs(process.argv.slice(2)))
       break
 
     case 'clean':
@@ -688,7 +633,7 @@ async function runCli(): Promise<void> {
 
 export {
   detectPackageManager,
-  getDeploymentConfig,
+  getStartArgs,
   isFlyEnvironment,
   isRailwayEnvironment,
   isRenderEnvironment,

@@ -4,6 +4,6 @@ import * as flightServer from 'ext:rari/react/vendor/react-server-dom-webpack-se
 import React from 'ext:rari/react/vendor/react.js'
 
 g.React = React
-g['~reactServer'] = reactDomServer
+g['~reactDomServer'] = reactDomServer
 g['~flightClient'] = flightClient
-g['~reactServerRenderer'] = flightServer
+g['~flightServer'] = flightServer

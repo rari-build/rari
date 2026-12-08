@@ -145,7 +145,6 @@ const RSC_EXTERNALS = [
   'react/jsx-dev-runtime',
   'react/compiler-runtime',
   /^rari(?:\/|$)/,
-  'react-server-dom-rari/server',
 ] as const
 
 const SSR_EXTERNALS = [

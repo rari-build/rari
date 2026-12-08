@@ -118,7 +118,7 @@ function rariRenderFlightChunks(
   bundlerConfig: unknown,
   options: Readonly<{ onError?: (error: unknown) => void; temporaryReferences?: unknown }>,
 ): RariChunkSource {
-  const server = g['~reactServerRenderer']
+  const server = g['~flightServer']
   if (!server?.renderToPipeableStream) throw new Error('[rari] RSC renderer not loaded')
 
   let abort: (reason?: unknown) => void = () => {}
@@ -137,7 +137,7 @@ async function rariRenderHtmlChunks(
   waitForAll: boolean | 'auto' = false,
   nonce = '',
 ): Promise<{ source: RariChunkSource; allReady: Promise<void>; suspended: boolean }> {
-  const server = g['~reactServer']
+  const server = g['~reactDomServer']
   if (!server?.renderToPipeableStream) throw new Error('[rari] Fizz renderer not loaded')
 
   const shell = Promise.withResolvers<{
