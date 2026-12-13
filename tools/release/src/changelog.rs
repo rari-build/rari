@@ -129,7 +129,9 @@ fn push_package_cliff_args(args: &mut Vec<String>, package_name: &str, package_p
 /// 1. Explicit `--notes-file` / override (if the path exists)
 /// 2. `.github/release-notes/<tag>.md` with `/` in the tag replaced by `-`
 ///    (e.g. `rari@0.15.0.md`, `v0.15.0.md`, `@rari-use-cache@0.15.0.md`)
-/// 3. `.github/release-notes/<version>.md` (shared across units, e.g. `0.15.0.md`)
+/// 3. `.github/release-notes/<version>.md` (e.g. `0.15.0.md`), only for rari's
+///    own tags (`rari@*`, `v*`). Other packages can share a version number with
+///    rari without sharing its notes, so they need a `<tag>.md` of their own.
 pub fn resolve_notes_path(
     tag: &str,
     version: &str,
@@ -142,8 +144,26 @@ pub fn resolve_notes_path(
     }
 
     let dir = Path::new(NOTES_DIR);
-    let candidates = [dir.join(tag_notes_filename(tag)), dir.join(format!("{version}.md"))];
-    candidates.into_iter().find(|path| path.exists())
+    let tag_path = dir.join(tag_notes_filename(tag));
+    if tag_path.exists() {
+        return Some(tag_path);
+    }
+
+    if uses_shared_version_notes(tag) {
+        let version_path = dir.join(format!("{version}.md"));
+        if version_path.exists() {
+            return Some(version_path);
+        }
+    }
+
+    None
+}
+
+/// Whether a tag may fall back to the version-only notes file. Only rari's own
+/// tags may: `rari@<version>` and the binaries tag `v<version>`.
+fn uses_shared_version_notes(tag: &str) -> bool {
+    tag.starts_with("rari@")
+        || tag.strip_prefix('v').is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
 }
 
 /// Flat filename for a release tag. Scoped tags contain `/`, which must not be
@@ -371,4 +391,20 @@ async fn generate_auto_release_notes(
 
     let _ = tag;
     Ok(CHANGELOG_FALLBACK_NOTES.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_version_notes_only_for_rari_tags() {
+        assert!(uses_shared_version_notes("rari@0.18.0"));
+        assert!(uses_shared_version_notes("v0.18.0"));
+        assert!(!uses_shared_version_notes("@rari/font@0.18.0"));
+        assert!(!uses_shared_version_notes("@rari/use-cache@0.18.0"));
+        assert!(!uses_shared_version_notes("@rari/lint@0.18.0"));
+        assert!(!uses_shared_version_notes("create-rari-app@0.18.0"));
+        assert!(!uses_shared_version_notes("use-cache-binaries@0.18.0"));
+    }
 }

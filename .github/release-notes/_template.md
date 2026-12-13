@@ -15,7 +15,7 @@ File naming (checked in order):
      `/` in scoped tags is replaced with `-` for the filename
      e.g. rari@0.15.0.md, v0.15.0.md, @rari-use-cache@0.15.0.md
   3. .github/release-notes/<version>.md
-     e.g. 0.15.0.md (shared across release units)
+     e.g. 0.15.0.md (rari@ and v tags only; other packages need <tag>.md)
 
 Copy this template to one of those names before running `just release`.
 Manual notes are prepended to git-cliff output for GitHub releases and
