@@ -8,6 +8,7 @@ on:
       - 'create-rari-app@*'
       - '@rari/use-cache@*'
       - '@rari/lint@*'
+      - '@rari/font@*'
       - 'use-cache-binaries@*'
   workflow_dispatch:
 
@@ -720,14 +721,81 @@ jobs:
       - name: Build package
         run: pnpm --filter "@rari/lint" build
 
-      - name: Copy LICENSE
-        run: cp LICENSE packages/lint/LICENSE
+      - name: Copy LICENSE and README
+        run: |
+          cp LICENSE packages/lint/LICENSE
+          cp .github/templates/readme/lint.md packages/lint/README.md
 
       - name: Publish to npm
         env:
           VERSION: ${{ steps.pkg.outputs.version }}
         run: |
           cd "packages/lint"
+
+          if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid package version: ${VERSION}"
+            exit 1
+          fi
+
+          TARBALL=$(pnpm pack | tail -1)
+          echo "Packed: ${TARBALL}"
+
+          if [[ "${VERSION}" == *"-"* ]]; then
+            echo "Publishing with tag 'next'..."
+            npm publish "${TARBALL}" --access public --tag next
+          else
+            echo "Publishing with tag 'latest'..."
+            npm publish "${TARBALL}" --access public
+          fi
+
+  npm-release-font:
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/@rari/font@')
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Determine package version
+        id: pkg
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          VERSION="${TAG#@rari/font@}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "📦 Publishing @rari/font@${VERSION}"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-pnpm
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'true'
+          install: 'false'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          npm_config_trust_lockfile: 'true'
+
+      - name: Upgrade npm
+        run: npm install -g npm@11.19.0
+
+      - name: Build package
+        run: pnpm --filter "@rari/font" build
+
+      - name: Copy LICENSE and README
+        run: |
+          cp LICENSE packages/font/LICENSE
+          cp .github/templates/readme/font.md packages/font/README.md
+
+      - name: Publish to npm
+        env:
+          VERSION: ${{ steps.pkg.outputs.version }}
+        run: |
+          cd "packages/font"
 
           if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
             echo "Invalid package version: ${VERSION}"
