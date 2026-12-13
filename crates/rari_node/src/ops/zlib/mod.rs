@@ -816,6 +816,62 @@ fn decoder_param(i: u32) -> Option<ffi::decompressor::ffi::interface::BrotliDeco
   }
 }
 
+/// What Node reports for a failed brotli decode: the decoder's error code as
+/// `errno`, and `ERR_` plus brotli's C error name (for example
+/// `ERR__ERROR_FORMAT_PADDING_1`) as `code`. `None` when `res` is not
+/// `BROTLI_DECODER_RESULT_ERROR`.
+///
+/// # Safety
+///
+/// `inst` must be the live decoder that produced `res`.
+unsafe fn brotli_decoder_error(
+    inst: *mut ffi::decompressor::ffi::BrotliDecoderState,
+    res: &ffi::decompressor::ffi::interface::BrotliDecoderResult,
+) -> Option<(i32, String)> {
+    if !matches!(
+        res,
+        ffi::decompressor::ffi::interface::BrotliDecoderResult::BROTLI_DECODER_RESULT_ERROR
+    ) {
+        return None;
+    }
+    // SAFETY: the caller guarantees `inst` is a live decoder; the error string
+    // is a static, nul-terminated C string owned by the brotli library.
+    unsafe {
+        let error_code = ffi::decompressor::ffi::BrotliDecoderGetErrorCode(inst);
+        let error_str = ffi::decompressor::ffi::BrotliDecoderErrorString(error_code);
+        let name = if error_str.is_null() {
+            ""
+        } else {
+            std::ffi::CStr::from_ptr(error_str.cast()).to_str().unwrap_or("")
+        };
+        // The Rust decoder names its errors without the leading underscore
+        // that C brotli (and so Node) keeps: `ERROR_FORMAT_PADDING_1`, not
+        // `_ERROR_FORMAT_PADDING_1`.
+        let code = format!("ERR__{}", name.trim_start_matches('_'));
+        Some((error_code as i32, code))
+    }
+}
+
+/// Reports a decode error through the JS handle's `onerror(message, errno,
+/// code)`, with the same message, errno and code Node's brotli binding uses.
+fn call_brotli_decoder_onerror(
+    scope: &mut v8::PinScope<'_, '_>,
+    this: v8::Local<'_, v8::Object>,
+    errno: i32,
+    code: &str,
+) {
+    v8_static_strings! {
+      ONERROR_STR = "onerror",
+    }
+    let onerror_str = ONERROR_STR.v8_string(scope).unwrap();
+    let onerror = this.get(scope, onerror_str.into()).unwrap();
+    let cb = v8::Local::<v8::Function>::try_from(onerror).unwrap();
+    let message = v8::String::new(scope, "Decompression failed").unwrap();
+    let errno = v8::Integer::new(scope, errno);
+    let code = v8::String::new(scope, code).unwrap();
+    cb.call(scope, this.into(), &[message.into(), errno.into(), code.into()]);
+}
+
 #[op2]
 impl BrotliDecoder {
     #[constructor]
@@ -834,7 +890,7 @@ impl BrotliDecoder {
             );
             for (i, &value) in params.iter().enumerate() {
                 if let Some(param) = decoder_param(i as u32) {
-                    ffi::decompressor::ffi::BrotliDecoderSetParameter(state, param, value);
+                    ffi::decompressor::ffi::BrotliDecoderSetParameter(state, param as i32, value);
                 }
             }
 
@@ -879,54 +935,32 @@ impl BrotliDecoder {
             let mut avail_out = out_len as usize;
 
             // SAFETY: `inst`, `next_in`, `next_out`, `avail_in`, and `avail_out` are valid pointers.
-            let error_info = unsafe {
-                let res = ffi::decompressor::ffi::BrotliDecoderDecompressStream(
+            let res = unsafe {
+                ffi::decompressor::ffi::BrotliDecoderDecompressStream(
                     ctx.inst,
                     &raw mut avail_in,
                     &raw mut next_in,
                     &raw mut avail_out,
                     &raw mut next_out,
                     std::ptr::null_mut(),
-                );
-
-                if write_result.len() >= 2 {
-                    write_result[0] = avail_out as u32;
-                    write_result[1] = avail_in as u32;
-                }
-
-                if matches!(
-          res,
-          ffi::decompressor::ffi::interface::BrotliDecoderResult::BROTLI_DECODER_RESULT_ERROR
-        ) {
-                    let error_code = ffi::decompressor::ffi::BrotliDecoderGetErrorCode(ctx.inst);
-                    let error_str = ffi::decompressor::ffi::BrotliDecoderErrorString(error_code);
-                    let msg = if error_str.is_null() {
-                        "Decompression failed".to_string()
-                    } else {
-                        let c_str = std::ffi::CStr::from_ptr(error_str.cast());
-                        format!("ERR_{}", c_str.to_str().unwrap_or("Decompression failed"))
-                    };
-                    Some((error_code as i32, msg))
-                } else {
-                    None
-                }
+                )
             };
+
+            if write_result.len() >= 2 {
+                write_result[0] = avail_out as u32;
+                write_result[1] = avail_in as u32;
+            }
+
+            // SAFETY: `ctx.inst` is the decoder `res` came from.
+            let error_info = unsafe { brotli_decoder_error(ctx.inst, &res) };
 
             (error_info, v8::Local::new(scope, &ctx.callback))
         };
 
         let this = v8::Local::new(scope, &this);
 
-        if let Some((err, msg)) = error_info {
-            v8_static_strings! {
-              ONERROR_STR = "onerror",
-            }
-            let onerror_str = ONERROR_STR.v8_string(scope).unwrap();
-            let onerror = this.get(scope, onerror_str.into()).unwrap();
-            let cb = v8::Local::<v8::Function>::try_from(onerror).unwrap();
-            let msg = v8::String::new(scope, &msg).unwrap();
-            let err = v8::Integer::new(scope, err);
-            cb.call(scope, this.into(), &[msg.into(), err.into()]);
+        if let Some((errno, code)) = error_info {
+            call_brotli_decoder_onerror(scope, this, errno, &code);
         } else {
             let _ = callback.call(scope, this.into(), &[]);
         }
@@ -935,8 +969,11 @@ impl BrotliDecoder {
     }
 
     #[fast]
+    #[reentrant]
     pub fn write_sync(
         &self,
+        #[this] this: v8::Global<v8::Object>,
+        scope: &mut v8::PinScope<'_, '_>,
         #[smi] _flush: i32,
         #[buffer] input: &[u8],
         #[smi] in_off: u32,
@@ -946,30 +983,44 @@ impl BrotliDecoder {
         #[smi] out_len: u32,
         #[buffer] write_result: &mut [u32],
     ) -> Result<(), JsErrorBox> {
-        let mut ctx = self.ctx.borrow_mut();
-        let ctx = ctx.as_mut().expect("BrotliDecoder not initialized");
+        let error_info = {
+            let mut ctx = self.ctx.borrow_mut();
+            let ctx = ctx.as_mut().expect("BrotliDecoder not initialized");
 
-        let mut next_in = slice_input(input, in_off, in_len)?.as_ptr();
-        let mut next_out = slice_output(out, out_off, out_len)?.as_mut_ptr();
+            let mut next_in = slice_input(input, in_off, in_len)?.as_ptr();
+            let mut next_out = slice_output(out, out_off, out_len)?.as_mut_ptr();
 
-        let mut avail_in = in_len as usize;
-        let mut avail_out = out_len as usize;
+            let mut avail_in = in_len as usize;
+            let mut avail_out = out_len as usize;
 
-        // SAFETY: `ctx.inst` is a valid pointer to a BrotliDecoderState.
-        unsafe {
-            ffi::decompressor::ffi::BrotliDecoderDecompressStream(
-                ctx.inst,
-                &raw mut avail_in,
-                &raw mut next_in,
-                &raw mut avail_out,
-                &raw mut next_out,
-                std::ptr::null_mut(),
-            );
-        }
+            // SAFETY: `ctx.inst`, `next_in`, `next_out`, `avail_in`, and `avail_out` are valid pointers.
+            let res = unsafe {
+                ffi::decompressor::ffi::BrotliDecoderDecompressStream(
+                    ctx.inst,
+                    &raw mut avail_in,
+                    &raw mut next_in,
+                    &raw mut avail_out,
+                    &raw mut next_out,
+                    std::ptr::null_mut(),
+                )
+            };
 
-        if write_result.len() >= 2 {
-            write_result[0] = avail_out as u32;
-            write_result[1] = avail_in as u32;
+            if write_result.len() >= 2 {
+                write_result[0] = avail_out as u32;
+                write_result[1] = avail_in as u32;
+            }
+
+            // SAFETY: `ctx.inst` is the decoder `res` came from.
+            unsafe { brotli_decoder_error(ctx.inst, &res) }
+        };
+
+        // A malformed stream must surface an error instead of silently returning
+        // the partial output decoded so far, as the async `write` path does.
+        // Without this, `brotliDecompressSync` accepts invalid input
+        // (CVE-2026-111497 block-switch streams).
+        if let Some((errno, code)) = error_info {
+            let this = v8::Local::new(scope, &this);
+            call_brotli_decoder_onerror(scope, this, errno, &code);
         }
 
         Ok(())

@@ -2,7 +2,7 @@ use cow_utils::CowUtils;
 use image::{Rgba, RgbaImage};
 use resvg::{
     tiny_skia::{Pixmap, Transform},
-    usvg::{Options, Size, Tree},
+    usvg::{Options, Resolvers, Size, Tree},
 };
 
 use super::{
@@ -72,7 +72,7 @@ impl ImageRenderer {
             ..Default::default()
         };
 
-        let tree = Tree::from_str(&svg_string, &options)
+        let tree = Tree::from_str(&svg_string, &options, &Resolvers::default())
             .map_err(|e| RariError::validation(format!("SVG parse error: {e}")))?;
 
         let mut pixmap = Pixmap::new(width, height)
@@ -435,7 +435,7 @@ mod tests {
         assert!(svg.contains("fill=\"currentColor\""));
 
         let options = Options::default();
-        let result = Tree::from_str(&svg, &options);
+        let result = Tree::from_str(&svg, &options, &Resolvers::default());
         assert!(result.is_ok(), "usvg failed to parse currentColor SVG: {:?}", result.err());
     }
 
@@ -579,7 +579,7 @@ mod tests {
         assert!(svg.contains("fill=\"#fff\""));
 
         let options = Options::default();
-        let result = Tree::from_str(&svg, &options);
+        let result = Tree::from_str(&svg, &options, &Resolvers::default());
         assert!(result.is_ok(), "usvg failed to parse Rari logo: {:?}", result.err());
     }
 
@@ -622,7 +622,7 @@ mod tests {
         assert!(svg.contains("stop-color=\"#ff0000\""));
 
         let options = Options::default();
-        let result = Tree::from_str(&svg, &options);
+        let result = Tree::from_str(&svg, &options, &Resolvers::default());
         assert!(result.is_ok(), "usvg failed to parse gradient SVG: {:?}", result.err());
     }
 }

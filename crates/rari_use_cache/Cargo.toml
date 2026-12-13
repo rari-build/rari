@@ -11,8 +11,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 hex = { workspace = true }
-napi = { version = "3.16.3", features = ["napi6", "serde-json"] }
-napi-derive = "3.7.2"
+napi = { version = "3.17.0", features = ["napi6", "serde-json"] }
+napi-derive = "3.8.0"
 rari_ast = { workspace = true, features = ["visit"] }
 rustc-hash = { workspace = true }
 sha2 = { workspace = true }

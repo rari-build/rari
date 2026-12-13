@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use oxc::{allocator::Allocator, parser::Kind, span::SourceType};
-use oxc_parser::{config::NoTokensLexerConfig, lexer::Lexer};
+use oxc_parser::{Source, config::NoTokensLexerConfig, lexer::Lexer};
 
 use crate::{MediaType, get_source_type};
 
@@ -14,7 +14,8 @@ pub struct LexedToken {
 pub fn lex(source: &str, media_type: MediaType) -> Vec<LexedToken> {
     let allocator = Allocator::default();
     let source_type: SourceType = get_source_type(media_type);
-    Lexer::scope(&allocator, source, source_type, NoTokensLexerConfig, |mut lexer| {
+    let source = Source::from_str(source, source_type, &allocator);
+    Lexer::scope(source, NoTokensLexerConfig, |mut lexer| {
         let mut tokens = Vec::new();
         let mut token = lexer.first_token_without_hashbang();
         while !token.kind().is_eof() {
