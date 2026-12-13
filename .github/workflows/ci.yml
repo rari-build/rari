@@ -177,7 +177,7 @@ jobs:
 
       - name: Download snapshot
         if: needs.build-snapshot.result == 'success'
-        uses: namespace-actions/download-artifact@7cbad919e4b0e09f17e9d6311a444ff002992b5b # v2.0.1
+        uses: namespace-actions/download-artifact@fbf216ada51833b8c5b42f629ca2191ed520a111 # v3.0.0
         with:
           name: v8-snapshot
           path: crates/rari/snapshots
@@ -243,7 +243,7 @@ jobs:
 
       - name: Download snapshot
         if: needs.build-snapshot.result == 'success' && runner.os == 'Linux'
-        uses: namespace-actions/download-artifact@7cbad919e4b0e09f17e9d6311a444ff002992b5b # v2.0.1
+        uses: namespace-actions/download-artifact@fbf216ada51833b8c5b42f629ca2191ed520a111 # v3.0.0
         with:
           name: v8-snapshot
           path: crates/rari/snapshots
@@ -543,7 +543,7 @@ jobs:
           node-version: ${{ matrix.node }}
 
       - name: Restore dist cache
-        uses: namespace-actions/download-artifact@7cbad919e4b0e09f17e9d6311a444ff002992b5b # v2.0.1
+        uses: namespace-actions/download-artifact@fbf216ada51833b8c5b42f629ca2191ed520a111 # v3.0.0
         with:
           name: dist
           path: packages
@@ -565,14 +565,14 @@ jobs:
 
       - name: Download rari binary (Linux)
         if: runner.os == 'Linux'
-        uses: namespace-actions/download-artifact@7cbad919e4b0e09f17e9d6311a444ff002992b5b # v2.0.1
+        uses: namespace-actions/download-artifact@fbf216ada51833b8c5b42f629ca2191ed520a111 # v3.0.0
         with:
           name: rari-binary-linux
           path: packages/rari-linux-x64/bin
 
       - name: Download rari binary (Windows)
         if: runner.os == 'Windows'
-        uses: namespace-actions/download-artifact@7cbad919e4b0e09f17e9d6311a444ff002992b5b # v2.0.1
+        uses: namespace-actions/download-artifact@fbf216ada51833b8c5b42f629ca2191ed520a111 # v3.0.0
         with:
           name: rari-binary-windows
           path: packages/rari-win32-x64/bin

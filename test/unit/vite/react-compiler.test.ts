@@ -49,12 +49,12 @@ function getTransform(plugin: Plugin): TransformHook {
   const hook = plugin.transform
   if (typeof hook === 'function') {
     return async function (this, code, id) {
-      return castMock(await hook.call(castMock(this), code, id))
+      return castMock(await hook.call(castMock(this), code, id, castMock({})))
     }
   }
   if (hook != null && typeof hook === 'object' && typeof hook.handler === 'function') {
     return async function (this, code, id) {
-      return castMock(await hook.handler.call(castMock(this), code, id))
+      return castMock(await hook.handler.call(castMock(this), code, id, castMock({})))
     }
   }
   throw new Error('expected transform hook on react-compiler plugin')

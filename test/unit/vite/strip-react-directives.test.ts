@@ -10,10 +10,10 @@ async function callTransform(plugin: Plugin, code: string, id: string): Promise<
   if (hook == null) throw new Error('expected transform hook')
 
   if (typeof hook === 'function') {
-    return castMock(await hook.call(castMock({}), code, id))
+    return castMock(await hook.call(castMock({}), code, id, castMock({})))
   }
   if (typeof hook.handler === 'function') {
-    return castMock(await hook.handler.call(castMock({}), code, id))
+    return castMock(await hook.handler.call(castMock({}), code, id, castMock({})))
   }
   throw new Error('expected transform function')
 }

@@ -71,7 +71,6 @@ export function renderFlightLayoutRouter(
   _cacheVersion?: number,
   pendingLoading: PendingLoadingLeaf | null = null,
 ): ReactNode {
-  void _cacheVersion
   const snapshot = flightRouteCache.readSegmentSnapshot(layoutPath, { pathname, search })
 
   if (snapshot == null) return null
@@ -99,7 +98,6 @@ export function renderFlightDocument(
   { fallback = null, pathname, search }: FlightDocumentProps,
   _cacheVersion?: number,
 ): ReactElement | null {
-  void _cacheVersion
   const shell = flightRouteCache.getShell()
 
   if (shell != null) {

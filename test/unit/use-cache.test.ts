@@ -623,9 +623,9 @@ pluginDescribe('use-cache Vite plugin integration', () => {
     ): Promise<string | null> {
       let raw: unknown
       if (typeof hook === 'function') {
-        raw = await hook.call(castMock(this), code, id)
+        raw = await hook.call(castMock(this), code, id, castMock({}))
       } else if (hook && typeof hook === 'object' && typeof hook.handler === 'function') {
-        raw = await hook.handler.call(castMock(this), code, id)
+        raw = await hook.handler.call(castMock(this), code, id, castMock({}))
       } else {
         throw new Error('expected transform hook on use-cache plugin')
       }
