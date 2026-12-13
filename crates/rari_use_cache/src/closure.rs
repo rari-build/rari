@@ -1,10 +1,10 @@
 use rari_ast::oxc::{
     ast::ast::{
-        ArrowFunctionBody, ArrowFunctionExpression, BindingPattern, BlockStatement, CatchClause,
-        Class, Declaration, ExportDefaultDeclarationKind, ForInStatement, ForOfStatement,
-        ForStatement, FormalParameters, Function, FunctionBody, IdentifierReference,
-        ImportDeclarationSpecifier, Statement, StaticBlock, VariableDeclaration,
-        VariableDeclarationKind,
+        ArrayPatternElement, ArrowFunctionBody, ArrowFunctionExpression, BindingPattern,
+        BlockStatement, CatchClause, Class, Declaration, ExportDefaultDeclarationKind,
+        ForInStatement, ForOfStatement, ForStatement, FormalParameters, Function, FunctionBody,
+        IdentifierReference, ImportDeclarationSpecifier, Statement, StaticBlock,
+        VariableDeclaration, VariableDeclarationKind,
     },
     ast_visit::{Visit, walk},
     syntax::scope::ScopeFlags,
@@ -103,7 +103,7 @@ fn collect_module_var_idents(pattern: &BindingPattern<'_>, idents: &mut FxHashSe
             }
         }
         BindingPattern::ArrayPattern(arr) => {
-            for elem in arr.elements.iter().flatten() {
+            for elem in arr.elements.iter().filter_map(ArrayPatternElement::as_binding_pattern) {
                 collect_module_var_idents(elem, idents);
             }
         }
@@ -135,7 +135,7 @@ fn collect_bound_names(pattern: &BindingPattern<'_>, names: &mut FxHashSet<Strin
             }
         }
         BindingPattern::ArrayPattern(arr) => {
-            for elem in arr.elements.iter().flatten() {
+            for elem in arr.elements.iter().filter_map(ArrayPatternElement::as_binding_pattern) {
                 collect_bound_names(elem, names);
             }
             if let Some(rest) = &arr.rest {

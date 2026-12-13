@@ -11,13 +11,13 @@ links = "rari_napi"
 deno_core = { workspace = true }
 deno_error = { workspace = true }
 deno_permissions = { workspace = true }
-denort_helper = "0.58.0"
+denort_helper = "0.59.0"
 libc = { workspace = true }
 libloading = "0.9.1"
 libuv-sys-lite = { version = "=1.48.4", features = ["dyn-symbols"] }
 log = { workspace = true }
-napi_sym = "0.190.0"
-object = { version = "0.41.0", default-features = false, features = ["read_core", "pe"] }
+napi_sym = "0.191.0"
+object = { version = "0.41.1", default-features = false, features = ["read_core", "pe"] }
 rari_node = { workspace = true }
 thiserror = { workspace = true }
 

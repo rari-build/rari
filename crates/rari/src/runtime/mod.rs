@@ -845,4 +845,61 @@ mod tests {
         assert_eq!(v0.as_i64(), Some(1));
         assert_eq!(v1.as_i64(), Some(1));
     }
+
+    #[tokio::test]
+    async fn brotli_decompress_rejects_malformed_streams_like_node() {
+        let runtime = JsExecutionRuntime::with_pool_size(None, 1);
+        let value = runtime
+            .execute_script(
+                "brotli_malformed".into(),
+                r"(async () => {
+                    const zlib = await import('node:zlib');
+                    const input = Buffer.from('hello brotli '.repeat(100));
+                    const corrupted = zlib.brotliCompressSync(input);
+                    corrupted[5] ^= 0xff;
+                    corrupted[8] ^= 0xff;
+                    const garbage = Buffer.from('this is definitely not brotli data');
+                    const shape = (e) => ({ message: e.message, code: e.code, errno: e.errno });
+                    const sync = (data) => {
+                        try {
+                            zlib.brotliDecompressSync(data);
+                            return 'accepted';
+                        } catch (e) {
+                            return shape(e);
+                        }
+                    };
+                    const callback = await new Promise((resolve) =>
+                        zlib.brotliDecompress(garbage, (e) => resolve(e ? shape(e) : 'accepted')),
+                    );
+                    return {
+                        roundTrip: zlib.brotliDecompressSync(zlib.brotliCompressSync(input)).equals(input),
+                        garbage: sync(garbage),
+                        corrupted: sync(corrupted),
+                        callback,
+                    };
+                })()"
+                    .into(),
+            )
+            .await
+            .expect("brotli script should run");
+
+        // The expected values are what Node 24 reports for the same inputs.
+        // Before the CVE-2026-111497 fix the sync calls returned partial output.
+        let padding = serde_json::json!({
+            "message": "Decompression failed",
+            "code": "ERR__ERROR_FORMAT_PADDING_1",
+            "errno": -14,
+        });
+        assert_eq!(value["roundTrip"], true);
+        assert_eq!(value["garbage"], padding);
+        assert_eq!(value["callback"], padding);
+        assert_eq!(
+            value["corrupted"],
+            serde_json::json!({
+                "message": "Decompression failed",
+                "code": "ERR__ERROR_FORMAT_CL_SPACE",
+                "errno": -6,
+            })
+        );
+    }
 }

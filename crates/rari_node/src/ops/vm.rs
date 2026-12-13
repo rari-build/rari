@@ -303,7 +303,7 @@ impl ContextifyScript {
 }
 
 pub struct ContextifyContext {
-    microtask_queue: *mut v8::MicrotaskQueue,
+    microtask_queue: Option<v8::MicrotaskQueueHandle>,
     context: v8::TracedReference<v8::Context>,
     sandbox: v8::TracedReference<v8::Object>,
     allow_code_gen_wasm: bool,
@@ -321,17 +321,6 @@ unsafe impl deno_core::GarbageCollected for ContextifyContext {
     }
 }
 
-impl Drop for ContextifyContext {
-    fn drop(&mut self) {
-        if !self.microtask_queue.is_null() {
-            // SAFETY: If this isn't null, it is a valid MicrotaskQueue.
-            unsafe {
-                std::ptr::drop_in_place(self.microtask_queue);
-            }
-        }
-    }
-}
-
 // A unique tag pointer used as a marker in embedder slot
 // `CONTEXTIFY_TAG_SLOT` to identify v8::Context instances created by
 // `ContextifyContext::attach` / `attach_vanilla`. The wasm code generation
@@ -346,6 +335,10 @@ struct ContextifyTag(#[expect(dead_code, reason = "only its address is used as a
 static CONTEXTIFY_TAG: ContextifyTag = ContextifyTag(0);
 const CONTEXTIFY_TAG_SLOT: i32 = 4;
 const CONTEXTIFY_CTX_SLOT: i32 = 3;
+const _: () = assert!(
+    CONTEXTIFY_TAG_SLOT <= deno_core::MAX_EMBEDDER_DATA_SLOT_INDEX
+        && CONTEXTIFY_CTX_SLOT <= deno_core::MAX_EMBEDDER_DATA_SLOT_INDEX
+);
 
 extern "C" fn allow_wasm_code_gen(
     context: v8::Local<v8::Context>,
@@ -415,13 +408,15 @@ impl ContextifyContext {
 
         let tmp = init_global_template(scope, ContextInitMode::UseSnapshot);
 
-        let microtask_queue = if own_microtask_queue {
-            v8::MicrotaskQueue::new(scope, v8::MicrotasksPolicy::Explicit).into_raw()
-        } else {
-            std::ptr::null_mut()
-        };
+        let microtask_queue = own_microtask_queue
+            .then(|| v8::MicrotaskQueue::new(scope, v8::MicrotasksPolicy::Explicit));
 
-        let context = create_v8_context(scope, tmp, ContextInitMode::UseSnapshot, microtask_queue);
+        let context = create_v8_context(
+            scope,
+            tmp,
+            ContextInitMode::UseSnapshot,
+            microtask_queue_ptr(microtask_queue.as_ref()),
+        );
 
         let context_state = main_context
             .get_aligned_pointer_from_embedder_data(deno_core::CONTEXT_STATE_SLOT_INDEX);
@@ -496,27 +491,25 @@ impl ContextifyContext {
     ) -> v8::Local<'s, v8::Object> {
         let main_context = scope.get_current_context();
 
-        let microtask_queue = if own_microtask_queue {
-            v8::MicrotaskQueue::new(scope, v8::MicrotasksPolicy::Explicit).into_raw()
-        } else {
-            std::ptr::null_mut()
-        };
+        let microtask_queue = own_microtask_queue
+            .then(|| v8::MicrotaskQueue::new(scope, v8::MicrotasksPolicy::Explicit));
 
         // Create a vanilla V8 context without global template (no interceptors)
         let context = {
+            let queue_ptr = microtask_queue_ptr(microtask_queue.as_ref());
             let esc_scope = std::pin::pin!(v8::EscapableHandleScope::new(scope));
             let esc_scope = &mut esc_scope.init();
             let ctx = v8::Context::new(
                 esc_scope,
-                v8::ContextOptions { microtask_queue: Some(microtask_queue), ..Default::default() },
+                v8::ContextOptions { microtask_queue: Some(queue_ptr), ..Default::default() },
             );
             // SAFETY: ContextifyContexts will update this to a pointer to the native object
             unsafe {
                 ctx.set_aligned_pointer_in_embedder_data(1, std::ptr::null_mut());
                 ctx.set_aligned_pointer_in_embedder_data(2, std::ptr::null_mut());
-                ctx.set_aligned_pointer_in_embedder_data(3, std::ptr::null_mut());
-                ctx.clear_all_slots();
             };
+            deno_core::reserve_embedder_data_slots(ctx);
+            ctx.clear_all_slots();
             esc_scope.escape(ctx)
         };
 
@@ -622,12 +615,11 @@ impl ContextifyContext {
     }
 
     fn microtask_queue(&self) -> Option<&v8::MicrotaskQueue> {
-        if self.microtask_queue.is_null() {
-            None
-        } else {
-            // SAFETY: If this isn't null, it is a valid MicrotaskQueue.
-            Some(unsafe { &*self.microtask_queue })
-        }
+        self.microtask_queue.as_deref()
+    }
+
+    fn microtask_queue_ptr(&self) -> *mut v8::MicrotaskQueue {
+        microtask_queue_ptr(self.microtask_queue.as_ref())
     }
 
     fn get<'a, 'c>(
@@ -654,6 +646,12 @@ pub const VM_CONTEXT_INDEX: usize = 0;
 pub enum ContextInitMode {
     ForSnapshot,
     UseSnapshot,
+}
+
+fn microtask_queue_ptr(handle: Option<&v8::MicrotaskQueueHandle>) -> *mut v8::MicrotaskQueue {
+    handle.map_or(std::ptr::null_mut(), |queue| {
+        std::ptr::from_ref::<v8::MicrotaskQueue>(queue).cast_mut()
+    })
 }
 
 pub fn create_v8_context<'a>(
@@ -885,7 +883,7 @@ fn property_setter<'s>(
     key: v8::Local<'s, v8::Name>,
     value: v8::Local<'s, v8::Value>,
     args: v8::PropertyCallbackArguments<'s>,
-    _rv: v8::ReturnValue<()>,
+    _rv: v8::ReturnValue<v8::Boolean>,
 ) -> v8::Intercepted {
     let Some(ctx) = ContextifyContext::get(scope, args.holder()) else {
         return v8::Intercepted::kNo;
@@ -989,7 +987,7 @@ fn property_definer<'s>(
     key: v8::Local<'s, v8::Name>,
     desc: &v8::PropertyDescriptor,
     args: v8::PropertyCallbackArguments<'s>,
-    _: v8::ReturnValue<()>,
+    _: v8::ReturnValue<v8::Boolean>,
 ) -> v8::Intercepted {
     let Some(ctx) = ContextifyContext::get(scope, args.holder()) else {
         return v8::Intercepted::kNo;
@@ -1177,7 +1175,7 @@ fn indexed_property_setter<'s>(
     index: u32,
     value: v8::Local<'s, v8::Value>,
     args: v8::PropertyCallbackArguments<'s>,
-    rv: v8::ReturnValue<()>,
+    rv: v8::ReturnValue<v8::Boolean>,
 ) -> v8::Intercepted {
     let key = uint32_to_name(scope, index);
     property_setter(scope, key, value, args, rv)
@@ -1198,7 +1196,7 @@ fn indexed_property_definer<'s>(
     index: u32,
     descriptor: &v8::PropertyDescriptor,
     args: v8::PropertyCallbackArguments<'s>,
-    rv: v8::ReturnValue<()>,
+    rv: v8::ReturnValue<v8::Boolean>,
 ) -> v8::Intercepted {
     let key = uint32_to_name(scope, index);
     property_definer(scope, key, descriptor, args, rv)
@@ -1460,13 +1458,11 @@ pub fn op_vm_script_create_cached_data<'s>(
 pub struct ContextifyModule {
     module: v8::TracedReference<v8::Module>,
     context: v8::TracedReference<v8::Context>,
-    // SAFETY invariant: `microtask_queue` aliases the `MicrotaskQueue` owned
-    // by the `ContextifyContext` of `context`. The queue is a separate C++
-    // allocation, but `ContextifyContext` keeps it alive for as long as the
-    // context is reachable, and the `TracedReference<v8::Context>` above
-    // keeps the context reachable for this module's lifetime. Dereferencing
-    // is therefore safe as long as no code path drops the `ContextifyContext`
-    // while a `ContextifyModule` is still live.
+    // SAFETY invariant: `microtask_queue` aliases the queue whose handle is held
+    // by the `ContextifyContext` of `context`. The `TracedReference<v8::Context>`
+    // above keeps that context reachable for this module's lifetime, and a
+    // context keeps its queue alive independently of the handle, so the alias
+    // stays valid even if the owning `ContextifyContext` is collected first.
     microtask_queue: *mut v8::MicrotaskQueue,
     identifier: String,
     /// Map of import specifier -> resolved ContextifyModule wrapper object.
@@ -1659,7 +1655,7 @@ fn resolve_module_context<'s>(
 ) -> Option<(v8::Local<'s, v8::Context>, *mut v8::MicrotaskQueue)> {
     if let Some(context_object) = context_object {
         let contextify = ContextifyContext::from_sandbox_obj(scope, context_object)?;
-        Some((contextify.context(scope), contextify.microtask_queue))
+        Some((contextify.context(scope), contextify.microtask_queue_ptr()))
     } else {
         Some((scope.get_current_context(), std::ptr::null_mut()))
     }
