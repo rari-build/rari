@@ -120,7 +120,7 @@ function identitySourceMapForFile(
     return undefined
   }
   if (!isPathInside(filePath, projectRoot)) return undefined
-  if (!isFileLoadingAllowed(server.config, filePath)) return undefined
+  if (!isFileLoadingAllowed(server.environments.client.config, filePath)) return undefined
   if (!SOURCE_FILE_EXT_RE.test(filePath)) return undefined
   if (!fs.existsSync(filePath)) return undefined
   const stat = fs.statSync(filePath)

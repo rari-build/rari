@@ -10,7 +10,7 @@ runs:
   using: composite
   steps:
     - name: Download use-cache addon
-      uses: namespace-actions/download-artifact@7cbad919e4b0e09f17e9d6311a444ff002992b5b # v2.0.1
+      uses: namespace-actions/download-artifact@fbf216ada51833b8c5b42f629ca2191ed520a111 # v3.0.0
       with:
         name: use-cache-${{ inputs.platform }}
         path: packages/use-cache-${{ inputs.platform }}
