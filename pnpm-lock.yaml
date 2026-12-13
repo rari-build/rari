@@ -302,6 +302,9 @@ catalogs:
       specifier: ^11.27.0
       version: 11.27.0
   rari:
+    '@rari/font':
+      specifier: ^0.18.0
+      version: 0.18.0
     rari:
       specifier: ^0.17.11
       version: 0.17.11
@@ -572,8 +575,8 @@ importers:
   packages/rari:
     dependencies:
       '@rari/font':
-        specifier: workspace:^
-        version: link:../font
+        specifier: catalog:rari
+        version: 0.18.0
       react:
         specifier: catalog:react
         version: 19.3.1
@@ -2298,6 +2301,10 @@ packages:
 
   '@posthog/types@1.428.2':
     resolution: {integrity: sha512-Kq5nLcQ6BZIaDms7hvKYBePVopuCaivYCVu0OWxjRetjav0jjoiYGLMJkRYd5rNDnmYhEoeQ3GWdVdK9z3u0pw==}
+
+  '@rari/font@0.18.0':
+    resolution: {integrity: sha512-q6+0n22m1FhTQnws69X/3HfWgTJRShDl4CToukpgDMlBZ8jd3JIRNOVHdr2IstbjktNmWD+OgtYBk072iN/dqw==}
+    engines: {node: ^24.21.0 || >=26.0.0}
 
   '@rari/use-cache-darwin-arm64@0.17.11':
     resolution: {integrity: sha512-z4xT496Ks1ulUov62m4VjO641oZw5vUVIuAxwxSbjxStUYfis67EUdn1WPEtil7vSppoYaM94x2bBZy9u0178g==}
@@ -6286,6 +6293,11 @@ snapshots:
       '@posthog/types': 1.428.2
 
   '@posthog/types@1.428.2': {}
+
+  '@rari/font@0.18.0':
+    dependencies:
+      '@capsizecss/metrics': 4.5.0
+      '@capsizecss/unpack': 4.0.1
 
   '@rari/use-cache-darwin-arm64@0.17.11':
     optional: true

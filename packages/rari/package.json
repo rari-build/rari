@@ -147,7 +147,7 @@
   },
   "peerDependencies": {
     "@mdx-js/mdx": "catalog:mdx",
-    "@rari/font": "workspace:^",
+    "@rari/font": "catalog:rari",
     "@rari/use-cache": "catalog:rari",
     "oxc-transform-react": "catalog:build",
     "react": "catalog:react",

@@ -1,6 +1,10 @@
 catalogMode: prefer
 cleanupUnusedCatalogs: true
+
 minimumReleaseAgeExcludePrune: true
+minimumReleaseAgeExclude:
+  - '@rari/font@0.18.0'
+
 shellEmulator: true
 
 trustPolicy: no-downgrade
@@ -65,6 +69,7 @@ catalogs:
   monitoring:
     '@sentry/react': ^11.27.0
   rari:
+    '@rari/font': ^0.18.0
     '@rari/use-cache': ^0.17.11
     rari: ^0.17.11
   react:
