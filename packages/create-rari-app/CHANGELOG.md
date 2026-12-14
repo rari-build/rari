@@ -1,3 +1,16 @@
+## [create-rari-app@0.7.0] - 2026-12-14
+
+### 🐛 Bug Fixes
+
+- *(release)* keep changelogs complete and scoped to each package by @skiniks
+- clean up styling after rule removal/change (#440) by @skiniks
+
+### ⚙️ Miscellaneous Tasks
+
+- update package manager and dependencies to version 0.18.1
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/create-rari-app@0.6.0...create-rari-app@0.7.0
 ## [create-rari-app@0.6.0] - 2026-11-20
 
 ### ⚙️ Miscellaneous Tasks
