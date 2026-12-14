@@ -622,23 +622,23 @@ importers:
         version: 1.10.0(@types/node@26.6.12)(@typescript/typescript6@6.0.2)(@vitest/coverage-v8@5.1.1)(jiti@2.7.0)(playwright@1.66.0)(terser@5.51.4)(yaml@2.9.1)
     optionalDependencies:
       rari-darwin-arm64:
-        specifier: 0.17.11
-        version: 0.17.11
+        specifier: 0.18.0
+        version: 0.18.0
       rari-darwin-x64:
-        specifier: 0.17.11
-        version: 0.17.11
+        specifier: 0.18.0
+        version: 0.18.0
       rari-linux-arm64:
-        specifier: 0.17.11
-        version: 0.17.11
+        specifier: 0.18.0
+        version: 0.18.0
       rari-linux-x64:
-        specifier: 0.17.11
-        version: 0.17.11
+        specifier: 0.18.0
+        version: 0.18.0
       rari-win32-arm64:
-        specifier: 0.17.11
-        version: 0.17.11
+        specifier: 0.18.0
+        version: 0.18.0
       rari-win32-x64:
-        specifier: 0.17.11
-        version: 0.17.11
+        specifier: 0.18.0
+        version: 0.18.0
 
   packages/use-cache:
     dependencies:
@@ -767,7 +767,7 @@ importers:
         version: 1.458.9(@types/react@19.3.3)(react@19.3.1)
       rari:
         specifier: catalog:rari
-        version: 0.17.11(@mdx-js/mdx@3.1.1(supports-color@8.1.1))(@rari/use-cache@0.17.11(react-server-dom-webpack@19.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35))))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35))
+        version: 0.17.11(@mdx-js/mdx@3.1.1(supports-color@8.1.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35))
       react:
         specifier: catalog:react
         version: 19.3.1
@@ -2306,21 +2306,9 @@ packages:
     resolution: {integrity: sha512-q6+0n22m1FhTQnws69X/3HfWgTJRShDl4CToukpgDMlBZ8jd3JIRNOVHdr2IstbjktNmWD+OgtYBk072iN/dqw==}
     engines: {node: ^24.21.0 || >=26.0.0}
 
-  '@rari/use-cache-darwin-arm64@0.17.11':
-    resolution: {integrity: sha512-z4xT496Ks1ulUov62m4VjO641oZw5vUVIuAxwxSbjxStUYfis67EUdn1WPEtil7vSppoYaM94x2bBZy9u0178g==}
-    engines: {node: ^24.21.0 || >=26.0.0}
-    cpu: [arm64]
-    os: [darwin]
-
   '@rari/use-cache-darwin-arm64@0.18.0':
     resolution: {integrity: sha512-QcsDfovjHFhdVSEsj2KyKSYOOBLBDYjJCMZ91k1b1h2Zc7s8m50jwe4NzfZYUwx8E/wgwjyM6Y6tfnzfdMYjcA==}
     cpu: [arm64]
-    os: [darwin]
-
-  '@rari/use-cache-darwin-x64@0.17.11':
-    resolution: {integrity: sha512-SlhzDvtHe/yfjFSHv6Y6rvFs2stc5WgbwAJ2cvzCSucgDth4y0TXFneKUdLV5jPQAofFsyiAE4cOAoC5pKUvrw==}
-    engines: {node: ^24.21.0 || >=26.0.0}
-    cpu: [x64]
     os: [darwin]
 
   '@rari/use-cache-darwin-x64@0.18.0':
@@ -2328,21 +2316,9 @@ packages:
     cpu: [x64]
     os: [darwin]
 
-  '@rari/use-cache-linux-arm64@0.17.11':
-    resolution: {integrity: sha512-K/RRBTWsVpkRRNcsCn8aNuenwbuVK+5YyQJZWMeel1HfayqNCW2MDHaESrt0pHloBigdiLvDqughDXcFP5RtKg==}
-    engines: {node: ^24.21.0 || >=26.0.0}
-    cpu: [arm64]
-    os: [linux]
-
   '@rari/use-cache-linux-arm64@0.18.0':
     resolution: {integrity: sha512-TjVqeozND/QDSe7sNYOLckjfaEf1ptERzmIx9C0d4wOIkVp1J+WXjCRsPtWWOX3LhebQDalyOTkUlyHTmhTF3Q==}
     cpu: [arm64]
-    os: [linux]
-
-  '@rari/use-cache-linux-x64@0.17.11':
-    resolution: {integrity: sha512-QNfBeKLLsdo0Se0tAgbx0h7/8gUNKoqykHxXIRRyzjgFsJwuEvksQx8GgDmViQExDpIWwPVTlQxBHWQVOcSEvg==}
-    engines: {node: ^24.21.0 || >=26.0.0}
-    cpu: [x64]
     os: [linux]
 
   '@rari/use-cache-linux-x64@0.18.0':
@@ -2350,33 +2326,15 @@ packages:
     cpu: [x64]
     os: [linux]
 
-  '@rari/use-cache-win32-arm64@0.17.11':
-    resolution: {integrity: sha512-u0kPPO6cP8e2CGMSY1nDVpiXhITAYbdS4+EpdVhhaL2XB2wdq8BMch5DeeuxmACcWKjnvZPuUvVWVZvEKof4dg==}
-    engines: {node: ^24.21.0 || >=26.0.0}
-    cpu: [arm64]
-    os: [win32]
-
   '@rari/use-cache-win32-arm64@0.18.0':
     resolution: {integrity: sha512-9mngv9uWlVzqGzaHAPxe/vnJgQXmy1Om2NO1xvbgeAZ/vq+r93P/0vEy1OeqaxX9lylPvpJa1+KGYqAxr+j86g==}
     cpu: [arm64]
-    os: [win32]
-
-  '@rari/use-cache-win32-x64@0.17.11':
-    resolution: {integrity: sha512-SnFRe/Uyh5IxkLP+Q+kXT24Bpujnbh0a65vFFOnMKwvendZh1fg5fa4SN5BpUnSPpfu+SzcUoEIqsQD21nAHlw==}
-    engines: {node: ^24.21.0 || >=26.0.0}
-    cpu: [x64]
     os: [win32]
 
   '@rari/use-cache-win32-x64@0.18.0':
     resolution: {integrity: sha512-QRnUDNX0Z9mTEryNf7AERYBUcyv/daO/bpFE1LO0ri/8iapVTKDL6fWU1Po6ebs0L9+IwizFmRRF80ViJ0dx4g==}
     cpu: [x64]
     os: [win32]
-
-  '@rari/use-cache@0.17.11':
-    resolution: {integrity: sha512-NiNAG6AuE2gkuti9MH2zf5wLpYz2p89WuIc06uavjotAJmJ5uNFrGNK3hzK+NVEFIQ1kwcelb/jHh+nso88urw==}
-    engines: {node: ^24.21.0 || >=26.0.0}
-    peerDependencies:
-      react-server-dom-webpack: ^19.3.1
 
   '@rolldown/binding-android-arm-eabi@1.4.0':
     resolution: {integrity: sha512-XvouOmCwiV6erLhn4u3gtzT3RE/tXmtG+0HS4r7t1sbUmSLzK4ZUsi8/dexfb/jGEgmjdh+9vWjsOz6pjpHw0Q==}
@@ -4554,9 +4512,21 @@ packages:
     os: [darwin]
     hasBin: true
 
+  rari-darwin-arm64@0.18.0:
+    resolution: {integrity: sha512-8kvqrZwN2f3szyKxv+7PnKfnErdKpLF6ZOks/wvEEloKM8ZS/Cv6L0bxhi5vuCOp6X9oGGPg0H0/FHsVJOCrZg==}
+    cpu: [arm64]
+    os: [darwin]
+    hasBin: true
+
   rari-darwin-x64@0.17.11:
     resolution: {integrity: sha512-xk79NtlGpqpFT/SGlfGMq6XHlGxAH6M4ZmPWlP6KM40ujctqfuNR4yGhorOyROwZXxdmSlQxKU4RifmHOhyLUQ==}
     engines: {node: ^24.21.0 || >=26.0.0}
+    cpu: [x64]
+    os: [darwin]
+    hasBin: true
+
+  rari-darwin-x64@0.18.0:
+    resolution: {integrity: sha512-UnBno55Hr9q4ImNamZ5k00GbUeoDD9Ms4HXaQr6bmSUPEWA+rwj2D4/aoW7DG8xDFidg2eqBVOi3MnzY/R1KpQ==}
     cpu: [x64]
     os: [darwin]
     hasBin: true
@@ -4568,9 +4538,21 @@ packages:
     os: [linux]
     hasBin: true
 
+  rari-linux-arm64@0.18.0:
+    resolution: {integrity: sha512-kV5hxSHDVk0JG0tRImbxI4KGoPGxgVepI8aJfr967OL/s02mmGfmtBfV5FPOaFZQaZ2UvKyC8Y81TzKIzou6bw==}
+    cpu: [arm64]
+    os: [linux]
+    hasBin: true
+
   rari-linux-x64@0.17.11:
     resolution: {integrity: sha512-acBnoMCPECsfGoo+rifLF7qcEEhNfaAuyqh1eC+SoYs8+3J+Kjfv0AQ4ev4hpVEn5b93sbqC1d0Mg0pkIs5C6w==}
     engines: {node: ^24.21.0 || >=26.0.0}
+    cpu: [x64]
+    os: [linux]
+    hasBin: true
+
+  rari-linux-x64@0.18.0:
+    resolution: {integrity: sha512-9XSeUydNjCkayMsdDKJC8Qv9SyGBqlQtpbA2pzLJ74FH8EBE5s2ag3QPy4XSgQHyTcXXA94BfYcOYput6K8iGg==}
     cpu: [x64]
     os: [linux]
     hasBin: true
@@ -4582,9 +4564,21 @@ packages:
     os: [win32]
     hasBin: true
 
+  rari-win32-arm64@0.18.0:
+    resolution: {integrity: sha512-eQLgrdLh7nPcd5IXNWDQ0UfuDeOzqwsnXvFJ/c3Hp1xsvWI2aBqgvVfJZKzzNGhkFRmM5DK3NrAtaBNgoGZtyA==}
+    cpu: [arm64]
+    os: [win32]
+    hasBin: true
+
   rari-win32-x64@0.17.11:
     resolution: {integrity: sha512-3xrRVh9XLNnWegF8FDPxEgj44W/8Y4kCmo8obI0tHUziv6/op+1vI9SYEWm5dmpWFdJB1OXzvnZNSk6Jq7OW4Q==}
     engines: {node: ^24.21.0 || >=26.0.0}
+    cpu: [x64]
+    os: [win32]
+    hasBin: true
+
+  rari-win32-x64@0.18.0:
+    resolution: {integrity: sha512-VfmgDCgTGLqLIur0QaSOlrxg2Z1BRElAgWcjP7er4joOmC3XvYw9aeFnF8UntZsZLYH8ie+/hxA7TwFKRNo2HQ==}
     cpu: [x64]
     os: [win32]
     hasBin: true
@@ -6329,52 +6323,22 @@ snapshots:
       '@capsizecss/metrics': 4.5.0
       '@capsizecss/unpack': 4.0.1
 
-  '@rari/use-cache-darwin-arm64@0.17.11':
-    optional: true
-
   '@rari/use-cache-darwin-arm64@0.18.0':
-    optional: true
-
-  '@rari/use-cache-darwin-x64@0.17.11':
     optional: true
 
   '@rari/use-cache-darwin-x64@0.18.0':
     optional: true
 
-  '@rari/use-cache-linux-arm64@0.17.11':
-    optional: true
-
   '@rari/use-cache-linux-arm64@0.18.0':
-    optional: true
-
-  '@rari/use-cache-linux-x64@0.17.11':
     optional: true
 
   '@rari/use-cache-linux-x64@0.18.0':
     optional: true
 
-  '@rari/use-cache-win32-arm64@0.17.11':
-    optional: true
-
   '@rari/use-cache-win32-arm64@0.18.0':
     optional: true
 
-  '@rari/use-cache-win32-x64@0.17.11':
-    optional: true
-
   '@rari/use-cache-win32-x64@0.18.0':
-    optional: true
-
-  '@rari/use-cache@0.17.11(react-server-dom-webpack@19.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35)))':
-    dependencies:
-      react-server-dom-webpack: 19.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35))
-    optionalDependencies:
-      '@rari/use-cache-darwin-arm64': 0.17.11
-      '@rari/use-cache-darwin-x64': 0.17.11
-      '@rari/use-cache-linux-arm64': 0.17.11
-      '@rari/use-cache-linux-x64': 0.17.11
-      '@rari/use-cache-win32-arm64': 0.17.11
-      '@rari/use-cache-win32-x64': 0.17.11
     optional: true
 
   '@rolldown/binding-android-arm-eabi@1.4.0':
@@ -8803,22 +8767,40 @@ snapshots:
   rari-darwin-arm64@0.17.11:
     optional: true
 
+  rari-darwin-arm64@0.18.0:
+    optional: true
+
   rari-darwin-x64@0.17.11:
+    optional: true
+
+  rari-darwin-x64@0.18.0:
     optional: true
 
   rari-linux-arm64@0.17.11:
     optional: true
 
+  rari-linux-arm64@0.18.0:
+    optional: true
+
   rari-linux-x64@0.17.11:
+    optional: true
+
+  rari-linux-x64@0.18.0:
     optional: true
 
   rari-win32-arm64@0.17.11:
     optional: true
 
+  rari-win32-arm64@0.18.0:
+    optional: true
+
   rari-win32-x64@0.17.11:
     optional: true
 
-  rari@0.17.11(@mdx-js/mdx@3.1.1(supports-color@8.1.1))(@rari/use-cache@0.17.11(react-server-dom-webpack@19.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35))))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35)):
+  rari-win32-x64@0.18.0:
+    optional: true
+
+  rari@0.17.11(@mdx-js/mdx@3.1.1(supports-color@8.1.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35)):
     dependencies:
       '@capsizecss/metrics': 4.5.0
       '@capsizecss/unpack': 4.0.1
@@ -8827,7 +8809,6 @@ snapshots:
       react-server-dom-webpack: 19.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35))
     optionalDependencies:
       '@mdx-js/mdx': 3.1.1(supports-color@8.1.1)
-      '@rari/use-cache': 0.17.11(react-server-dom-webpack@19.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35)))
       rari-darwin-arm64: 0.17.11
       rari-darwin-x64: 0.17.11
       rari-linux-arm64: 0.17.11
