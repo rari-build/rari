@@ -1,3 +1,11 @@
+## [@rari/font@0.18.1] - 2026-12-14
+
+### 🐛 Bug Fixes
+
+- update release notes template and changelog logic for rari tags by @skiniks
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/@rari/font@0.18.0...@rari/font@0.18.1
 ## [@rari/font@0.18.0] - 2026-12-13
 
 ### 🚀 Features
