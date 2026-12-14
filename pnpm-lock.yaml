@@ -303,8 +303,8 @@ catalogs:
       version: 11.27.0
   rari:
     '@rari/font':
-      specifier: ^0.18.0
-      version: 0.18.0
+      specifier: ^0.18.1
+      version: 0.18.1
     rari:
       specifier: ^0.17.11
       version: 0.17.11
@@ -576,7 +576,7 @@ importers:
     dependencies:
       '@rari/font':
         specifier: catalog:rari
-        version: 0.18.0
+        version: 0.18.1
       react:
         specifier: catalog:react
         version: 19.3.1
@@ -622,23 +622,23 @@ importers:
         version: 1.10.0(@types/node@26.6.12)(@typescript/typescript6@6.0.2)(@vitest/coverage-v8@5.1.1)(jiti@2.7.0)(playwright@1.66.0)(terser@5.51.4)(yaml@2.9.1)
     optionalDependencies:
       rari-darwin-arm64:
-        specifier: 0.18.0
-        version: 0.18.0
+        specifier: 0.18.1
+        version: 0.18.1
       rari-darwin-x64:
-        specifier: 0.18.0
-        version: 0.18.0
+        specifier: 0.18.1
+        version: 0.18.1
       rari-linux-arm64:
-        specifier: 0.18.0
-        version: 0.18.0
+        specifier: 0.18.1
+        version: 0.18.1
       rari-linux-x64:
-        specifier: 0.18.0
-        version: 0.18.0
+        specifier: 0.18.1
+        version: 0.18.1
       rari-win32-arm64:
-        specifier: 0.18.0
-        version: 0.18.0
+        specifier: 0.18.1
+        version: 0.18.1
       rari-win32-x64:
-        specifier: 0.18.0
-        version: 0.18.0
+        specifier: 0.18.1
+        version: 0.18.1
 
   packages/use-cache:
     dependencies:
@@ -2302,8 +2302,8 @@ packages:
   '@posthog/types@1.428.2':
     resolution: {integrity: sha512-Kq5nLcQ6BZIaDms7hvKYBePVopuCaivYCVu0OWxjRetjav0jjoiYGLMJkRYd5rNDnmYhEoeQ3GWdVdK9z3u0pw==}
 
-  '@rari/font@0.18.0':
-    resolution: {integrity: sha512-q6+0n22m1FhTQnws69X/3HfWgTJRShDl4CToukpgDMlBZ8jd3JIRNOVHdr2IstbjktNmWD+OgtYBk072iN/dqw==}
+  '@rari/font@0.18.1':
+    resolution: {integrity: sha512-3YVC6cTTfTEkqbyzoBD7rOSJbqi5ppxo0rMyU5ggcpCT+0fhfkDJz4sASvX9u9APLs7DUAKxbofVawJ6yERNaQ==}
     engines: {node: ^24.21.0 || >=26.0.0}
 
   '@rari/use-cache-darwin-arm64@0.18.1':
@@ -4512,8 +4512,8 @@ packages:
     os: [darwin]
     hasBin: true
 
-  rari-darwin-arm64@0.18.0:
-    resolution: {integrity: sha512-8kvqrZwN2f3szyKxv+7PnKfnErdKpLF6ZOks/wvEEloKM8ZS/Cv6L0bxhi5vuCOp6X9oGGPg0H0/FHsVJOCrZg==}
+  rari-darwin-arm64@0.18.1:
+    resolution: {integrity: sha512-VXzZvTwFgnFO8Vi46J0iKJdZrsbBWrgg+NlKfp/2y8RzXBNxDc6wVq34tKUoUOu67N7JA1vZef6sSvvcApsVNA==}
     cpu: [arm64]
     os: [darwin]
     hasBin: true
@@ -4525,8 +4525,8 @@ packages:
     os: [darwin]
     hasBin: true
 
-  rari-darwin-x64@0.18.0:
-    resolution: {integrity: sha512-UnBno55Hr9q4ImNamZ5k00GbUeoDD9Ms4HXaQr6bmSUPEWA+rwj2D4/aoW7DG8xDFidg2eqBVOi3MnzY/R1KpQ==}
+  rari-darwin-x64@0.18.1:
+    resolution: {integrity: sha512-DKhaoUy0XyVvdRbKiXWao6fmSoyWs1+ZpD0IcIVGSFm/yRyDkYLVIEsi58ZVTznErlTNzjc7U80UbaiKtvbhMA==}
     cpu: [x64]
     os: [darwin]
     hasBin: true
@@ -4538,8 +4538,8 @@ packages:
     os: [linux]
     hasBin: true
 
-  rari-linux-arm64@0.18.0:
-    resolution: {integrity: sha512-kV5hxSHDVk0JG0tRImbxI4KGoPGxgVepI8aJfr967OL/s02mmGfmtBfV5FPOaFZQaZ2UvKyC8Y81TzKIzou6bw==}
+  rari-linux-arm64@0.18.1:
+    resolution: {integrity: sha512-Wvy5wkOXHQGUhSYevtSNnd96iAfu53gbgy+XpFBqgMBeDb9KCanXIozBrQPlkUSgsExV0mvVdt7a8OCafT5o2A==}
     cpu: [arm64]
     os: [linux]
     hasBin: true
@@ -4551,8 +4551,8 @@ packages:
     os: [linux]
     hasBin: true
 
-  rari-linux-x64@0.18.0:
-    resolution: {integrity: sha512-9XSeUydNjCkayMsdDKJC8Qv9SyGBqlQtpbA2pzLJ74FH8EBE5s2ag3QPy4XSgQHyTcXXA94BfYcOYput6K8iGg==}
+  rari-linux-x64@0.18.1:
+    resolution: {integrity: sha512-sHR5cUBZN62o6LWja4Njtqsv0i83rBlAj5lVQQtoUcIoy70nPX1nDq8BBW/QCp2GYY1Uq7e3BZV1mkd4ke+3SA==}
     cpu: [x64]
     os: [linux]
     hasBin: true
@@ -4564,8 +4564,8 @@ packages:
     os: [win32]
     hasBin: true
 
-  rari-win32-arm64@0.18.0:
-    resolution: {integrity: sha512-eQLgrdLh7nPcd5IXNWDQ0UfuDeOzqwsnXvFJ/c3Hp1xsvWI2aBqgvVfJZKzzNGhkFRmM5DK3NrAtaBNgoGZtyA==}
+  rari-win32-arm64@0.18.1:
+    resolution: {integrity: sha512-T7/DNXu+8Zbt7200TH52XA6lMcBXfUOZDZUC+nPQ6rNX+yOTr8vOsDpR5EEnEw0i4c30gWSl+PGzcXcYH/mRZQ==}
     cpu: [arm64]
     os: [win32]
     hasBin: true
@@ -4577,8 +4577,8 @@ packages:
     os: [win32]
     hasBin: true
 
-  rari-win32-x64@0.18.0:
-    resolution: {integrity: sha512-VfmgDCgTGLqLIur0QaSOlrxg2Z1BRElAgWcjP7er4joOmC3XvYw9aeFnF8UntZsZLYH8ie+/hxA7TwFKRNo2HQ==}
+  rari-win32-x64@0.18.1:
+    resolution: {integrity: sha512-KcLSyGymQ6j5FuBnhij2ERXm53PXBqGoqtASHMRWod4vHbNVCjkt72IAQAN/x0awpnVZMG6RJHEq4SC4AmsdCA==}
     cpu: [x64]
     os: [win32]
     hasBin: true
@@ -6318,7 +6318,7 @@ snapshots:
 
   '@posthog/types@1.428.2': {}
 
-  '@rari/font@0.18.0':
+  '@rari/font@0.18.1':
     dependencies:
       '@capsizecss/metrics': 4.5.0
       '@capsizecss/unpack': 4.0.1
@@ -8767,37 +8767,37 @@ snapshots:
   rari-darwin-arm64@0.17.11:
     optional: true
 
-  rari-darwin-arm64@0.18.0:
+  rari-darwin-arm64@0.18.1:
     optional: true
 
   rari-darwin-x64@0.17.11:
     optional: true
 
-  rari-darwin-x64@0.18.0:
+  rari-darwin-x64@0.18.1:
     optional: true
 
   rari-linux-arm64@0.17.11:
     optional: true
 
-  rari-linux-arm64@0.18.0:
+  rari-linux-arm64@0.18.1:
     optional: true
 
   rari-linux-x64@0.17.11:
     optional: true
 
-  rari-linux-x64@0.18.0:
+  rari-linux-x64@0.18.1:
     optional: true
 
   rari-win32-arm64@0.17.11:
     optional: true
 
-  rari-win32-arm64@0.18.0:
+  rari-win32-arm64@0.18.1:
     optional: true
 
   rari-win32-x64@0.17.11:
     optional: true
 
-  rari-win32-x64@0.18.0:
+  rari-win32-x64@0.18.1:
     optional: true
 
   rari@0.17.11(@mdx-js/mdx@3.1.1(supports-color@8.1.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35)):
