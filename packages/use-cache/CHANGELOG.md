@@ -1,3 +1,44 @@
+## [@rari/use-cache@0.18.0] - 2026-12-14
+
+### 🚀 Features
+
+- [**breaking**] use every CPU core by default; fix cross-visitor page cache leak by @skiniks
+- implement revalidation mechanism for server actions and cache management by @skiniks
+- *(cli)* [**breaking**] make the rari binary self-sufficient so `rari start` execs it (#439) by @skiniks
+
+### 🐛 Bug Fixes
+
+- fix(use-cache): honor zero TTLs, keep stores consistent, stricter
+plain-data check
+
+- The shared Rust store treated a TTL of 0 as "never expires"; a finite
+  TTL <= 0 now removes the key and stores nothing, matching the
+  in-memory store it replaces.
+- isPlainData requires every array index to be present and rejects
+  arrays with extra or symbol keys, which JSON would change.
+- A write clears the key from the other store (shared vs worker-local),
+  so read can't return the previous value after a key changes kind.
+- Todo fixture: read the session once and reset it to the defaults when
+  the stored data is missing or invalid.
+- Docs: headers()/cookies() prevent page caching; search parameters
+  don't, and tracking parameters are ignored in the cache key. by @skiniks
+- *(use-cache)* give each computation its own write token by @skiniks
+- *(use-cache)* drop writes whose token is out of date by @skiniks
+- *(release)* keep changelogs complete and scoped to each package by @skiniks
+- clean up styling after rule removal/change (#440) by @skiniks
+- update @rari/font dependency version and catalog references by @skiniks
+
+### 🧪 Testing
+
+- *(fixtures)* write todo sessions atomically by @skiniks
+
+### ⚙️ Miscellaneous Tasks
+
+- update dependencies and configurations by @skiniks
+- bump crates by @skiniks
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/@rari/use-cache@0.17.11...@rari/use-cache@0.18.0
 ## [@rari/use-cache@0.17.11] - 2026-11-20
 
 ### 🚀 Features
