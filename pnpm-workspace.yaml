@@ -16,6 +16,8 @@ minimumReleaseAgeExclude:
   - rari-linux-x64@0.18.1
   - rari-win32-arm64@0.18.1
   - rari-win32-x64@0.18.1
+  - '@rari/use-cache@0.18.1'
+  - rari@0.18.1
 
 shellEmulator: true
 
@@ -83,7 +85,7 @@ catalogs:
   rari:
     '@rari/font': ^0.18.1
     '@rari/use-cache': ^0.18.1
-    rari: ^0.17.11
+    rari: ^0.18.1
   react:
     '@types/react': ^19.3.3
     '@types/react-dom': ^19.3.0
