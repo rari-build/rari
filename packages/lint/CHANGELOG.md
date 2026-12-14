@@ -1,3 +1,16 @@
+## [@rari/lint@0.3.0] - 2026-12-14
+
+### 🚀 Features
+
+- add @rari/font package with installation and usage instructions by @skiniks
+
+### 🐛 Bug Fixes
+
+- *(release)* keep changelogs complete and scoped to each package by @skiniks
+- clean up styling after rule removal/change (#440) by @skiniks
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/@rari/lint@0.2.0...@rari/lint@0.3.0
 ## [@rari/lint@0.2.0] - 2026-11-20
 
 ### 🚀 Features
