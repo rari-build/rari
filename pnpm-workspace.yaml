@@ -4,12 +4,12 @@ cleanupUnusedCatalogs: true
 minimumReleaseAgeExcludePrune: true
 minimumReleaseAgeExclude:
   - '@rari/font@0.18.0'
-  - '@rari/use-cache-darwin-arm64@0.18.0'
-  - '@rari/use-cache-darwin-x64@0.18.0'
-  - '@rari/use-cache-linux-arm64@0.18.0'
-  - '@rari/use-cache-linux-x64@0.18.0'
-  - '@rari/use-cache-win32-arm64@0.18.0'
-  - '@rari/use-cache-win32-x64@0.18.0'
+  - '@rari/use-cache-darwin-arm64@0.18.1'
+  - '@rari/use-cache-darwin-x64@0.18.1'
+  - '@rari/use-cache-linux-arm64@0.18.1'
+  - '@rari/use-cache-linux-x64@0.18.1'
+  - '@rari/use-cache-win32-arm64@0.18.1'
+  - '@rari/use-cache-win32-x64@0.18.1'
   - rari-darwin-arm64@0.18.0
   - rari-darwin-x64@0.18.0
   - rari-linux-arm64@0.18.0
