@@ -13,7 +13,7 @@ fn main() {
             println!("cargo::rustc-link-arg=-Wl,-exported_symbols_list,{symbols_path}");
         }
         "linux" => {
-            println!("cargo::rustc-link-arg=-Wl,--export-dynamic-symbol-list={symbols_path}");
+            println!("cargo::rustc-link-arg=-Wl,--dynamic-list={symbols_path}");
         }
         _ => {}
     }
