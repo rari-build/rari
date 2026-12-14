@@ -710,7 +710,7 @@ impl LayoutRenderer {
         request_context: Option<Arc<RequestContext>>,
     ) -> Result<RscNavPayload, RariError> {
         let rsc_binary = runtime_ops::RscBinarySlot::new();
-        let composition_script = Self::compose_route_script_inner(
+        let composed = Self::compose_route_script_inner(
             route_match,
             context,
             loading_component_id,
@@ -719,8 +719,7 @@ impl LayoutRenderer {
             false,
             true,
             Some(rsc_binary.key()),
-        )?
-        .for_request(request_context.as_deref());
+        )?;
 
         let runtime = self.rsc_runtime().await?;
 
@@ -728,14 +727,14 @@ impl LayoutRenderer {
         let result = if let Some(ctx) = request_context {
             runtime
                 .with_request_context(ctx, move |rt| async move {
-                    Self::run_composition_on(rt, composition_script).await
+                    Self::run_composition_on(rt, composed).await
                 })
                 .await
         } else {
             match runtime.pick_runtime().await {
                 Ok(handle) => {
                     let rt = Arc::clone(handle.runtime());
-                    Self::run_composition_on(rt, composition_script).await
+                    Self::run_composition_on(rt, composed).await
                 }
                 Err(e) => Err(e),
             }
@@ -774,15 +773,14 @@ impl LayoutRenderer {
             None
         };
 
-        let composition_script = Self::compose_route(
+        let composed = Self::compose_route(
             route_match,
             context,
             loading_component_id.as_deref(),
             false,
             true,
             false,
-        )?
-        .for_request(Some(&request_context));
+        )?;
 
         let search_json = serde_json::to_string(&action_refresh_search)
             .map_err(|e| RariError::serialization(e.to_string()))?;
@@ -791,7 +789,7 @@ impl LayoutRenderer {
 
         runtime
             .with_request_context(request_context, move |rt| async move {
-                Self::run_action_refresh_scripts(&rt, search_json, composition_script).await
+                Self::run_action_refresh_scripts(&rt, search_json, composed).await
             })
             .await
     }
@@ -850,10 +848,10 @@ impl LayoutRenderer {
     async fn run_action_refresh_scripts(
         runtime: &Arc<dyn JsRuntimeInterface>,
         search_json: String,
-        composition_script: String,
+        composed: ComposedRoute,
     ) -> Result<(), RariError> {
         Self::set_action_refresh_search(runtime, search_json).await?;
-        runtime.execute_script("action_refresh_compose".to_string(), composition_script).await?;
+        composed.execute_on(runtime, "action_refresh_compose".to_string()).await?;
         Ok(())
     }
 
@@ -1193,15 +1191,18 @@ impl LayoutRenderer {
             }
 
             let html = {
-                let composition_script = Self::compose_route(
+                let composed = Self::compose_route(
                     route_match,
                     context,
                     loading_component_id.as_deref(),
                     loading_component_id.is_some(),
                     true,
                     false,
-                )?
-                .for_request(request_context.as_deref());
+                )?;
+                let composition_script = match request_context.as_deref() {
+                    Some(ctx) if ctx.action_form_state.is_none() => composed.for_request(Some(ctx)),
+                    _ => composed.inline(),
+                };
 
                 let route_match = route_match.clone();
                 let config = config.clone();
@@ -1538,13 +1539,20 @@ impl LayoutRenderer {
 
     async fn run_composition_on(
         rt: Arc<dyn JsRuntimeInterface>,
-        composition_script: String,
+        composed: ComposedRoute,
     ) -> Result<Value, RariError> {
-        let promise_result =
-            rt.execute_script("compose_and_render".to_string(), composition_script).await?;
+        let promise_result = composed.execute_on(&rt, "compose_and_render".to_string()).await?;
 
         if promise_result.get("notFound").and_then(Value::as_bool).unwrap_or(false) {
             return Err(RariError::not_found("RARI_NOT_FOUND"));
+        }
+
+        if promise_result.get("~promiseError").and_then(Value::as_bool) == Some(true) {
+            let message =
+                promise_result.get("error").and_then(Value::as_str).unwrap_or("unknown error");
+            let stack = promise_result.get("stack").and_then(Value::as_str).unwrap_or("");
+            tracing::error!("RSC composition failed: {message}\n{stack}");
+            return Err(RariError::internal(format!("RSC composition failed: {message}")));
         }
 
         Ok(promise_result)
@@ -1834,6 +1842,37 @@ mod tests {
             Ok(RscNavPayload::Binary(bytes)) if bytes == [0xff, 0x00, 0x0a]
         ));
         assert!(LayoutRenderer::nav_payload_from_result(binary, None).is_err());
+    }
+
+    #[tokio::test]
+    async fn composed_route_data_survives_a_stale_ambient_request_id() {
+        let runtime = Arc::new(JsExecutionRuntime::with_pool_size(None, 1));
+
+        runtime
+            .execute_script_in_request(
+                Arc::new(RequestContext::new("/earlier".to_string())),
+                "earlier_request".to_string(),
+                "(async () => { Promise.reject(new Error('unhandled')); return true })()"
+                    .to_string(),
+                None,
+            )
+            .await
+            .expect("earlier request should run");
+        time::sleep(Duration::from_millis(30)).await;
+
+        let composed = ComposedRoute {
+            body: "{ pathname: __rariRoute?.pathname ?? null }".to_string(),
+            data: serde_json::json!({ "pathname": "/about" }).to_string(),
+        };
+        let result = runtime
+            .with_request_context(
+                Arc::new(RequestContext::new("/about".to_string())),
+                move |rt| async move { composed.execute_on(&rt, "compose".to_string()).await },
+            )
+            .await
+            .expect("composition should run");
+
+        assert_eq!(result, serde_json::json!({ "pathname": "/about" }));
     }
 
     #[tokio::test]
