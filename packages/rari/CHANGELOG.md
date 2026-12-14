@@ -1,3 +1,294 @@
+## [rari@0.18.0] - 2026-12-14
+
+## Highlights
+
+- **Fix: pages that read headers or cookies could be served to other visitors.** rari decided whether a page could go in its shared cache by asking a JS worker whether the last render read request data, and with more than one worker (`jsPoolSize` above 1) it often asked the wrong one. With `RARI_ORIGIN` or `origin` set, the startup cache warmup also stored such pages with no dynamic check. Either way, a page using `headers()` or `cookies()` could be cached and shown to everyone. The decision now comes from the render that served the request, and an unknown answer means "don't cache". If you ran with `jsPoolSize` above 1 or with an origin set, upgrade.
+- **`use cache` works across rendering workers:** cached values that are plain data (strings, numbers, booleans, arrays and plain objects) are now stored once for the whole server, so every worker returns the same cached value, and `revalidateTag` clears an entry for all of them. Other values, such as React elements or dates, are still cached per worker and are invalidated everywhere by `revalidateTag`. The tag registry used by the file (redb) and Redis stores is shared too, so `revalidateTag` now reaches entries written by any worker.
+- **`node:domain` loads on first import:** importing `domain` no longer fails with `process.on is not a function` the first time it's used.
+- **Uses every CPU core by default:** in production, rari now runs one rendering worker per available CPU core (container CPU limits included), up to 8, instead of one. On an 8-core machine that took a 1,000-row table page from about 350 to about 1,280 requests per second. See [Rendering workers](https://rari.build/docs/getting-started/deploying#rendering-workers).
+- **Smaller server-rendered HTML:** the RSC payload is no longer embedded twice (once as text and again as base64). Pages that contain binary Flight rows still get the binary copy.
+- **Fewer JS calls per request:** in production, routes without `metadata` / `generateMetadata` skip the metadata call, static metadata is reused after the first request, and pages with route parameters skip the not-found check when they don't export `getData`.
+- **Cheaper client-side navigation:** an RSC navigation request makes one JS call and no longer round-trips the payload through base64.
+- **Binary RSC payloads survive navigation:** typed arrays passed to client components now arrive intact on every client-side navigation. Before, routes without a `loading.tsx` sent a lossy text copy that replaced invalid UTF-8 bytes.
+- **Metadata accepts every documented form:** `keywords` as a string, `robots` as a string, `viewport` as an object, single icon objects, and `twitter.images` objects now render. `robots.noarchive` / `nosnippet` / `noimageindex`, `openGraph.locale` and `icons.shortcut` are now emitted. One invalid field no longer drops a page's whole metadata; only that field is skipped, with a warning naming it.
+- **`@rari/font`:** font support moved into its own package, so apps without fonts no longer install `@capsizecss/metrics` (about 38 MB, 30,000 files).
+
+## Breaking Changes
+
+- **`rari/font` moved to `@rari/font`:** `rari/font`, `rari/font/local` and `rari/font/google` are removed, and a build that imports them fails with a message explaining the move. To migrate, run `npm i @rari/font` and replace `rari/font/` with `@rari/font/` in imports. Options and return values are unchanged, and no config change is needed: the rari Vite plugin registers fonts when `@rari/font` is installed.
+- **New default `Cache-Control` for HTML:** server-rendered HTML is now sent with `public, max-age=0, must-revalidate` instead of `public, max-age=31536000, stale-while-revalidate=86400`, so browsers and CDNs revalidate (a cheap 304 against the ETag) instead of keeping a page for a year. rari's own page cache now keeps a page for `cache.layers.response.defaultTtlSecs` (60 seconds by default) unless the route's `Cache-Control` sets `s-maxage` or a non-zero `max-age`. To keep long client caching for a route, set it in `cacheControl.routes`. See [Caching](https://rari.build/docs/getting-started/deploying#caching).
+- **More rendering workers by default, so more memory:** production servers now start one rendering worker per CPU core, up to 8, instead of one. Each worker uses memory (about 85 MB under load in our table benchmark), so an 8-core server uses several hundred MB more. To keep the old behavior, set `jsPoolSize: 1` in the rari Vite plugin options, or `RARI_JS_POOL_SIZE=1`.
+
+### 🚀 Features
+
+- feat!: split @rari/font, cut per-request JS work, accept all metadata
+forms
+
+Performance
+- Embed the RSC payload in HTML once; only binary Flight rows add a
+  base64 copy (RARI-19)
+- Skip the metadata JS call for routes without metadata, and reuse
+  static metadata after the first request in production (RARI-18)
+- Skip the not-found check for pages without getData, and cache built
+  module lookups so requests skip filesystem checks (RARI-37)
+- Make RSC navigation one JS call; binary payloads reach Rust as raw
+  bytes through op_rari_put_rsc_binary, never base64 (RARI-38)
+
+Fixes
+- Accept every form the Metadata type allows (keywords and robots as
+  strings, viewport objects, single icon objects, twitter.images
+  objects) and emit robots noarchive/nosnippet/noimageindex,
+  openGraph.locale and icons.shortcut. An invalid field is now skipped
+  with a warning instead of dropping the page's metadata (RARI-44)
+- Binary RSC payloads (e.g. typed arrays passed to client components)
+  survive client-side navigation; routes without loading.tsx used to
+  send a lossy text copy
+
+BREAKING CHANGE: rari/font, rari/font/local and rari/font/google moved
+to the new @rari/font package. Run `npm i @rari/font` and replace
+`rari/font/` with `@rari/font/` in imports; importing the old paths
+fails the build with a message. Apps without fonts no longer install
+@capsizecss/metrics (RARI-31).
+
+BREAKING CHANGE: server-rendered HTML now defaults to `Cache-Control:
+public, max-age=0, must-revalidate` instead of a one-year max-age.
+rari's page cache keeps pages for cache.layers.response.defaultTtlSecs
+(60s by default) unless the route sets s-maxage or a non-zero max-age
+(RARI-23). by @skiniks
+- [**breaking**] use every CPU core by default; fix cross-visitor page cache leak by @skiniks
+- *(render)* stream pages whose Suspense boundaries are still pending by @skiniks
+- *(cli)* implement platform binary check and update node version validation by @skiniks
+- implement revalidation mechanism for server actions and cache management by @skiniks
+- enhance route cache revalidation and add tests for server actions by @skiniks
+- refactor server action handling and revalidation logic by @skiniks
+- update action refresh logic and modify test paths for server actions by @skiniks
+- implement discardActionResult functionality and enhance action result handling by @skiniks
+- enhance module analysis and inline server action handling by @skiniks
+- enhance module analysis to support type-only imports and improve import handling by @skiniks
+- *(cli)* [**breaking**] make the rari binary self-sufficient so `rari start` execs it (#439) by @skiniks
+
+### 🐛 Bug Fixes
+
+- *(runtime)* address review findings and restore Deno.watchFs by @skiniks
+- *(runtime)* harden fs watching and redact fetch error spans by @skiniks
+- *(runtime)* redact percent-encoded signed params; test nested watches by @skiniks
+- *(runtime)* add missing Windows dependencies for enhanced functionality by @skiniks
+- *(runtime)* update cached fetch response handling for content-type detection by @skiniks
+- *(perf)* remove the 10 ms JS polling wait and slow per-request Brotli by @skiniks
+- *(compression)* use per-request levels for the cache fill on a miss by @skiniks
+- address PR review and build @rari/font for e2e by @skiniks
+- don't cache metadata collected after a failed layout lookup by @skiniks
+- *(actions)* keep each action's Flight bytes in its own slot by @skiniks
+- *(runtime)* recheck the slot after storing binary RSC bytes by @skiniks
+- fix(use-cache): honor zero TTLs, keep stores consistent, stricter
+plain-data check
+
+- The shared Rust store treated a TTL of 0 as "never expires"; a finite
+  TTL <= 0 now removes the key and stores nothing, matching the
+  in-memory store it replaces.
+- isPlainData requires every array index to be present and rejects
+  arrays with extra or symbol keys, which JSON would change.
+- A write clears the key from the other store (shared vs worker-local),
+  so read can't return the previous value after a key changes kind.
+- Todo fixture: read the session once and reset it to the defaults when
+  the stored data is missing or invalid.
+- Docs: headers()/cookies() prevent page caching; search parameters
+  don't, and tracking parameters are ignored in the cache key. by @skiniks
+- *(runtime)* stop idle spinning and bound timer hints by @skiniks
+- fix(runtime): settle overlapping chunk reads and bound stream
+composition
+
+- Queue waiting reads in the chunk pipe so overlapping read() calls each
+  settle in order, and end()/destroy() settle all of them. The flight
+  fanout's pull() and ensureSourceComplete() can read the same source at
+  once.
+- Put an outer timeout on the streaming composition step so a worker
+  that blocks synchronously still fails the request through the normal
+  cleanup.
+- Mark the event loop busy when the idle wait's deadline fires, so the
+  periodic re-check polls JS and unref'd timers still run.
+- Build the timer-hint queue-limit test without the helper thread, and
+  check setImmediate cancellation with a second immediate instead of a
+  timer race.
+
+Refs RARI-21 by @skiniks
+- *(runtime)* poll timers before timing out request scripts by @skiniks
+- *(runtime)* correct import path for RariError in request_scripts by @skiniks
+- fix(runtime): keep render state request-scoped and quarantine stuck
+composition
+
+- The action encoder cleared capturedElement with `delete`, which
+  removed its request-scoped accessor from ~rari. After the first server
+  action on an isolate, capturedElement became a plain shared property,
+  so concurrent static renders on that worker could read each other's
+  element. Clear it by assignment instead, and make the request-scoped
+  accessors non-configurable so they cannot be removed.
+- When the streaming composition step misses its outer deadline, mark
+  its slot unhealthy and flag it for rebuild if the slot still holds
+  that runtime, as the pool's request-script path already does. Both
+  paths now share JsRuntimePool::quarantine_if_runtime_matches.
+
+Refs RARI-21 by @skiniks
+- *(render)* scope form action URL and action-refresh state per request by @skiniks
+- *(pool)* quarantine a slot atomically with its runtime check by @skiniks
+- *(runtime)* clear script args even when the script fails by @skiniks
+- *(runtime)* resolve npm packages the way Node does by @skiniks
+- *(render)* parse component props as JSON by @skiniks
+- *(render)* harden streamed static renders by @skiniks
+- *(render)* fail the response when a streamed render throws by @skiniks
+- *(render)* don't show notFound as an error in a streamed page by @skiniks
+- *(runtime)* poll the event loop when woken while scripts are pending by @skiniks
+- *(cache)* keep disk cache file I/O off the async executor by @skiniks
+- *(images)* pre-optimize into the production image cache by @skiniks
+- *(cache)* fall back to a temp folder for project paths containing ".." by @skiniks
+- *(cookies)* accept fractional and large maxAge values by @skiniks
+- *(cli)* fall back to HOST when RARI_HOST is unset in rari start by @skiniks
+- *(cli)* explain unsupported Node versions and missing platform binaries by @skiniks
+- *(cli)* ensure runCli is called with void for better error handling by @skiniks
+- *(cli)* enhance Node version validation and update test cases by @skiniks
+- *(font)* emit preload tags and Link header for fonts in server components by @skiniks
+- *(font)* improve link target handling and add tests for href encoding by @skiniks
+- *(rari)* fail rejected actions, drop dead RSC code, remove action timeouts by @skiniks
+- correct string slicing in readExportFromSpecifier and update test cases for export bindings by @skiniks
+- refactor slot lease acquisition and enhance runtime handling in JsRuntimePool by @skiniks
+- replace unhealthy marking with quarantine for runtime failures in lease management by @skiniks
+- *(release)* keep changelogs complete and scoped to each package by @skiniks
+- *(windows)* improve timeout handling in WaitForSingleObject by @skiniks
+- clean up styling after rule removal/change (#440) by @skiniks
+- update @rari/font dependency version and catalog references by @skiniks
+- correct dynamic symbol list argument for Linux in build script by @skiniks
+
+### 💼 Other
+
+- Merge remote-tracking branch 'origin/main' into per-core-cost by @skiniks
+- Merge remote-tracking branch 'origin/main' into rari-48-typecheck-crate-ts by @skiniks
+- prevent unnecessary increments by @skiniks
+- add TypeScript configuration file for rari_node by @skiniks
+- remove redundant build by @skiniks
+
+### 🚜 Refactor
+
+- *(runtime)* split slim runtime infrastructure from Deno runtime by @skiniks
+- *(runtime)* improve thread handle capture and CPU usage calculations by @skiniks
+- merge the rari_error crate into rari by @skiniks
+- merge the utils module into one file by @skiniks
+- refactor: merge duplicated Rust and TypeScript types, share one disk
+cache
+
+Rust:
+- One RouteFileEntry for route file entries; layout and template entries
+  embed it with serde(flatten). Manifest JSON is unchanged.
+- ComponentRef replaces TemplateInfo and ErrorBoundaryInfo.
+- The image cache stores OptimizedImage directly, so hits move the bytes
+  instead of cloning them.
+- SetCookieArgs flattens PendingCookie instead of copying 11 fields.
+- ImageCache and OgImageCache wrap one DiskBackedCache with safe SHA-256
+  file names and atomic writes. Production folders are scoped by project
+  hash and build ID, and both caches detect production through
+  Config::is_production().
+- Rename the user cache config to CacheSettings, and nest MemoryConfig
+  in the runtime CacheConfig.
+
+TypeScript:
+- One MetadataFileGeneratorOptions for robots, feed and sitemap.
+- RouteFileEntry for route file entries; layouts and templates extend
+  it.
+- Single definitions of NavigationOptions, ComponentRebuildResult and
+  MetadataParams.
+- The proxy shares CookieOptions with cookies() and now writes boolean
+  sameSite, priority and partitioned.
+- DataFetchResult derives from ServerSidePropsResult, and
+  SimpleProxyResult from ProxyResult.
+- Rename the client registry's ComponentInfo to ClientRegistryEntry, and
+  make WindowWithRari Window & GlobalWithRari.
+
+Closes RARI-45
+Closes RARI-46
+Closes RARI-47 by @skiniks
+- update error constructors to use optional parameters by @skiniks
+- remove op_read_line_prompt and update prompt handling by @skiniks
+- *(prompt)* streamline readLineFromStdinSync and improve byte reading logic by @skiniks
+- *(image scanner)* streamline regex handling and improve parsing logic by @skiniks
+- update action flight encoding and handling, improve action result management by @skiniks
+- load every server component as a real ES module by @skiniks
+- load every server component as a real ES module by @skiniks
+- load every server component as a real ES module by @skiniks
+- fork deno_node and deno_napi into rari_node and rari_napi on oxc by @skiniks
+- improve type casting and formatting in constant and process modules by @skiniks
+- update dependencies and improve feature flags across multiple Cargo.toml files by @skiniks
+- enhance whitespace handling and add tests for non-ASCII types in type_strip function by @skiniks
+- replace contains assertions with iter().any for better readability in tests by @skiniks
+- *(runtime)* consolidate the client router and remove duplicated RSC glue by @skiniks
+- refactor(router-bus): improve global listener management and access
+refactor(vite): ensure resolved paths are in POSIX format by @skiniks
+- *(runtime)* replace eval-era globals with ES module imports and a componentLoader API by @skiniks
+- *(runtime)* remove the SSR rari stub modules (#441) by @skiniks
+
+### 📚 Documentation
+
+- *(cache)* document cache layers and scope of RARI_CACHE_* variables by @skiniks
+
+### ⚡ Performance
+
+- perf(ssr): drop the renderer lock, fewer copies and script tags per
+request
+
+- Remove the global renderer lock from the request path (RARI-41): a
+  shared RenderPipelines handle (runtime + one-time pipeline loading)
+  replaces locking the RscRenderer mutex to clone the runtime or to call
+  ensure_*_pipeline; the mutex stays for dev registration and HMR
+- Cheaper JS result conversion (RARI-40, partly): native V8 promise
+  check, drop the unused property loop, build the type name only on
+  errors, move the HTML and Flight strings out of results instead of
+  copying them; server actions hand Flight bytes to Rust through
+  RscBinarySlot instead of a second script and a base64 round trip
+- Group Flight rows into one script tag per flush and escape them in one
+  pass (RARI-33); also escape <!-- and U+2028/U+2029, which the old </
+  -only escaping let through
+- Stop copying the whole document between JS and the socket (RARI-20):
+  injectors take the document by value and insert in place, prefix
+  checks no longer lowercase the document, rari-client-head.html is read
+  once in production, and JS assembles head and payload in one pass
+- Tests: hostile-payload e2e (hydration, client navigation, no script
+  injection), byte-for-byte equivalence with the old injectors and
+  document assembly, RscBinarySlot lifecycle; add /bench/small and
+  /bench/table fixture pages
+
+Table page: 19 -> 4 script tags, ~2% less CPU per request; with
+jsPoolSize 8, ~5-8% more throughput and ~20% lower p99 under load. HTML
+is identical to main outside the Flight tag grouping. by @skiniks
+- *(runtime)* cut per-request cost and let workers overlap requests by @skiniks
+- *(render)* render with React's Node builds and speed up streaming by @skiniks
+- *(render)* keep per-request data out of composition scripts by @skiniks
+- *(runtime)* pass per-request values to constant scripts by @skiniks
+- transpile render pipeline scripts once per process by @skiniks
+- evaluate React vendors into the V8 snapshot by @skiniks
+- *(runtime)* fire timer hints on time across platforms by @skiniks
+
+### 🧪 Testing
+
+- *(runtime)* add test for cached fetch handling null body status by @skiniks
+
+### ⚙️ Miscellaneous Tasks
+
+- *(types)* type-check the crate's TypeScript and simplify globals by @skiniks
+- *(types)* declare all Deno.core ops in one file by @skiniks
+- update dependencies and configurations by @skiniks
+- update TypeScript configuration and scripts by @skiniks
+- update dependencies and remove signal-hook integration by @skiniks
+- drop deno_terminal and unused diagnostics renderer by @skiniks
+- simplify color depth logic in BootstrapOptions by @skiniks
+- refine color depth logic in BootstrapOptions default implementation by @skiniks
+- bump crates by @skiniks
+- bump packages by @skiniks
+- update rari deps by @skiniks
+
+### ◀️ Revert
+
+- load every server component as a real ES module by @skiniks
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.17.11...rari@0.18.0
 ## [rari@0.17.11] - 2026-11-20
 
 ### 🚀 Features
