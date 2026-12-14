@@ -1,6 +1,6 @@
 {
   "name": "rari",
-  "version": "0.18.0",
+  "version": "0.18.1",
   "description": "Runtime Accelerated Rendering Infrastructure (rari)",
   "keywords": [
     "framework",

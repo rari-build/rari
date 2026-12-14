@@ -1,3 +1,15 @@
+## [rari@0.18.1] - 2026-12-14
+
+### 🐛 Bug Fixes
+
+- *(render)* pass route data to compositions run outside the request scope by @skiniks
+
+### ⚙️ Miscellaneous Tasks
+
+- update rari versions to 0.18.1
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.18.0...rari@0.18.1
 ## [rari@0.18.0] - 2026-12-14
 
 ## Highlights
