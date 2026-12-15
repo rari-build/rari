@@ -2,7 +2,9 @@
 
 > Runtime Accelerated Rendering Infrastructure
 
-A high-performance React Server Components framework powered by Rust.
+A React framework. You write React Server Components in TypeScript, and rari runs them on a Rust + V8 runtime instead of Node.
+
+There's no Rust to write or compile. The runtime installs from npm as a prebuilt binary.
 
 ## Installation
 

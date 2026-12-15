@@ -13,7 +13,9 @@
 [![Discord](https://img.shields.io/badge/chat-discord-blue?style=flat&logo=discord)](https://discord.gg/GSh2Ak3b8Q)
 [![CodSpeed](https://img.shields.io/endpoint?url=https://codspeed.io/badge.json)](https://app.codspeed.io/rari-build/rari?utm_source=badge)
 
-rari is a React Server Components framework that runs on Rust instead of Node. You write regular React: app router, server actions, Suspense and streaming. The HTTP server, RSC renderer and router underneath are Rust with embedded V8, and builds go through Vite.
+rari is a React framework. You write React Server Components in TypeScript, and rari runs them on a Rust + V8 runtime instead of Node.
+
+There's no Rust to write or compile. The runtime installs from npm as a prebuilt binary, and your app is regular React: app router, server actions, Suspense and streaming, with builds going through Vite.
 
 ## Getting started
 

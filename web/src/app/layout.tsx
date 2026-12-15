@@ -54,7 +54,7 @@ export default function Layout({ children, pathname }: LayoutProps) {
 export const metadata: Metadata = {
   title: 'Runtime Accelerated Rendering Infrastructure (rari)',
   description:
-    'rari is a performance-first React framework powered by Rust. Build web applications with React Server Components, zero-config setup, and runtime-accelerated rendering infrastructure.',
+    'rari is a React framework. You write React Server Components in TypeScript, and rari runs them on a Rust + V8 runtime instead of Node.',
   themeColor: [
     { media: '(prefers-color-scheme: light)', color: '#e8ecf1' },
     { media: '(prefers-color-scheme: dark)', color: '#0d1117' },
@@ -66,7 +66,8 @@ export const metadata: Metadata = {
   },
   openGraph: {
     title: 'Runtime Accelerated Rendering Infrastructure (rari)',
-    description: 'A performance-first React framework powered by Rust',
+    description:
+      'A React framework. You write React Server Components in TypeScript, and rari runs them on a Rust + V8 runtime instead of Node.',
     type: 'website',
   },
   twitter: {

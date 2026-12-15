@@ -2,7 +2,7 @@
 
 > Scaffold a new rari application with zero configuration
 
-The fastest way to get started with [rari](https://github.com/rari-build/rari), a high-performance React Server Components framework powered by Rust.
+The fastest way to get started with [rari](https://github.com/rari-build/rari), a React framework. You write React Server Components in TypeScript, and rari runs them on a Rust + V8 runtime instead of Node.
 
 ## Usage
 

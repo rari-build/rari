@@ -53,8 +53,8 @@ export default function HomePage() {
                 Three layers, <span className={text.accentGradient}>one framework</span>
               </h2>
               <p className="text-xl text-fg-muted max-w-2xl mx-auto text-balance">
-                A Rust runtime, a React Server Components framework, and a Rust-native build
-                toolchain, working together so you just write React
+                You write React in TypeScript. The framework, Rust runtime and build toolchain come
+                ready to go, with no Rust to write
               </p>
             </div>
 
@@ -116,5 +116,5 @@ export default function HomePage() {
 export const metadata: Metadata = {
   title: 'rari: React Server Components on a Rust Runtime',
   description:
-    'rari is a React Server Components framework with a Rust runtime. The HTTP server, RSC renderer, and routing run in Rust with embedded V8. Zero to RSC in minutes.',
+    'rari is a React framework. You write React Server Components in TypeScript, and rari runs them on a Rust + V8 runtime instead of Node.',
 }

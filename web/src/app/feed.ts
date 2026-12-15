@@ -8,7 +8,7 @@ export default async function feed(): Promise<Feed> {
   return {
     title: 'rari Blog',
     description:
-      'Latest news, updates, and insights from the rari team. The performance-first React framework powered by Rust.',
+      'Latest news, updates, and insights from the rari team. The React framework that runs on Rust + V8 instead of Node.',
     link: siteUrl,
     language: 'en',
     copyright: `© ${new Date().getFullYear()} rari. All rights reserved.`,

@@ -6,7 +6,7 @@ export default function AboutPage(_params: PageProps) {
       <h1 className="text-4xl font-bold text-gray-900 mb-4">About</h1>
       <p className="text-lg text-gray-600 mb-4">This is a rari application using the app router.</p>
       <p className="text-gray-600">
-        rari is a performance-first React framework powered by Rust, featuring:
+        rari is a React framework that runs on Rust + V8 instead of Node, featuring:
       </p>
       <ul className="list-disc list-inside text-gray-600 mt-4 space-y-2">
         <li>React Server Components</li>

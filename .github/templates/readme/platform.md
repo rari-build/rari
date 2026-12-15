@@ -2,7 +2,7 @@
 
 > Platform-specific binary for rari on ${PLATFORM_NAME}
 
-This package contains the native ${OS_NAME} ${ARCH} binary for [rari](https://github.com/rari-build/rari), a high-performance React Server Components framework powered by Rust.
+This package contains the native ${OS_NAME} ${ARCH} binary for [rari](https://github.com/rari-build/rari), a React framework. You write React Server Components in TypeScript, and rari runs them on a Rust + V8 runtime instead of Node.
 
 ## Platform Support
 
