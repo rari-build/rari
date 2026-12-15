@@ -3,16 +3,23 @@
 import type { ReactNode } from 'react'
 import { ViewTransition } from 'react'
 
-const navEnterExit = {
-  'nav-forward': 'rari-page-vt',
-  'nav-traverse': 'rari-page-vt',
-  'nav-replace': 'rari-page-vt',
+const navEnter = {
+  'nav-forward': 'rari-page-vt-enter',
+  'nav-traverse': 'rari-page-vt-enter',
+  'nav-replace': 'rari-page-vt-enter',
+  'default': 'none',
+} as const
+
+const navExit = {
+  'nav-forward': 'rari-page-vt-exit',
+  'nav-traverse': 'rari-page-vt-exit',
+  'nav-replace': 'rari-page-vt-exit',
   'default': 'none',
 } as const
 
 export function PageTransition({ children }: { readonly children: ReactNode }): ReactNode {
   return (
-    <ViewTransition enter={navEnterExit} exit={navEnterExit} default="none">
+    <ViewTransition enter={navEnter} exit={navExit} default="none">
       <ViewTransition enter="rari-reveal-enter" default="none">
         <div className="rari-page-shell">{children}</div>
       </ViewTransition>
