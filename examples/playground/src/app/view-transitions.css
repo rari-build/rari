@@ -74,10 +74,43 @@ body {
   }
 }
 
+.site-nav {
+  view-transition-name: site-nav;
+}
+
+::view-transition-group(site-nav) {
+  z-index: 1;
+}
+
+::view-transition-old(site-nav) {
+  display: none;
+}
+
+::view-transition-new(site-nav) {
+  animation: none;
+}
+
+@media (width < 64rem) {
+  :root {
+    --rari-vt-enter: 180ms;
+    --rari-vt-exit: 90ms;
+  }
+}
+
+@media (width < 64rem) and (prefers-reduced-motion: no-preference) {
+  ::view-transition-new(.rari-page-vt) {
+    animation-delay: var(--rari-vt-exit) !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-old(*),
   ::view-transition-new(*),
-  ::view-transition-group(*) {
+  ::view-transition-group(*),
+  ::view-transition-old(.rari-page-vt),
+  ::view-transition-new(.rari-page-vt),
+  ::view-transition-old(.rari-reveal-exit),
+  ::view-transition-new(.rari-reveal-enter) {
     animation-duration: 0s !important;
   }
 }

@@ -289,13 +289,13 @@ export default function Sidebar({ version }: SidebarProps) {
 
       <label
         htmlFor="mobile-menu-toggle"
-        className="fixed top-4 left-4 z-50 lg:hidden bg-surface border border-edge rounded-md p-2 text-fg-muted hover:text-fg hover:bg-hover transition-colors duration-200 cursor-pointer peer-checked:hidden"
+        className="site-menu-button fixed top-4 left-4 z-50 lg:hidden bg-surface border border-edge rounded-md p-2 text-fg-muted hover:text-fg hover:bg-hover transition-colors duration-200 cursor-pointer peer-checked:hidden"
       >
         <Menu className="w-6 h-6" aria-hidden="true" />
         <span className="sr-only">Open navigation menu</span>
       </label>
 
-      <nav className="fixed lg:relative -translate-x-full peer-checked:translate-x-0 lg:translate-x-0 transition-transform duration-300 ease-in-out z-40 h-screen lg:h-auto bg-canvas overflow-y-auto w-64 shrink-0">
+      <nav className="site-nav fixed lg:relative -translate-x-full peer-checked:translate-x-0 lg:translate-x-0 transition-transform duration-300 ease-in-out z-40 h-screen lg:h-auto bg-canvas overflow-y-auto w-64 shrink-0">
         <label
           htmlFor="mobile-menu-toggle"
           className="absolute top-4 right-4 lg:hidden bg-surface border border-edge rounded-md p-2 text-fg-muted hover:text-fg hover:bg-hover transition-colors duration-200 cursor-pointer z-10"
