@@ -29,16 +29,16 @@ Your app is now running at `http://localhost:5173`.
 
 ## Benchmarks
 
-Head-to-head with Next.js (rari v0.17.11, November 20, 2026):
+Head-to-head with Next.js (rari v0.18.1, December 15, 2026):
 
 | Metric                             | rari    | Next.js |
 | ---------------------------------- | ------- | ------- |
-| Requests/sec (50 connections, 30s) | 104,754 | 1,701   |
-| Avg latency under load             | 0.48ms  | 29.40ms |
-| Single request response time (avg) | 0.10ms  | 1.49ms  |
-| Streaming TTFB                     | 1ms     | 12ms    |
-| Build time                         | 0.74s   | 2.63s   |
-| Bundle size                        | 367 KB  | 578 KB  |
+| Requests/sec (50 connections, 30s) | 112,968 | 3,026   |
+| Avg latency under load             | 0.44ms  | 16.52ms |
+| Single request response time (avg) | 0.12ms  | 1.28ms  |
+| Streaming TTFB                     | 1ms     | 11ms    |
+| Build time                         | 0.70s   | 1.96s   |
+| Bundle size                        | 364 KB  | 580 KB  |
 
 Streaming first content, last byte and throughput come out about even. Full results and methodology are in [rari-build/benchmarks](https://github.com/rari-build/benchmarks), and you can run them yourself.
 
