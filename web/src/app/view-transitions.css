@@ -82,9 +82,12 @@
     view-transition-name: site-menu-button;
   }
 
-  ::view-transition-group(site-nav),
   ::view-transition-group(site-menu-button) {
     z-index: 1;
+  }
+
+  ::view-transition-group(site-nav) {
+    z-index: 2;
   }
 
   ::view-transition-old(site-nav),
