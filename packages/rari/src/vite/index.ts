@@ -1978,7 +1978,8 @@ ${clientTransformedCode}`
 
     async config(config: UserConfig, { command, isPreview }) {
       if (command === 'serve' && isPreview !== true) {
-        await claimRariServerPort(config.server?.port ?? DEFAULT_VITE_PORT)
+        const { port = DEFAULT_VITE_PORT, host, strictPort } = config.server ?? {}
+        await claimRariServerPort({ port, host, strictPort })
       }
 
       // Layout owns <html>/<body>; client entry is virtual:rari-entry-client (no index.html).
