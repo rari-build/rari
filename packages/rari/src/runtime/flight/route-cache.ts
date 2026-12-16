@@ -133,6 +133,18 @@ function isChildLayoutPath(parent: string, child: string): boolean {
   return child.startsWith(`${parent}/`)
 }
 
+function layoutPathMatchesPathname(layoutPath: string, pathname: string): boolean {
+  const segments = segmentPathFromPathname(pathname)
+  for (const [index, layoutSegment] of segmentPathFromLayoutPath(layoutPath).entries()) {
+    if (layoutSegment.startsWith('[[...')) return true
+    if (index >= segments.length) return false
+    if (layoutSegment.startsWith('[...')) return true
+    const isDynamic = layoutSegment.startsWith('[') && layoutSegment.endsWith(']')
+    if (!isDynamic && layoutSegment !== segments[index]) return false
+  }
+  return true
+}
+
 function collectLayoutPaths(node: ReactNode, out: string[]): void {
   if (Array.isArray(node)) {
     for (const child of childList(node)) collectLayoutPaths(child, out)
@@ -344,12 +356,9 @@ class FlightRouteCache {
 
     const paths: string[] = []
     collectLayoutPaths(chrome, paths)
-    const normalized =
-      pathname === '/' || pathname === '' ? '/' : pathname.replace(/\/$/, '') || '/'
-    return !paths.some(path => {
-      if (!isChildLayoutPath(layoutPath, path)) return false
-      return path === '/' || normalized === path || normalized.startsWith(`${path}/`)
-    })
+    return !paths.some(
+      path => isChildLayoutPath(layoutPath, path) && layoutPathMatchesPathname(path, pathname),
+    )
   }
 
   ingest(document: ReactElement, pathname: string, search: string): boolean {
