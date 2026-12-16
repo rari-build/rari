@@ -52,14 +52,17 @@ describe('flightLayoutRouter / FlightDocument', () => {
     expect(flightRouteCache.readLeaf('/blog/b', '')).toBe('b')
   })
 
-  it('finds a nested layout that arrived after the first render', () => {
+  it.each([
+    ['an element', (nested: ReactNode) => createElement('section', null, nested)],
+    ['a fragment', (nested: ReactNode) => [createElement('p', { key: 'title' }), nested]],
+  ])('finds a nested layout that arrived late inside %s', (_label, wrap) => {
     const payload: { status: string; value: ReactNode } = { status: 'pending', value: null }
     const lazy = castMock<ReactNode>({ $$typeof: Symbol.for('react.lazy'), _payload: payload })
     flightRouteCache.set('/blog/a', '', htmlDoc(stamp('/', errorBoundary('', lazy))))
     flightRouteCache.settleLayouts('/blog/a', '')
     expect(flightRouteCache.isDeepestLayout('/', '/blog/a')).toBe(true)
 
-    payload.value = createElement('section', null, stamp('/blog', 'a'))
+    payload.value = wrap(stamp('/blog', 'a'))
     payload.status = 'fulfilled'
     flightRouteCache.settleLayouts('/blog/a', '')
 
