@@ -1,8 +1,7 @@
 // oxlint-disable typescript/prefer-readonly-parameter-types
 import type { ComponentInfo } from './types'
-import { createElement } from 'react'
 import { toPosixPath } from '@/shared/utils/path'
-import { isComponentType, isFunction, isRecord, toError } from '@/shared/utils/type-guards'
+import { isFunction, isRecord } from '@/shared/utils/type-guards'
 import { getClientComponents } from './rari-global'
 import './types'
 
@@ -38,32 +37,10 @@ function executeLoader(componentInfo: LazyComponentInfo): Promise<unknown> {
     .catch((error: unknown) => {
       console.error(`[rari] Failed to load component ${componentInfo.id}:`, error)
       componentInfo.loading = false
-      componentInfo.loadError = error
       componentInfo.loadPromise = undefined
       throw error
     })
   return componentInfo.loadPromise
-}
-
-async function ensureComponentLoaded(
-  componentInfo: LazyComponentInfo,
-  exportName?: string,
-): Promise<any> {
-  if (componentInfo.component != null) return getComponentFromInfo(componentInfo, exportName)
-
-  if (componentInfo.loadPromise) {
-    await componentInfo.loadPromise
-    return getComponentFromInfo(componentInfo, exportName)
-  }
-
-  if (componentInfo.loader) {
-    const loadedModule = await executeLoader(componentInfo)
-    if (loadedModule == null) return null
-
-    return getComponentFromInfo(componentInfo, exportName)
-  }
-
-  return null
 }
 
 function getComponentFromInfo(componentInfo: LazyComponentInfo, exportName?: string): unknown {
@@ -106,17 +83,6 @@ function findComponentInfo(id: string): ComponentLookup | null {
   }
 }
 
-function startComponentLoad(componentInfo: LazyComponentInfo): Promise<any> | undefined {
-  if (componentInfo.component != null || componentInfo.loader == null)
-    return componentInfo.loadPromise
-
-  if (componentInfo.loadError != null) return Promise.reject(toError(componentInfo.loadError))
-
-  if (!componentInfo.loadPromise) return executeLoader(componentInfo)
-
-  return componentInfo.loadPromise
-}
-
 function formatLoadedModule(
   componentInfo: LazyComponentInfo,
   mod: unknown,
@@ -146,58 +112,6 @@ function formatLoadedModule(
   }
 }
 
-const suspenseModules = new WeakMap<LazyComponentInfo, Map<string, unknown>>()
-
-function cachedSuspenseModule(componentInfo: LazyComponentInfo, exportName?: string): unknown {
-  return suspenseModules.get(componentInfo)?.get(suspenseExportKey(componentInfo, exportName))
-}
-
-function suspenseExportKey(componentInfo: LazyComponentInfo, exportName?: string): string {
-  const resolvedExport = resolveExportName(componentInfo, exportName)
-  return resolvedExport != null && resolvedExport !== '' ? resolvedExport : 'default'
-}
-
-function createSuspenseModule(
-  componentInfo: LazyComponentInfo,
-  id: string,
-  loadPromise: Promise<any>,
-  exportName?: string,
-): any {
-  const resolvedExport = resolveExportName(componentInfo, exportName)
-  const exportKey = suspenseExportKey(componentInfo, exportName)
-
-  const SuspendingComponent = (props: any) => {
-    if (componentInfo.loadError != null) throw toError(componentInfo.loadError)
-
-    if (componentInfo.component != null) {
-      const Component = getComponentFromInfo(componentInfo, resolvedExport)
-      if (Component == null)
-        throw new Error(`[rari] Lazy component "${id}" loaded but export "${exportKey}" is missing`)
-
-      if (!isComponentType(Component))
-        throw new Error(`[rari] Lazy component "${id}" export "${exportKey}" is not a component`)
-
-      return createElement(Component, props)
-    }
-    // oxlint-disable-next-line typescript/only-throw-error
-    throw startComponentLoad(componentInfo) ?? loadPromise
-  }
-  SuspendingComponent.displayName = `Lazy(${componentInfo.displayName ?? componentInfo.exportName ?? id})`
-
-  const suspenseModule = {
-    default: SuspendingComponent,
-    [exportKey]: SuspendingComponent,
-    __esModule: true,
-  }
-  let byExport = suspenseModules.get(componentInfo)
-  if (byExport == null) {
-    byExport = new Map()
-    suspenseModules.set(componentInfo, byExport)
-  }
-  byExport.set(exportKey, suspenseModule)
-  return suspenseModule
-}
-
 export function requireClientComponent(id: string): any {
   const lookup = findComponentInfo(id)
   if (!lookup) {
@@ -209,46 +123,28 @@ export function requireClientComponent(id: string): any {
 
   const { info: componentInfo, exportName } = lookup
 
-  const suspenseModule = cachedSuspenseModule(componentInfo, exportName)
-  if (suspenseModule != null) return suspenseModule
+  if (componentInfo.component == null) return {}
 
-  if (componentInfo.component != null)
-    return formatLoadedModule(componentInfo, componentInfo.component, exportName)
-
-  if (componentInfo.loader) {
-    if (componentInfo.loadError != null)
-      return createSuspenseModule(componentInfo, id, Promise.resolve(), exportName)
-
-    const loadPromise = startComponentLoad(componentInfo)
-    if (loadPromise) return createSuspenseModule(componentInfo, id, loadPromise, exportName)
-  }
-
-  return {}
+  return formatLoadedModule(componentInfo, componentInfo.component, exportName)
 }
 
-export async function getClientComponent(id: string): Promise<any> {
-  const lookup = findComponentInfo(id)
-  if (!lookup) return null
-
-  return ensureComponentLoaded(lookup.info, lookup.exportName)
+export async function clientComponentsSettled(): Promise<void> {
+  const pending = Object.values(getClientComponents())
+    .filter(info => info.loading === true)
+    .map(async info => {
+      await info.loadPromise
+    })
+  await Promise.allSettled(pending)
 }
 
 export function installRscChunkLoader(): void {
   if (typeof window === 'undefined') return
 
-  const resolveChunkComponent = (chunkId: string) => {
-    const clientComponents = getClientComponents()
-    const normalized = toPosixPath(chunkId)
-    if (chunkId in clientComponents) return clientComponents[chunkId]
-    if (normalized in clientComponents) return clientComponents[normalized]
-    return Object.values(clientComponents).find(
-      info => info.path === chunkId || info.path === normalized,
-    )
-  }
-
   Reflect.set(globalThis, '__rari_get_script_filename__', (chunkId: string) => {
-    const raw = resolveChunkComponent(chunkId)?.path ?? toPosixPath(chunkId)
-    const filePath = toPosixPath(raw)
+    const clientComponents = getClientComponents()
+    const filePath = toPosixPath(
+      chunkId in clientComponents ? clientComponents[chunkId].path : chunkId,
+    )
     if (filePath.startsWith('http://') || filePath.startsWith('https://')) return filePath
 
     const srcIndex = filePath.indexOf('/src/')
@@ -259,15 +155,12 @@ export function installRscChunkLoader(): void {
   })
 
   Reflect.set(globalThis, '__rari_chunk_load__', async (chunkId: string) => {
-    const componentInfo = resolveChunkComponent(chunkId)
+    const clientComponents = getClientComponents()
+    if (!(chunkId in clientComponents)) return
 
-    if (componentInfo && componentInfo.component == null && componentInfo.loader != null) {
-      const loadPromise = startComponentLoad(componentInfo)
-      if (loadPromise) return loadPromise.then(() => undefined)
-    }
+    const componentInfo = clientComponents[chunkId]
+    if (componentInfo.loader == null || componentInfo.component != null) return
 
-    if (componentInfo?.loadPromise != null) return componentInfo.loadPromise.then(() => undefined)
-
-    return Promise.resolve()
+    await (componentInfo.loadPromise ?? executeLoader(componentInfo))
   })
 }

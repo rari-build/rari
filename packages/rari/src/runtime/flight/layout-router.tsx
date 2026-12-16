@@ -1,13 +1,8 @@
 import type { ReactElement, ReactNode } from 'react'
 import type { PendingLoadingLeaf } from './pending-loading'
-import { cloneElement, createElement, isValidElement, Suspense, useSyncExternalStore } from 'react'
+import { cloneElement, createElement, isValidElement, useSyncExternalStore } from 'react'
 import { isPendingLoadingLeaf, usePendingLoadingLeaf } from './pending-loading'
-import {
-  childList,
-  isLayoutReuseMarker,
-  layoutPathOf,
-  unwrapLoadingSuspense,
-} from './react-helpers'
+import { childList, layoutPathOf, unwrapLoadingSuspense } from './react-helpers'
 import { containsLayoutSlot, flightRouteCache, isLayoutSlot } from './route-cache'
 
 export interface FlightLayoutRouterProps {
@@ -30,10 +25,6 @@ function useFlightCacheVersion(): number {
   )
 }
 
-function isStampHost(node: ReactElement): boolean {
-  return layoutPathOf(node) != null && !isLayoutSlot(node) && !isLayoutReuseMarker(node)
-}
-
 function fillLayoutSlots(node: ReactNode, pathname: string, search: string): ReactNode {
   if (node == null || node === false || node === true) return node
   if (Array.isArray(node)) {
@@ -41,7 +32,7 @@ function fillLayoutSlots(node: ReactNode, pathname: string, search: string): Rea
   }
   if (!isValidElement(node)) return node
 
-  if (isLayoutSlot(node) || isStampHost(node)) {
+  if (isLayoutSlot(node)) {
     const path = layoutPathOf(node)
     if (path == null) return null
     return createElement(FlightLayoutRouter, {
@@ -77,11 +68,11 @@ export function renderFlightLayoutRouter(
   if (isValidElement(snapshot) && isLayoutSlot(snapshot)) return null
 
   if (flightRouteCache.isDeepestLayout(layoutPath, pathname)) {
-    const { fallback, content } = unwrapLoadingSuspense(snapshot)
-    if (isPendingLoadingLeaf(pathname, search, pendingLoading) && fallback != null) {
-      return fallback
+    if (isPendingLoadingLeaf(pathname, search, pendingLoading)) {
+      const { fallback } = unwrapLoadingSuspense(snapshot)
+      if (fallback != null) return fallback
     }
-    return createElement(Suspense, { fallback }, content)
+    return snapshot
   }
 
   return fillLayoutSlots(snapshot, pathname, search)

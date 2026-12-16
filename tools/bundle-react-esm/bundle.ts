@@ -68,10 +68,6 @@ const loadStream = core.createLazyLoader('node:stream');
 
 export const TextEncoder = globalThis.TextEncoder;
 
-export function byteLengthUtf8(string) {
-  return core.byteLength(string);
-}
-
 export const AsyncLocalStorage =
   globalThis['~rari']?.requestStorage?.constructor ?? loadAsyncHooks().AsyncLocalStorage;
 
@@ -85,7 +81,7 @@ export class Readable {
   }
 }
 
-export default { TextEncoder, byteLengthUtf8, AsyncLocalStorage, createHash, Readable };
+export default { TextEncoder, AsyncLocalStorage, createHash, Readable };
 `
 }
 

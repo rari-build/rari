@@ -31,7 +31,7 @@ import {
 } from '@/shared/utils/type-guards'
 import { ActionDidRevalidateStaticAndDynamic } from '../actions/revalidation-kind'
 import { HmrFailureBanner } from '../boundaries/hmr-failure-banner'
-import { preloadModulesFromFlightProtocol } from '../shared/preload-modules'
+import { clientComponentsSettled } from '../shared/get-client-component'
 import { applyActionFlightPatch, applySoftNavFlightPatch } from './apply-flight-patch'
 import {
   commitNavigationPayload,
@@ -330,7 +330,13 @@ export function AppRouterProvider({
   initialPayload,
   onNavigate,
 }: AppRouterProviderProps) {
-  const [rscPayload, setRscPayload] = useState(initialPayload)
+  const [rscPayload, setRscPayload] = useState(() => {
+    if (initialPayload != null && !isFlightThenable(initialPayload.element)) {
+      const { pathname, search } = currentRouteLocation()
+      flightRouteCache.set(pathname, search, initialPayload.element)
+    }
+    return initialPayload
+  })
   const rscPayloadRef = useRef(initialPayload)
   const [renderKey, setRenderKey] = useState(0)
   const [routeLocation, setRouteLocation] = useState(() => currentRouteLocation())
@@ -339,7 +345,6 @@ export function AppRouterProvider({
   const scrollPositionRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 })
   const pendingScrollPayloadRef = useRef<PendingScrollToTop<RscPayload> | null>(null)
   const formDataRef = useRef<Map<string, FormData>>(new Map())
-  const preloadedModuleIdsRef = useRef<Set<string>>(new Set())
   const onNavigateRef = useRef(onNavigate)
 
   const currentNavigationIdRef = useRef<number>(0)
@@ -511,8 +516,6 @@ export function AppRouterProvider({
   }
 
   const parseRscFlightProtocol = (flightProtocol: string): RscPayload => {
-    void preloadModulesFromFlightProtocol(flightProtocol, preloadedModuleIdsRef.current)
-
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new TextEncoder().encode(flightProtocol))
@@ -539,7 +542,8 @@ export function AppRouterProvider({
     const bodyComplete = protocolClone
       .text()
       .then(async flightProtocol => {
-        await preloadModulesFromFlightProtocol(flightProtocol, preloadedModuleIdsRef.current)
+        await element
+        await clientComponentsSettled()
         if (flightProtocol !== '') lastSuccessfulPayloadRef.current = flightProtocol
         return true
       })
@@ -1084,7 +1088,6 @@ export function AppRouterProvider({
     const handleNavigationStart = (detail: unknown) => {
       if (!isNavigationStartDetail(detail)) return
 
-      preloadedModuleIdsRef.current.clear()
       currentNavigationIdRef.current = detail.navigationId
       actionRefreshGenerationRef.current += 1
       pendingScrollPayloadRef.current = null
@@ -1171,25 +1174,33 @@ export function AppRouterProvider({
 
   const documentFallback = usableFallback
 
+  const flightDocument = (
+    <FlightDocument
+      key="document"
+      fallback={documentFallback}
+      pathname={routeLocation.pathname}
+      search={routeLocation.search}
+    />
+  )
+
   return (
     <PendingLoadingLeafContext value={pendingLoadingLeaf}>
-      {hmrError != null && (
-        <HmrFailureBanner
-          failure={hmrError}
-          maxRetries={MAX_RETRIES}
-          onRefresh={() => {
-            window.location.reload()
-          }}
-          onDismiss={() => {
-            setHmrError(null)
-          }}
-        />
-      )}
-      <FlightDocument
-        fallback={documentFallback}
-        pathname={routeLocation.pathname}
-        search={routeLocation.search}
-      />
+      {hmrError == null
+        ? flightDocument
+        : [
+            <HmrFailureBanner
+              key="hmr-failure"
+              failure={hmrError}
+              maxRetries={MAX_RETRIES}
+              onRefresh={() => {
+                window.location.reload()
+              }}
+              onDismiss={() => {
+                setHmrError(null)
+              }}
+            />,
+            flightDocument,
+          ]}
     </PendingLoadingLeafContext>
   )
 }

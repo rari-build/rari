@@ -48,10 +48,6 @@ export function hasServerRenderedDom(root: Element): boolean {
   return !first.classList.contains('rari-error')
 }
 
-export function shouldHydrateServerDom(root: Element): boolean {
-  return hasFizzMarkers(root)
-}
-
 export function clearServerInjectedErrors(root: Element): void {
   root.querySelectorAll('.rari-error:not([data-rari-hydration-failure])').forEach(element => {
     element.remove()

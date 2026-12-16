@@ -21,12 +21,9 @@ use crate::{
         ServerState,
         cache::response,
         compression::{CompressionProfile, compress_all_encodings},
+        image::schedule_image_prewarm,
         middleware::request_context::RequestContext,
-        routing::{
-            AppRouteMatch, AppRouter,
-            app::{collect_page_metadata, wrap_html_with_metadata},
-            types::ParamValue,
-        },
+        routing::{AppRouteMatch, AppRouter, app::collect_page_metadata, types::ParamValue},
     },
 };
 
@@ -173,7 +170,7 @@ async fn warm_route(
         && state.config.server.origin.is_some()
         && request_context.rendered_static();
 
-    let html = wrap_html_with_metadata(html, state);
+    schedule_image_prewarm(state, &html);
     let etag = response::ResponseCache::generate_etag(html.as_bytes());
 
     if for_response_cache {

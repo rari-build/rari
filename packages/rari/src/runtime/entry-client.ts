@@ -11,20 +11,18 @@ import { asError, errorMessage, getCustomEventDetail, isRecord } from '@/shared/
 import { showHydrationFailureBanner } from './boundaries/runtime-error-banner'
 import { resolveFlightContent } from './flight/normalize-flight-content'
 import { isDocumentRoot } from './flight/react-helpers'
-import {
-  clearServerInjectedErrors,
-  hasFizzMarkers,
-  hasServerRenderedDom,
-  shouldHydrateServerDom,
-} from './shared/hydration'
-import { preloadModulesFromFlightProtocol } from './shared/preload-modules'
+import { clientComponentsSettled } from './shared/get-client-component'
+import { clearServerInjectedErrors, hasFizzMarkers, hasServerRenderedDom } from './shared/hydration'
 import { getClientComponents, getRariWindowBag } from './shared/rari-global'
 import { installRouteAnnouncer } from './shared/route-announcer'
 import './shared/types'
 // @ts-expect-error - virtual module resolved by Vite
 import 'virtual:rsc-integration.ts'
 
-function mountAppRouterTree(resolvedElement: ReactNode): boolean {
+async function mountFlightContent(element: FlightContent): Promise<boolean> {
+  const resolvedElement = await resolveFlightContent(element)
+  await clientComponentsSettled()
+
   if (!isDocumentRoot(resolvedElement)) {
     showHydrationFailureBanner(
       document.body,
@@ -81,7 +79,7 @@ function mountApp(content: ReactNode) {
   const scanRoot = document.documentElement
   const ssrTitle = document.title.trim()
 
-  if (shouldHydrateServerDom(scanRoot)) {
+  if (hasServerRenderedDom(document.body)) {
     clearServerInjectedErrors(scanRoot)
     hydrateRoot(document, content, {
       onRecoverableError(error) {
@@ -132,12 +130,7 @@ function hasEmbeddedFlightPayload(): boolean {
   return !!queue?.some(item => item !== 0)
 }
 
-interface EmbeddedFlightPayload {
-  readonly bytes: Uint8Array
-  readonly text: string
-}
-
-function decodeEmbeddedFlightPayload(): EmbeddedFlightPayload | null {
+function decodeEmbeddedFlightPayload(): Uint8Array | null {
   const queue = getFlightPushQueue()
   if (queue?.length == null || queue.length === 0) return null
 
@@ -160,20 +153,17 @@ function decodeEmbeddedFlightPayload(): EmbeddedFlightPayload | null {
       offset += part.length
     }
 
-    return { bytes: combined, text: new TextDecoder().decode(combined) }
+    return combined
   }
-  if (text) return { bytes: new TextEncoder().encode(text), text }
+  if (text) return new TextEncoder().encode(text)
 
   return null
 }
 
 async function createElementFromFlightPayload(
-  payload: EmbeddedFlightPayload,
+  payloadBytes: Uint8Array,
   options: Readonly<{ streaming: boolean }>,
 ): Promise<ReactNode> {
-  const payloadBytes = payload.bytes
-  await preloadModulesFromFlightProtocol(payload.text)
-
   const streaming = getRariWindowBag()!.streaming
   const hasBufferedRows = !!(streaming?.bufferedRows && streaming.bufferedRows.length > 0)
   const isStreaming = options.streaming && (streaming?.complete === undefined || hasBufferedRows)
@@ -191,7 +181,7 @@ async function createElementFromFlightPayload(
 }
 
 async function hydrateFromEmbeddedPayload(
-  embeddedPayload: EmbeddedFlightPayload,
+  embeddedPayload: Uint8Array,
 ): Promise<{ readonly ok: boolean; readonly errorMessage: string }> {
   let hydrationErrorMessage = 'Could not load interactive page data.'
   let element: FlightContent | null | undefined
@@ -216,8 +206,7 @@ async function hydrateFromEmbeddedPayload(
   }
 
   if (element != null) {
-    const resolvedElement = await resolveFlightContent(element)
-    mountAppRouterTree(resolvedElement)
+    await mountFlightContent(element)
     return { ok: true, errorMessage: hydrationErrorMessage }
   }
 
@@ -299,7 +288,7 @@ async function loadElementFromBufferedRows(): Promise<FlightContent | null> {
 }
 
 async function loadElementFromEmbeddedStreaming(
-  embeddedPayload: EmbeddedFlightPayload,
+  embeddedPayload: Uint8Array,
 ): Promise<FlightContent | null> {
   try {
     return await createElementFromFlightPayload(embeddedPayload, { streaming: true })
@@ -337,8 +326,7 @@ export async function renderApp(): Promise<void> {
 
     if (element == null) throw new Error('No RSC data available for hydration')
 
-    const resolvedElement = await resolveFlightContent(element)
-    mountAppRouterTree(resolvedElement)
+    await mountFlightContent(element)
   } catch (error) {
     console.error('[rari] Error rendering app:', error)
   }

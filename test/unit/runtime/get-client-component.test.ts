@@ -1,10 +1,10 @@
 import type { ComponentInfo, GlobalWithRari } from '@rari/runtime/shared/types'
 import {
+  clientComponentsSettled,
   installRscChunkLoader,
   requireClientComponent,
 } from '@rari/runtime/shared/get-client-component'
-import { describe, expect, it, vi } from 'vite-plus/test'
-import { isThenable } from '../../helpers/is-thenable'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { castMock } from '../../helpers/mock-cast'
 
 interface RequiredClientModule {
@@ -31,36 +31,34 @@ function requireModule(id: string): RequiredClientModule {
   return castMock<RequiredClientModule>(module)
 }
 
-function lazyComponent(path: string): ComponentInfo {
+function loadedComponent(path: string): ComponentInfo {
   return {
     id: path,
     path,
     type: 'client',
-    registered: false,
-    loader: async () => Promise.resolve({ default: () => null, Named: () => null }),
+    registered: true,
+    component: { default: () => null, Named: () => null },
   }
 }
 
 describe('requireClientComponent id resolution', () => {
   it('resolves an exact manifest id', () => {
-    const entry = lazyComponent('src/components/Foo.tsx')
+    const entry = loadedComponent('src/components/Foo.tsx')
     setClientComponents({ 'src/components/Foo.tsx#default': entry })
 
     try {
       expect(requireModule('src/components/Foo.tsx#default').default).toBeTypeOf('function')
-      expect(entry.loadPromise).toBeDefined()
     } finally {
       setClientComponents({})
     }
   })
 
   it('resolves a non-primary export through the module path', () => {
-    const entry = lazyComponent('src/components/Foo.tsx')
+    const entry = loadedComponent('src/components/Foo.tsx')
     setClientComponents({ 'src/components/Foo.tsx': entry })
 
     try {
       expect(requireClientComponent('src/components/Foo.tsx#Named')).not.toEqual({})
-      expect(entry.loadPromise).toBeDefined()
     } finally {
       setClientComponents({})
     }
@@ -68,8 +66,8 @@ describe('requireClientComponent id resolution', () => {
 
   it('does not guess between modules that share a path suffix', () => {
     setClientComponents({
-      'src/a/components/Button.tsx': lazyComponent('src/a/components/Button.tsx'),
-      'src/b/components/Button.tsx': lazyComponent('src/b/components/Button.tsx'),
+      'src/a/components/Button.tsx': loadedComponent('src/a/components/Button.tsx'),
+      'src/b/components/Button.tsx': loadedComponent('src/b/components/Button.tsx'),
     })
 
     try {
@@ -81,101 +79,72 @@ describe('requireClientComponent id resolution', () => {
   })
 })
 
-describe('requireClientComponent lazy load errors', () => {
-  it('throws the stored error synchronously after a failed load', async () => {
-    const loadError = new Error('network failure')
-    const componentInfo: ComponentInfo = {
-      id: 'BrokenWidget',
-      path: 'src/components/BrokenWidget.tsx',
-      type: 'client',
-      registered: false,
-      loader: async () => Promise.reject(loadError),
-    }
+describe('__rari_chunk_load__', () => {
+  const id = 'src/components/Widget.tsx'
 
-    setClientComponents({
-      BrokenWidget: componentInfo,
-    })
+  function pendingComponent(loader: () => Promise<unknown>): ComponentInfo {
+    return { id, path: id, type: 'client', registered: false, loader }
+  }
 
-    vi.spyOn(console, 'error').mockImplementation(() => {})
+  async function loadChunk(chunkId: string): Promise<unknown> {
+    return (globalThis as GlobalWithChunkLoader).__rari_chunk_load__!(chunkId)
+  }
 
-    const suspenseModule = requireModule('BrokenWidget')
-    const loadPromise = componentInfo.loadPromise!
-    await expect(loadPromise).rejects.toBe(loadError)
-    expect(componentInfo.loadError).toBe(loadError)
+  beforeEach(() => {
+    vi.stubGlobal('window', {})
+    installRscChunkLoader()
+  })
 
-    const Suspended = suspenseModule.default
-    expect(() => Suspended({})).toThrow(loadError)
-
-    const moduleAfterFailure = requireModule('BrokenWidget')
-    expect(() => moduleAfterFailure.default({})).toThrow(loadError)
-
+  afterEach(() => {
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
     setClientComponents({})
   })
 
-  it('throws the pending load promise while the chunk is loading', () => {
-    let resolveLoad!: (value: Readonly<{ default: () => null }>) => void
-    const pendingLoad = new Promise<{ default: () => null }>(resolve => {
-      resolveLoad = resolve
-    })
+  it('loads the component once and makes it requirable', async () => {
+    const Widget = () => null
+    const loader = vi.fn(async () => Promise.resolve({ default: Widget }))
+    setClientComponents({ [id]: pendingComponent(loader) })
 
-    const componentInfo: ComponentInfo = {
-      id: 'PendingWidget',
-      path: 'src/components/PendingWidget.tsx',
-      type: 'client',
-      registered: false,
-      loader: async () => pendingLoad,
-    }
+    expect(requireClientComponent(`${id}#default`)).toEqual({})
+    await Promise.all([loadChunk(id), loadChunk(id)])
+    await loadChunk(id)
 
-    setClientComponents({
-      PendingWidget: componentInfo,
-    })
-
-    const suspenseModule = requireModule('PendingWidget')
-    let thrown: unknown
-    try {
-      suspenseModule.default({})
-    } catch (error) {
-      thrown = error
-    }
-
-    expect(isThenable(thrown)).toBe(true)
-    expect(thrown).toBe(componentInfo.loadPromise)
-    expect(componentInfo.loadPromise).toBeDefined()
-
-    resolveLoad({ default: () => null })
-    setClientComponents({})
+    expect(loader).toHaveBeenCalledTimes(1)
+    expect(requireModule(`${id}#default`).default).toBe(Widget)
   })
 
-  it('rejects cached chunk load failures from __rari_chunk_load__', async () => {
-    vi.stubGlobal('window', {})
-
+  it('rejects when the component fails to load', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
     const loadError = new Error('chunk load failed')
-    const componentInfo: ComponentInfo = {
-      id: 'BrokenChunk',
-      path: 'src/components/BrokenChunk.tsx',
-      type: 'client',
-      registered: false,
-      loadError,
-      loader: async () => Promise.reject(loadError),
-    }
+    setClientComponents({ [id]: pendingComponent(async () => Promise.reject(loadError)) })
 
-    setClientComponents({
-      BrokenChunk: componentInfo,
-    })
-
-    try {
-      installRscChunkLoader()
-
-      await expect(
-        (globalThis as GlobalWithChunkLoader).__rari_chunk_load__?.('BrokenChunk'),
-      ).rejects.toBe(loadError)
-    } finally {
-      vi.unstubAllGlobals()
-      setClientComponents({})
-    }
+    await expect(loadChunk(id)).rejects.toBe(loadError)
   })
 
+  it('reports settled only after started loads finish, including failed ones', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const load = Promise.withResolvers<unknown>()
+    setClientComponents({ [id]: pendingComponent(async () => load.promise) })
+
+    const chunk = loadChunk(id)
+    let settled = false
+    const waiting = clientComponentsSettled().then(() => {
+      settled = true
+    })
+    await new Promise(resolve => {
+      setTimeout(resolve, 0)
+    })
+    expect(settled).toBe(false)
+
+    load.reject(new Error('offline'))
+    await expect(chunk).rejects.toThrow('offline')
+    await waiting
+    expect(settled).toBe(true)
+  })
+})
+
+describe('requireClientComponent exports', () => {
   it('returns Context $$typeof exports for client module ids', () => {
     const context = { $$typeof: Symbol.for('react.context'), _currentValue: null }
     const label = () => null

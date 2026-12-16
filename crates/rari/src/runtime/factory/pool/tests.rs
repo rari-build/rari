@@ -1442,6 +1442,22 @@ async fn probe_and_heal_immediately_when_no_healthy_slots() -> Result<(), RariEr
 }
 
 #[tokio::test]
+async fn pick_runtime_for_streaming_reuses_the_idle_slot() -> Result<(), RariError> {
+    let (pool, _counters) = build_pool_with_counters(3);
+
+    for _ in 0..5 {
+        let (handle, _guard) = pool.pick_runtime_for_streaming().await?;
+        assert_eq!(handle.idx(), 0, "sequential requests should stay on the warm slot");
+    }
+
+    pool.mark_unhealthy(0);
+    let (handle, _guard) = pool.pick_runtime_for_streaming().await?;
+    assert_eq!(handle.idx(), 1);
+    assert_eq!(pool.stream_load_at(0), 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn pick_runtime_for_streaming_prefers_least_busy_slot() -> Result<(), RariError> {
     let (pool, _counters) = build_pool_with_counters(3);
 

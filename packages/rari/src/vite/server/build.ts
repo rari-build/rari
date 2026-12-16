@@ -1161,13 +1161,16 @@ export class ServerComponentBuilder {
     const manifestPath = path.join(ssrOutDir, 'manifest.json')
     await fs.promises.writeFile(manifestPath, JSON.stringify(manifest), 'utf-8')
 
-    const clientReferenceManifest: Record<string, { id: string; chunks: string; name: string }> = {}
+    const clientReferenceManifest: Record<
+      string,
+      { id: string; chunks: [chunkId: string, filename: string]; name: string }
+    > = {}
     for (const [componentId, entry] of Object.entries(manifest)) {
       for (const exportName of entry.exports) {
         const fullId = `${componentId}#${exportName}`
         clientReferenceManifest[fullId] = {
           id: fullId,
-          chunks: `/${entry.bundlePath}`,
+          chunks: [componentId, `/${entry.bundlePath}`],
           name: exportName,
         }
       }

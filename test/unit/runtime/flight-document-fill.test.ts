@@ -1,11 +1,7 @@
 import type { ReactElement, ReactNode } from 'react'
 import { applySoftNavFlightPatch } from '@rari/runtime/flight/apply-flight-patch'
 import { renderFlightDocument, renderFlightLayoutRouter } from '@rari/runtime/flight/layout-router'
-import {
-  flightRouteCache,
-  isLayoutSlot,
-  LAYOUT_SLOT_ELEMENT,
-} from '@rari/runtime/flight/route-cache'
+import { flightRouteCache, isLayoutSlot } from '@rari/runtime/flight/route-cache'
 import { createElement, isValidElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 
@@ -93,13 +89,7 @@ describe('flightDocument soft-nav fill', () => {
       pathname: '/about',
       search: '',
     })
-    expect(isValidElement(rendered)).toBe(true)
-    if (!isValidElement(rendered)) return
-    expect(rendered.type).not.toBe(LAYOUT_SLOT_ELEMENT)
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    expect((rendered.props as { children?: unknown }).children).toEqual(
-      createElement('section', null, 'about'),
-    )
+    expect(rendered).toEqual(createElement('section', null, 'about'))
   })
 
   it('flightDocument returns filled tree when ok', () => {

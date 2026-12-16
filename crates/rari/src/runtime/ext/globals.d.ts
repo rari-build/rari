@@ -104,7 +104,10 @@ interface GlobalThis {
     }
     ssrModules?: Partial<Record<string, { default?: unknown; [key: string]: unknown }>>
     serverManifest?: Partial<Record<string, ServerManifestEntry>>
-    clientReferenceManifest?: Record<string, { id: string; chunks: string; name: string }>
+    clientReferenceManifest?: Record<
+      string,
+      { id: string; chunks: readonly string[]; name: string }
+    >
     actionPostUrl?: string
     actionRefreshSearch?: string
     isActionRefreshCompose?: boolean
