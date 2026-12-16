@@ -4,7 +4,6 @@ import path from 'node:path'
 import process from 'node:process'
 import { throwIfNotOk } from '@/shared/utils/http'
 import { toPosixPath } from '@/shared/utils/path'
-import { getRariServerPort } from '@/shared/utils/server-port'
 import { errorMessage, isError, isRecord, toError } from '@/shared/utils/type-guards'
 import { HMRErrorHandler } from './error-handler'
 import { walkImporters } from './import-graph'
@@ -51,7 +50,7 @@ function isHmrLogType(value: string): value is HmrLogType {
 
 export class HMRCoordinator {
   private readonly serverComponentBuilder: ServerComponentBuilder
-  private readonly rustServerUrl: string
+  private readonly getServerUrl: () => string | null
   private readonly pendingUpdates = new Map<string, NodeJS.Timeout>()
   private readonly pendingFiles = new Set<string>()
   private batchTimer: NodeJS.Timeout | null = null
@@ -64,10 +63,10 @@ export class HMRCoordinator {
   constructor(
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types ServerComponentBuilder is a stateful builder with internal mutable caches
     builder: ServerComponentBuilder,
-    serverPort: number = getRariServerPort(),
+    getServerUrl: () => string | null,
   ) {
     this.serverComponentBuilder = builder
-    this.rustServerUrl = `http://localhost:${serverPort}`
+    this.getServerUrl = getServerUrl
     this.errorHandler = new HMRErrorHandler({
       maxErrors: 5,
       resetTimeout: 30000,
@@ -291,7 +290,10 @@ export class HMRCoordinator {
     const relativeBundlePath = this.relativeBundlePathInsideProject(bundlePath)
 
     try {
-      const response = await fetch(`${this.rustServerUrl}/_rari/hmr`, {
+      const serverUrl = this.getServerUrl()
+      if (serverUrl == null) throw new Error('The rari server is not running')
+
+      const response = await fetch(`${serverUrl}/_rari/hmr`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

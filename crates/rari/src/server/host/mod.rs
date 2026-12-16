@@ -99,6 +99,14 @@ impl Server {
     pub async fn new(config: Config) -> Result<Self, RariError> {
         let mut config = config;
 
+        let dev_listener = if config.is_development() {
+            let listener = bind_listener(&config).await?;
+            config.server.port = local_address(&listener)?.port();
+            Some(listener)
+        } else {
+            None
+        };
+
         let config_path = "dist/server/image.json";
         if let Ok(image_config_str) = fs::read_to_string(config_path).await
             && let Ok(image_config) = serde_json::from_str::<ImageConfig>(&image_config_str)
@@ -266,17 +274,13 @@ impl Server {
 
         let router = Self::build_router(&config, state.clone());
 
-        let address = config.server_address();
+        let listener = match dev_listener {
+            Some(listener) => listener,
+            None => bind_listener(&config).await?,
+        };
+        let address = local_address(&listener)?;
 
-        let listener = TcpListener::bind(&address)
-            .await
-            .map_err(|e| RariError::network(format!("Failed to bind to {address}: {e}")))?;
-
-        let socket_addr = listener
-            .local_addr()
-            .map_err(|e| RariError::network(format!("Failed to get local address: {e}")))?;
-
-        Ok(Self { router, config, listener, address: socket_addr })
+        Ok(Self { router, config, listener, address })
     }
 
     fn log_cache_layer_budgets(config: &Config) {
@@ -443,6 +447,11 @@ impl Server {
                 }
             }
         } else {
+            #[expect(clippy::print_stdout, reason = "The Vite plugin reads this line")]
+            {
+                println!("rari dev server listening on http://{}", self.address);
+            }
+
             let host = &self.config.server.host;
             if host == "0.0.0.0" || host == "::" {
                 tracing::warn!(
@@ -458,6 +467,19 @@ impl Server {
     pub fn address(&self) -> SocketAddr {
         self.address
     }
+}
+
+async fn bind_listener(config: &Config) -> Result<TcpListener, RariError> {
+    let address = config.server_address();
+    TcpListener::bind(&address)
+        .await
+        .map_err(|e| RariError::network(format!("Failed to bind to {address}: {e}")))
+}
+
+fn local_address(listener: &TcpListener) -> Result<SocketAddr, RariError> {
+    listener
+        .local_addr()
+        .map_err(|e| RariError::network(format!("Failed to get local address: {e}")))
 }
 
 fn display_server_url(addr: SocketAddr) -> String {

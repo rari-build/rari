@@ -106,7 +106,7 @@ describe('hmr coordinator', () => {
     globalThis.fetch = mockFetch
 
     // @ts-expect-error partial ServerComponentBuilder mock for tests
-    coordinator = new HMRCoordinator(mockBuilder, TEST_PORT)
+    coordinator = new HMRCoordinator(mockBuilder, () => `http://localhost:${TEST_PORT}`)
   })
 
   afterEach(() => {

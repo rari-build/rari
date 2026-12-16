@@ -1,6 +1,5 @@
-import type { ChildProcess } from 'node:child_process'
 import type { IncomingMessage } from 'node:http'
-import type { CSSModulesOptions, Plugin, UserConfig, ViteDevServer } from 'vite-plus'
+import type { CSSModulesOptions, Plugin, ProxyOptions, UserConfig, ViteDevServer } from 'vite-plus'
 import type { ExportBinding, ModuleAnalysis } from './analysis/directives'
 import type { MdxPluginOptions } from './mdx/registry'
 import type { RariPlugin } from './plugin/types'
@@ -9,7 +8,7 @@ import type { ServerCacheConfig, ServerCacheLayerConfig } from './server/config'
 import type { ReactCompilerOptions } from './transform/react-compiler'
 import type { ProxyPluginOptions } from '@/proxy/build/vite-plugin'
 import { Buffer } from 'node:buffer'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
@@ -33,11 +32,7 @@ import {
 import { resolveClientOutDir, resolveDistRootFromClientOutDir } from '@/shared/utils/dist-paths'
 import { clearFileResolverCache, resolveImportToFilePath } from '@/shared/utils/file-resolver'
 import { isPathInside, normalizeAssetsDir, pathnameFromUrl, toPosixPath } from '@/shared/utils/path'
-import {
-  claimRariServerPort,
-  getRariServerPort,
-  waitForPortToFree,
-} from '@/shared/utils/server-port'
+import { getRariServerPort, getRequestedServerPort } from '@/shared/utils/server-port'
 import {
   aliasEntriesFromRecord,
   errorMessage,
@@ -91,6 +86,7 @@ import {
   scanDirectory,
   ServerComponentBuilder,
 } from './server/build'
+import { RariDevServer, setRariDevServer } from './server/rari-dev-server'
 import { clearViteEmitBuilder, getOrCreateViteEmitBuilder } from './server/rsc-vite-build'
 import { emitTransformed } from './sourcemap'
 import {
@@ -792,7 +788,7 @@ function isDocumentHtmlRequest(
 function copyProxyRequestHeaders(
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types
   reqHeaders: Readonly<Record<string, string | string[] | undefined>>,
-  serverPort: number,
+  serverPort: string,
 ): Record<string, string> {
   const headers: Record<string, string> = {}
   for (const [key, value] of Object.entries(reqHeaders)) {
@@ -1127,22 +1123,47 @@ function applyRariOptimizeDeps(config: UserConfig): void {
   if (!config.optimizeDeps.exclude.includes('rari')) config.optimizeDeps.exclude.push('rari')
 }
 
-const PORT_RELEASE_TIMEOUT_MS = 6000
-const DEFAULT_VITE_PORT = 5173
+const SERVER_START_TIMEOUT_MS = 10_000
 
-function applyRariServerProxy(config: UserConfig): void {
-  config.server ??= {}
-  config.server.proxy ??= {}
-  const serverPort = getRariServerPort()
-  const proxyTarget = {
-    target: `http://localhost:${serverPort}`,
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types
+function rariDevServerProxy(rariServer: RariDevServer): ProxyOptions {
+  let liveOptions: ProxyOptions | null = null
+  return {
     changeOrigin: true,
     secure: false,
+    configure: (_proxy, options) => {
+      liveOptions = options
+    },
+    bypass: async (req, res) => {
+      const url = await rariServer.waitForUrl(SERVER_START_TIMEOUT_MS)
+      if (url != null && liveOptions != null) {
+        liveOptions.target = url
+        return undefined
+      }
+      if (res == null) return false
+      res.statusCode = 503
+      res.end('Server not ready')
+      return req.url ?? '/'
+    },
   }
+}
 
-  config.server.proxy['/api'] = { ...proxyTarget, ws: true }
-  config.server.proxy['/_rari'] = { ...proxyTarget, ws: true }
-  config.server.proxy['/assets'] = proxyTarget
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types
+function applyRariServerProxy(config: UserConfig, rariServer: RariDevServer | null): void {
+  config.server ??= {}
+  config.server.proxy ??= {}
+  const createProxy = (): ProxyOptions =>
+    rariServer != null
+      ? rariDevServerProxy(rariServer)
+      : {
+          target: `http://localhost:${getRariServerPort()}`,
+          changeOrigin: true,
+          secure: false,
+        }
+
+  config.server.proxy['/api'] = { ...createProxy(), ws: true }
+  config.server.proxy['/_rari'] = { ...createProxy(), ws: true }
+  config.server.proxy['/assets'] = createProxy()
 }
 
 const RARI_VENDOR_GROUP_DEBUG_NAME = 'rari-vendor'
@@ -1269,7 +1290,7 @@ export function rari(
   const clientComponents = new Set<string>()
   const moduleAnalysisCache = new ModuleAnalysisCache()
   let devServerComponentBuilder: ServerComponentBuilder | null = null
-  let rustServerProcess: ChildProcess | null = null
+  let rariDevServer: RariDevServer | null = null
 
   let hmrCoordinator: HMRCoordinator | null = null
   const resolvedAlias: Record<string, string> = {}
@@ -1640,51 +1661,6 @@ if (import.meta.hot) {
     return code.replace(USE_CLIENT_DIRECTIVE_REGEX, '')
   }
 
-  let rustServerReady = false
-
-  async function checkRustServerHealth(): Promise<boolean> {
-    const baseUrl = `http://localhost:${getRariServerPort()}`
-
-    try {
-      const healthResponse = await fetch(`${baseUrl}/_rari/health`, {
-        signal: AbortSignal.timeout(1000),
-      })
-      const isHealthy = healthResponse.ok
-      rustServerReady = isHealthy
-      return isHealthy
-    } catch {
-      rustServerReady = false
-      return false
-    }
-  }
-
-  let rustServerReadyWait: Promise<boolean> | null = null
-
-  async function waitForRustServerReady(timeoutMs: number): Promise<boolean> {
-    if (await checkRustServerHealth()) return true
-
-    rustServerReadyWait ??= (async () => {
-      try {
-        const deadline = Date.now() + timeoutMs
-        let interval = 50
-
-        while (Date.now() < deadline) {
-          await new Promise(resolve => {
-            setTimeout(resolve, Math.min(interval, deadline - Date.now()))
-          })
-          if (await checkRustServerHealth()) return true
-          interval = Math.min(interval * 2, 500)
-        }
-
-        return false
-      } finally {
-        rustServerReadyWait = null
-      }
-    })()
-
-    return rustServerReadyWait
-  }
-
   function isClientBoundaryModule(filePath: string): boolean {
     if (
       filePath.includes('virtual:client-router') ||
@@ -1976,11 +1952,9 @@ ${clientTransformedCode}`
   const mainPlugin: Plugin = {
     name: 'rari',
 
-    async config(config: UserConfig, { command, isPreview }) {
-      if (command === 'serve' && isPreview !== true) {
-        const { port = DEFAULT_VITE_PORT, host, strictPort } = config.server ?? {}
-        await claimRariServerPort({ port, host, strictPort })
-      }
+    config(config: UserConfig, { command, isPreview }) {
+      const isDevServer = command === 'serve' && isPreview !== true
+      if (isDevServer) rariDevServer = new RariDevServer()
 
       // Layout owns <html>/<body>; client entry is virtual:rari-entry-client (no index.html).
       config.appType = 'custom'
@@ -2027,7 +2001,7 @@ ${clientTransformedCode}`
         }
       }
 
-      applyRariServerProxy(config)
+      applyRariServerProxy(config, isDevServer ? rariDevServer : null)
 
       if (command === 'build') applyRariBuildCodeSplitting(config)
 
@@ -2090,6 +2064,9 @@ ${clientTransformedCode}`
     },
 
     async configureServer(server) {
+      const rariServer = rariDevServer ?? new RariDevServer()
+      setRariDevServer(server.config, rariServer)
+
       const projectRoot = path.resolve(
         options.projectRoot != null && options.projectRoot !== ''
           ? options.projectRoot
@@ -2162,7 +2139,7 @@ ${clientTransformedCode}`
 
           devServerComponentBuilder = builder
 
-          hmrCoordinator ??= new HMRCoordinator(builder, getRariServerPort())
+          hmrCoordinator ??= new HMRCoordinator(builder, () => rariServer.url)
 
           if (fs.existsSync(srcDir)) {
             const scanResult = scanDirectory(srcDir, builder, Object.values(resolvedAlias))
@@ -2178,7 +2155,11 @@ ${clientTransformedCode}`
 
           const components = await builder.getTransformedComponentsForDevelopment()
 
-          const baseUrl = `http://localhost:${getRariServerPort()}`
+          const baseUrl = await rariServer.waitForUrl(SERVER_START_TIMEOUT_MS)
+          if (baseUrl == null) {
+            console.error('[rari] The rari server is not running, skipped registering components')
+            return
+          }
 
           await Promise.all(
             components.map(async component => {
@@ -2219,10 +2200,8 @@ ${clientTransformedCode}`
         }
       }
 
-      const ensureClientComponentsRegistered = async () => {
+      const ensureClientComponentsRegistered = async (baseUrl: string) => {
         try {
-          const baseUrl = `http://localhost:${getRariServerPort()}`
-
           const clientComponentFiles = getKnownClientComponentPaths()
 
           await Promise.all(
@@ -2255,19 +2234,7 @@ ${clientTransformedCode}`
         }
       }
 
-      const viteClosed = new AbortController()
-
-      const waitForServerPort = async (port: number): Promise<boolean> => {
-        const isFree = await waitForPortToFree(port, PORT_RELEASE_TIMEOUT_MS, viteClosed.signal)
-        if (viteClosed.signal.aborted) return false
-        if (!isFree)
-          console.error(`[rari] Port ${port} is already in use, cannot start the rari server`)
-        return isFree
-      }
-
       const startRustServer = async (vitePort: number) => {
-        if (rustServerProcess) return
-
         const { getBinaryPath, getInstallationInstructions } = await import('@/cli/platform')
 
         let binaryPath: string
@@ -2277,11 +2244,11 @@ ${clientTransformedCode}`
           console.error('rari binary not found')
           console.error(`   ${errorMessage(error, String(error))}`)
           console.error(getInstallationInstructions())
+          rariServer.close()
           return
         }
 
-        const serverPort = getRariServerPort()
-        if (!(await waitForServerPort(serverPort))) return
+        const serverPort = getRequestedServerPort() ?? 0
         const mode = process.env.NODE_ENV === 'production' ? 'production' : 'development'
 
         const origin = options.origin?.trim().replace(/\/+$/, '')
@@ -2290,8 +2257,7 @@ ${clientTransformedCode}`
 
         const args = ['--mode', mode, '--port', serverPort.toString(), '--host', '127.0.0.1']
 
-        rustServerProcess = spawn(binaryPath, args, {
-          stdio: ['ignore', 'pipe', 'pipe'],
+        const serverUrl = await rariServer.start(binaryPath, args, {
           cwd: projectRoot,
           env: {
             ...process.env,
@@ -2317,40 +2283,9 @@ ${clientTransformedCode}`
           },
         })
 
-        rustServerProcess.stdout?.on('data', (data: Buffer) => {
-          const output = data.toString().trim()
-          if (output) console.error(output)
-        })
-
-        rustServerProcess.stderr?.on('data', (data: Buffer) => {
-          const output = data.toString().trim()
-          if (output && !output.includes('warning')) console.error(output)
-        })
-
-        rustServerProcess.on('error', (error: Error) => {
-          rustServerReady = false
-          console.error('Failed to start rari server:', error.message)
-          if (error.message.includes('ENOENT')) {
-            console.error('   Binary not found. Please ensure rari is properly installed.')
-          }
-        })
-
-        rustServerProcess.on('exit', (code: number, signal: string) => {
-          rustServerProcess = null
-          rustServerReady = false
-          if (signal) console.error(`rari server stopped by signal ${signal}`)
-          else if (code === 0) console.error('rari server stopped successfully')
-          else if (code) console.error(`rari server exited with code ${code}`)
-        })
-
-        const serverReady = await waitForRustServerReady(10000)
-
-        if (serverReady) {
-          await discoverAndRegisterComponents()
-          await ensureClientComponentsRegistered()
-        } else {
-          console.error('Server failed to become ready for component registration')
-        }
+        if (serverUrl == null) return
+        await discoverAndRegisterComponents()
+        await ensureClientComponentsRegistered(serverUrl)
       }
 
       const handleServerComponentHMR = async (filePath: string) => {
@@ -2373,7 +2308,11 @@ ${clientTransformedCode}`
 
           if (components.length === 0) return
 
-          const baseUrl = `http://localhost:${getRariServerPort()}`
+          const baseUrl = await rariServer.waitForUrl(SERVER_START_TIMEOUT_MS)
+          if (baseUrl == null) {
+            console.error('[rari] The rari server is not running, skipped registering components')
+            return
+          }
 
           await Promise.all(
             components.map(async component => {
@@ -2442,28 +2381,25 @@ ${clientTransformedCode}`
             return
           }
 
-          if (!rustServerReady) {
-            const ready = await waitForRustServerReady(10000)
-            if (!ready) {
-              console.error(
-                `[rari] Rust server not ready, cannot proxy ${isRscRequest ? 'RSC' : 'HTML'} request`,
-              )
-              if (!res.headersSent) {
-                res.statusCode = 503
-                res.end('Server not ready')
-              }
-              return
+          const serverUrl = await rariServer.waitForUrl(SERVER_START_TIMEOUT_MS)
+          if (serverUrl == null) {
+            console.error(
+              `[rari] Rust server not ready, cannot proxy ${isRscRequest ? 'RSC' : 'HTML'} request`,
+            )
+            if (!res.headersSent) {
+              res.statusCode = 503
+              res.end('Server not ready')
             }
+            return
           }
 
-          const serverPort = getRariServerPort()
           try {
-            const headers = copyProxyRequestHeaders(req.headers, serverPort)
+            const headers = copyProxyRequestHeaders(req.headers, new URL(serverUrl).port)
             const hasBody = method !== 'GET' && method !== 'HEAD'
             const body = hasBody
               ? await readRequestBodyAsBlob(req, PROXY_BODY_MAX_BYTES)
               : undefined
-            const response = await fetch(`http://localhost:${serverPort}${url}`, {
+            const response = await fetch(`${serverUrl}${url}`, {
               method,
               headers,
               ...(body != null ? { body } : {}),
@@ -2551,7 +2487,7 @@ ${clientTransformedCode}`
       })
 
       server.httpServer?.on('close', () => {
-        viteClosed.abort()
+        rariServer.close()
         clearViteEmitBuilder(projectRoot)
         if (devServerComponentBuilder != null) {
           devServerComponentBuilder.setViteBuilder(null)
@@ -2562,26 +2498,6 @@ ${clientTransformedCode}`
           hmrCoordinator.dispose()
           hmrCoordinator = null
         }
-
-        if (rustServerProcess) {
-          const proc = rustServerProcess
-          rustServerProcess = null
-          rustServerReady = false
-
-          let exited = false
-          const forceKillTimer = setTimeout(() => {
-            if (!exited) proc.kill('SIGKILL')
-          }, 5000)
-          forceKillTimer.unref()
-          proc.once('exit', () => {
-            exited = true
-            clearTimeout(forceKillTimer)
-          })
-          proc.kill('SIGTERM')
-          return
-        }
-
-        rustServerReady = false
       })
     },
 

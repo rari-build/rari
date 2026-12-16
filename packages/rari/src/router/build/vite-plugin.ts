@@ -6,7 +6,6 @@ import path from 'node:path'
 import process from 'node:process'
 import { QUOTE_REGEX, TSX_EXT_REGEX } from '@/shared/regex-constants'
 import { isPathInside, toPosixPath } from '@/shared/utils/path'
-import { getRariServerUrl } from '@/shared/utils/server-port'
 import {
   isRecord,
   isStaticParamsArray,
@@ -14,6 +13,7 @@ import {
   warnInvalidStaticParams,
 } from '@/shared/utils/type-guards'
 import { toRariPlugin } from '@/vite/plugin/types'
+import { getRariDevServerUrl } from '@/vite/server/rari-dev-server'
 import { evaluateGenerateStaticParams } from './evaluate-static-params'
 import { generateAppRouteManifest, isGroupSegment } from './routes'
 
@@ -178,9 +178,14 @@ function isAppRouteManifest(value: unknown): value is AppRouteManifest {
   return isRecord(value) && Array.isArray(value.routes)
 }
 
-async function notifyApiRouteInvalidation(filePath: string): Promise<void> {
+async function notifyApiRouteInvalidation(
+  serverUrl: string | null,
+  filePath: string,
+): Promise<void> {
+  if (serverUrl == null) return
+
   try {
-    const response = await fetch(`${getRariServerUrl()}/_rari/hmr`, {
+    const response = await fetch(`${serverUrl}/_rari/hmr`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -425,7 +430,10 @@ export function rariRouter(options: RariRouterPluginOptions = {}): RariPlugin {
                   const fileContent = await fs.readFile(file, 'utf-8')
                   methods = detectHttpMethods(fileContent)
 
-                  await notifyApiRouteInvalidation(path.relative(appDir, file))
+                  await notifyApiRouteInvalidation(
+                    getRariDevServerUrl(server.config),
+                    path.relative(appDir, file),
+                  )
                 } catch (error) {
                   console.error('[rari] Router: Failed to detect HTTP methods:', error)
                 }
