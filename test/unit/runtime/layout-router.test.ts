@@ -5,8 +5,9 @@ import {
   renderFlightLayoutRouter,
 } from '@rari/runtime/flight/layout-router'
 import { flightRouteCache } from '@rari/runtime/flight/route-cache'
-import { createElement } from 'react'
+import { Component, createElement } from 'react'
 import { beforeEach, describe, expect, it } from 'vite-plus/test'
+import { castMock } from '../../helpers/mock-cast'
 
 function stamp(path: string, child: ReactNode): ReactElement {
   return createElement('div', { 'data-rari-layout-path': path }, child)
@@ -21,9 +22,52 @@ function htmlDoc(bodyChild: ReactNode): ReactElement {
   )
 }
 
+class BoundaryStub extends Component<{ readonly errorComponentId: string }> {}
+
+function reuse(path: string, child: ReactNode): ReactElement {
+  return createElement('rari-layout-reuse', { 'data-rari-layout-path': path }, child)
+}
+
+function errorBoundary(errorComponentId: string, child: ReactNode): ReactElement {
+  return createElement(BoundaryStub, { errorComponentId }, child)
+}
+
 describe('flightLayoutRouter / FlightDocument', () => {
   beforeEach(() => {
     flightRouteCache.clear()
+  })
+
+  it('keeps a nested layout when navigating between its pages', () => {
+    const nested = (page: ReactNode) =>
+      createElement('section', { id: 'nested' }, stamp('/blog', page))
+    flightRouteCache.set('/blog/a', '', htmlDoc(stamp('/', errorBoundary('first', nested('a')))))
+
+    const refresh = reuse('/', errorBoundary('second', reuse('/blog', 'b')))
+    expect(flightRouteCache.ingestSegment(refresh, '/blog/b', '')).toBe(true)
+
+    expect(flightRouteCache.readChrome('/')).toMatchObject({
+      props: { errorComponentId: 'second', children: { type: 'section', props: { id: 'nested' } } },
+    })
+    expect(flightRouteCache.isDeepestLayout('/blog', '/blog/b')).toBe(true)
+    expect(flightRouteCache.readLeaf('/blog/b', '')).toBe('b')
+  })
+
+  it('finds a nested layout that arrived after the first render', () => {
+    const payload: { status: string; value: ReactNode } = { status: 'pending', value: null }
+    const lazy = castMock<ReactNode>({ $$typeof: Symbol.for('react.lazy'), _payload: payload })
+    flightRouteCache.set('/blog/a', '', htmlDoc(stamp('/', errorBoundary('', lazy))))
+    flightRouteCache.settleLayouts('/blog/a', '')
+    expect(flightRouteCache.isDeepestLayout('/', '/blog/a')).toBe(true)
+
+    payload.value = createElement('section', null, stamp('/blog', 'a'))
+    payload.status = 'fulfilled'
+    flightRouteCache.settleLayouts('/blog/a', '')
+
+    expect(flightRouteCache.isDeepestLayout('/', '/blog/a')).toBe(false)
+    expect(flightRouteCache.readLeaf('/blog/a', '')).toBe('a')
+    const refresh = reuse('/', errorBoundary('', reuse('/blog', 'b')))
+    expect(flightRouteCache.ingestSegment(refresh, '/blog/b', '')).toBe(true)
+    expect(flightRouteCache.readLeaf('/blog/b', '')).toBe('b')
   })
 
   it('parent chrome stays stable while nested leaf is deepest', () => {
@@ -46,9 +90,22 @@ describe('flightLayoutRouter / FlightDocument', () => {
     ['/shop/[[...categories]]', '/shop', false],
     ['/shop/[[...categories]]', '/shop/a/b', false],
     ['/shop/[[...categories]]', '/about', true],
-  ])('with a %s layout, the root layout is deepest for %s: %s', (layout, pathname, expected) => {
-    flightRouteCache.set(pathname, '', htmlDoc(stamp('/', stamp(layout, 'page'))))
-    expect(flightRouteCache.isDeepestLayout('/', pathname)).toBe(expected)
+    ['/(shop)/cart', '/cart', false],
+  ])(
+    'before %s pages are cached, the root layout is deepest for %s: %s',
+    (layout, pathname, expected) => {
+      flightRouteCache.set('/cached', '', htmlDoc(stamp('/', stamp(layout, 'page'))))
+      expect(flightRouteCache.isDeepestLayout('/', pathname)).toBe(expected)
+    },
+  )
+
+  it('matches a cached page to its route group layout', () => {
+    flightRouteCache.set('/about', '', htmlDoc(stamp('/', 'about')))
+    flightRouteCache.set('/login', '', htmlDoc(stamp('/', stamp('/(auth)', 'login'))))
+
+    expect(flightRouteCache.isDeepestLayout('/', '/login')).toBe(false)
+    expect(flightRouteCache.isDeepestLayout('/(auth)', '/login')).toBe(true)
+    expect(flightRouteCache.isDeepestLayout('/', '/about')).toBe(true)
   })
 
   it('first render keeps a dynamic layout from the server document', () => {

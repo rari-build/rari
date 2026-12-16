@@ -87,9 +87,29 @@
     return resolveTemplateExport(g['~rsc']?.modules?.[componentId])
   }
 
+  function clientReference(id: string): object {
+    return { $$typeof: Symbol.for('react.client.reference'), $$id: id, $$async: false }
+  }
+
+  function resolveClientReference(
+    filePath: string | undefined,
+    exportName = 'default',
+  ): object | null {
+    const id = `${filePath ?? ''}#${exportName}`
+    return g['~rari']?.clientReferenceManifest?.[id] == null ? null : clientReference(id)
+  }
+
+  function resolveRouteComponent(id: string, filePath: string | undefined): unknown {
+    const registered = resolveRegisteredComponent(id)
+    return typeof registered === 'function' ? registered : resolveClientReference(filePath)
+  }
+
   function resolveTemplateComponent(componentId: string, ssrModuleKey: string): unknown {
     const fromRsc = resolveRegisteredComponent(componentId)
     if (typeof fromRsc === 'function') return fromRsc
+
+    const fromClient = resolveClientReference(ssrModuleKey)
+    if (fromClient != null) return fromClient
 
     const ssrModules = g['~rari']?.ssrModules
     const fromSsr =
@@ -116,14 +136,19 @@
     if (reuse) {
       result = requireWrapLayoutReuse()(layout.path, child, expandDocument)
     } else {
-      const LayoutComponent = resolveRegisteredComponent(layout.componentId)
-      if (typeof LayoutComponent !== 'function') {
+      const LayoutComponent = resolveRouteComponent(layout.componentId, layout.filePath)
+      if (LayoutComponent == null) {
         throw new TypeError(`Layout component ${layout.componentId} not found`)
       }
 
       const stampedChild = requireStampLayoutPath()(layout.path, child)
       const layoutProps = { children: stampedChild, pathname }
       if (expandDocument) {
+        if (typeof LayoutComponent !== 'function') {
+          throw new TypeError(
+            `Root layout ${layout.filePath} cannot be a client component. Remove 'use client' and move the interactive parts into a child component.`,
+          )
+        }
         const invoked: unknown = Reflect.apply(LayoutComponent, undefined, [layoutProps])
         result = isThenable(invoked) ? await invoked : invoked
       } else {
@@ -150,11 +175,7 @@
   }
 
   function wrapErrorBoundary(child: unknown, errorComponentId: string): unknown {
-    const ErrorWrapper = {
-      $$typeof: Symbol.for('react.client.reference'),
-      $$id: 'virtual:error-boundary-wrapper.tsx#ErrorBoundaryWrapper',
-      $$async: false,
-    }
+    const ErrorWrapper = clientReference('virtual:error-boundary-wrapper.tsx#ErrorBoundaryWrapper')
     return requireCreateElement()(ErrorWrapper, { errorComponentId }, child)
   }
 
@@ -404,8 +425,8 @@
     label: 'Page' | 'Loading',
     filePath: string | undefined,
   ): unknown {
-    const Component = resolveRegisteredComponent(id)
-    if (typeof Component === 'function') return Component
+    const Component = resolveRouteComponent(id, filePath)
+    if (Component != null) return Component
     const hint = filePath != null && filePath !== '' ? ` in route ${filePath}` : ''
     throw new TypeError(`${label} component ${id} not found${hint}`)
   }
@@ -418,6 +439,25 @@
     return pageKey != null ? Object.assign({}, baseProps, { key: pageKey }) : baseProps
   }
 
+  function wrapNotFoundBoundary(page: unknown, options: CreatePageElementOptions): unknown {
+    const notFoundId = options.notFoundComponentId
+    if (notFoundId == null || notFoundId === '') return page
+
+    const NotFoundComponent = resolveRouteComponent(notFoundId, options.notFoundFilePath)
+    const NotFoundBoundary = resolveClientReference(
+      'virtual:error-boundary-wrapper.tsx',
+      'NotFoundBoundary',
+    )
+    if (NotFoundComponent == null || NotFoundBoundary == null) return page
+
+    const createElement = requireCreateElement()
+    return createElement(
+      NotFoundBoundary,
+      { key: options.pageKey, notFound: createElement(NotFoundComponent, {}) },
+      page,
+    )
+  }
+
   function createPageElement(options: CreatePageElementOptions): unknown {
     const createElement = requireCreateElement()
     const PageComponent = requireNamedComponent(
@@ -425,15 +465,18 @@
       'Page',
       options.routeFilePath,
     )
-    const pageProps = keyedPageProps(options)
+    const pageElement = wrapNotFoundBoundary(
+      createElement(PageComponent, keyedPageProps(options)),
+      options,
+    )
     const loadingId = options.loadingComponentId
     if (loadingId == null || loadingId === '') {
-      return createElement(PageComponent, pageProps)
+      return pageElement
     }
 
     const LoadingComponent = requireNamedComponent(loadingId, 'Loading', options.loadingFilePath)
     if (options.useSuspense !== true) {
-      return createElement(PageComponent, pageProps)
+      return pageElement
     }
 
     const react = g.React
@@ -441,11 +484,7 @@
     if (Suspense == null) {
       throw new TypeError('[rari] Suspense is not available')
     }
-    return createElement(
-      Suspense,
-      { fallback: createElement(LoadingComponent, {}) },
-      createElement(PageComponent, pageProps),
-    )
+    return createElement(Suspense, { fallback: createElement(LoadingComponent, {}) }, pageElement)
   }
 
   rari.createPageElement = createPageElement

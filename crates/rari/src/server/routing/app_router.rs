@@ -123,6 +123,7 @@ pub struct AppRouteMatch {
     pub loading: Option<LoadingEntry>,
     pub error: Option<ErrorEntry>,
     pub not_found: Option<NotFoundEntry>,
+    pub not_found_boundary: Option<NotFoundEntry>,
     pub templates: Vec<TemplateEntry>,
     pub pathname: String,
 }
@@ -166,6 +167,7 @@ impl AppRouter {
                     loading,
                     error,
                     not_found: None,
+                    not_found_boundary: self.find_not_found_for_route(route),
                     templates,
                     pathname: normalized_path,
                 });
@@ -203,6 +205,7 @@ impl AppRouter {
             loading,
             error,
             not_found: Some(not_found_entry),
+            not_found_boundary: None,
             templates,
             pathname: normalized_path,
         })

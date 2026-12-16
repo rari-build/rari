@@ -50,7 +50,7 @@ export function isSuspenseElement(element: ReactElement): boolean {
   return isRecord(type) && type.$$typeof === REACT_SUSPENSE_TYPE
 }
 
-function isErrorBoundaryWrapper(element: ReactElement): boolean {
+export function isErrorBoundaryWrapper(element: ReactElement): boolean {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   return isRecord(element.props) && 'errorComponentId' in (element.props as object)
 }

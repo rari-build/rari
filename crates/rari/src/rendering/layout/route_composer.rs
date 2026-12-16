@@ -169,7 +169,7 @@ impl RouteComposer {
                 json!({
                     "componentId": layout.component_id,
                     "isRoot": layout.is_root,
-                    "filePath": layout.file_path,
+                    "filePath": super::utils::normalize_route_component_path(&layout.file_path),
                     "path": layout.path,
                 })
             })
@@ -868,5 +868,98 @@ mod tests {
             .await
             .expect("createPageElement pageKey script should execute");
         assert_eq!(result, serde_json::Value::Bool(true));
+    }
+
+    #[tokio::test]
+    async fn test_create_page_element_wraps_page_in_not_found_boundary() {
+        use std::sync::Arc;
+
+        use crate::runtime::JsExecutionRuntime;
+
+        let runtime = Arc::new(JsExecutionRuntime::new(None));
+        runtime
+            .execute_script("route_composer.ts".to_string(), ROUTE_COMPOSER_SCRIPT.to_string())
+            .await
+            .expect("route composer should load");
+
+        let script = r"
+            globalThis.React = {
+              createElement(type, props, ...children) {
+                return { type, props, children };
+              },
+              Suspense: function Suspense() { return null; },
+            };
+            function Page() { return null; }
+            function Loading() { return null; }
+            function NotFound() { return null; }
+            globalThis['~rsc'] = {
+              modules: {
+                'page:test': { default: Page },
+                'loading:test': { default: Loading },
+                'not-found:test': { default: NotFound },
+              },
+            };
+            const pageInside = options =>
+              globalThis['~rari'].createPageElement({
+                pageComponentId: 'page:test',
+                pageKey: '/about:9',
+                loadingComponentId: 'loading:test',
+                notFoundComponentId: 'not-found:test',
+                useSuspense: true,
+                ...options,
+              });
+            const boundaryId = 'virtual:error-boundary-wrapper.tsx#NotFoundBoundary';
+
+            if (pageInside({}).children[0].type !== Page) {
+              throw new Error('a build without the boundary must still render the page');
+            }
+
+            globalThis['~rari'].clientReferenceManifest = {
+              [boundaryId]: {},
+              'src/app/client/page.tsx#default': {},
+              'src/app/client/loading.tsx#default': {},
+              'src/app/client/not-found.tsx#default': {},
+            };
+
+            const boundary = pageInside({}).children[0];
+            if (boundary.type.$$id !== boundaryId || boundary.props.key !== '/about:9') {
+              throw new Error('expected a keyed not-found boundary inside Suspense');
+            }
+            if (boundary.props.notFound.type !== NotFound || boundary.children[0].type !== Page) {
+              throw new Error('not-found boundary missing its fallback or page');
+            }
+
+            if (pageInside({ notFoundComponentId: 'missing' }).children[0].type !== Page) {
+              throw new Error('an unresolved not-found component must not break the page');
+            }
+
+            const client = pageInside({
+              pageComponentId: 'page:client',
+              routeFilePath: 'src/app/client/page.tsx',
+              loadingComponentId: 'loading:client',
+              loadingFilePath: 'src/app/client/loading.tsx',
+              notFoundComponentId: 'not-found:client',
+              notFoundFilePath: 'src/app/client/not-found.tsx',
+            });
+            const clientBoundary = client.children[0];
+            [
+              client.props.fallback.type.$$id,
+              clientBoundary.props.notFound.type.$$id,
+              clientBoundary.children[0].type.$$id,
+            ]
+            ";
+
+        let result = runtime
+            .execute_script("create_page_element_not_found".to_string(), script.to_string())
+            .await
+            .expect("createPageElement not-found script should execute");
+        assert_eq!(
+            result,
+            serde_json::json!([
+                "src/app/client/loading.tsx#default",
+                "src/app/client/not-found.tsx#default",
+                "src/app/client/page.tsx#default",
+            ])
+        );
     }
 }

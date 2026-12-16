@@ -10,7 +10,6 @@
   const LAYOUT_REUSE_ELEMENT = 'rari-layout-reuse'
   const LAYOUT_STAMP_ELEMENT = 'rari-layout-stamp'
   const LAYOUT_PATH_PROP = 'data-rari-layout-path'
-  const DISPLAY_CONTENTS = { display: 'contents' }
 
   function requireCreateElement(): (
     component: unknown,
@@ -43,7 +42,7 @@
     if (path === '' || alreadyStamped(child, path)) return child
     return requireCreateElement()(
       LAYOUT_STAMP_ELEMENT,
-      { [LAYOUT_PATH_PROP]: path, style: DISPLAY_CONTENTS },
+      { [LAYOUT_PATH_PROP]: path, style: { display: 'contents' } },
       child,
     )
   }

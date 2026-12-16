@@ -6,10 +6,12 @@ import {
   childList,
   elementChildren,
   isDocumentRoot,
+  isErrorBoundaryWrapper,
   isLayoutReuseMarker,
   LAYOUT_PATH_PROP,
   layoutPathOf,
   propsWithoutChildren,
+  unwrapFulfilledFlightNode,
 } from './react-helpers'
 import { buildFlightRouterState, segmentPathFromPathname } from './router-state'
 
@@ -21,6 +23,7 @@ export const LAYOUT_SLOT_ELEMENT = 'rari-layout-slot' as const
 interface CacheNode {
   rsc: ReactNode | null
   data: Map<string, ReactNode>
+  layoutPaths: Map<string, string>
   slots: Map<string, CacheNode> | null
 }
 
@@ -37,7 +40,7 @@ interface DocumentSnapshot {
 }
 
 function createCacheNode(): CacheNode {
-  return { rsc: null, data: new Map(), slots: null }
+  return { rsc: null, data: new Map(), layoutPaths: new Map(), slots: null }
 }
 
 function ensureChildSlot(parent: CacheNode, segment: string): CacheNode {
@@ -72,6 +75,7 @@ function evictSegmentPath(root: CacheNode, segmentPath: SegmentPath): void {
   if (segmentPath.length === 0) {
     root.rsc = null
     root.data.clear()
+    root.layoutPaths.clear()
     root.slots = null
     return
   }
@@ -133,9 +137,16 @@ function isChildLayoutPath(parent: string, child: string): boolean {
   return child.startsWith(`${parent}/`)
 }
 
+function isRouteGroupSegment(segment: string): boolean {
+  return segment.startsWith('(') && segment.endsWith(')')
+}
+
 function layoutPathMatchesPathname(layoutPath: string, pathname: string): boolean {
   const segments = segmentPathFromPathname(pathname)
-  for (const [index, layoutSegment] of segmentPathFromLayoutPath(layoutPath).entries()) {
+  const layoutSegments = segmentPathFromLayoutPath(layoutPath).filter(
+    segment => !isRouteGroupSegment(segment),
+  )
+  for (const [index, layoutSegment] of layoutSegments.entries()) {
     if (layoutSegment.startsWith('[[...')) return true
     if (index >= segments.length) return false
     if (layoutSegment.startsWith('[...')) return true
@@ -150,12 +161,13 @@ function collectLayoutPaths(node: ReactNode, out: string[]): void {
     for (const child of childList(node)) collectLayoutPaths(child, out)
     return
   }
-  if (!isValidElement(node)) return
+  const element = unwrapFulfilledFlightNode(node)
+  if (!isValidElement(element)) return
 
-  const path = layoutPathOf(node)
+  const path = layoutPathOf(element)
   if (path != null && !out.includes(path)) out.push(path)
 
-  for (const child of childList(elementChildren(node))) {
+  for (const child of childList(elementChildren(element))) {
     collectLayoutPaths(child, out)
   }
 }
@@ -169,24 +181,25 @@ function hollowNestedStamps(
   function walk(node: ReactNode): ReactNode {
     if (node == null || node === false || node === true) return node
     if (Array.isArray(node)) return childList(node).map(walk)
-    if (!isValidElement(node)) return node
+    const element = unwrapFulfilledFlightNode(node)
+    if (!isValidElement(element)) return node
 
-    const path = layoutPathOf(node)
+    const path = layoutPathOf(element)
     if (
       path != null &&
       path !== parentPath &&
       isChildLayoutPath(parentPath, path) &&
-      !isLayoutSlot(node)
+      !isLayoutSlot(element)
     ) {
-      nested.push({ path, content: elementChildren(node) })
-      return cloneWithChildren(node, layoutSlot(path))
+      nested.push({ path, content: elementChildren(element) })
+      return cloneWithChildren(element, layoutSlot(path))
     }
 
-    const kids = elementChildren(node)
+    const kids = elementChildren(element)
     if (kids == null) return node
     const nextKids = walk(kids)
     if (Object.is(nextKids, kids)) return node
-    return cloneWithChildren(node, nextKids)
+    return cloneWithChildren(element, nextKids)
   }
 
   return { chrome: walk(children), nested }
@@ -195,7 +208,8 @@ function hollowNestedStamps(
 function findStampOrSlot(root: ReactElement, layoutPath: string): ReactElement | null {
   if (layoutPathOf(root) === layoutPath) return root
 
-  for (const child of childList(elementChildren(root))) {
+  for (const node of childList(elementChildren(root))) {
+    const child = unwrapFulfilledFlightNode(node)
     if (!isValidElement(child)) continue
     const found = findStampOrSlot(child, layoutPath)
     if (found != null) return found
@@ -211,8 +225,8 @@ function findStampOrSlotInNode(node: ReactNode, layoutPath: string): ReactElemen
     }
     return null
   }
-  if (!isValidElement(node)) return null
-  return findStampOrSlot(node, layoutPath)
+  const element = unwrapFulfilledFlightNode(node)
+  return isValidElement(element) ? findStampOrSlot(element, layoutPath) : null
 }
 
 function layoutPathFromSegments(segments: SegmentPath): string {
@@ -232,19 +246,20 @@ function splitDocumentStamps(document: ReactElement): {
   function walk(node: ReactNode): ReactNode {
     if (node == null || node === false || node === true) return node
     if (Array.isArray(node)) return childList(node).map(walk)
-    if (!isValidElement(node)) return node
+    const element = unwrapFulfilledFlightNode(node)
+    if (!isValidElement(element)) return node
 
-    const path = layoutPathOf(node)
-    if (path != null && !isLayoutSlot(node) && !isLayoutReuseMarker(node)) {
-      entries.push({ path, content: elementChildren(node) })
-      return cloneWithChildren(node, layoutSlot(path))
+    const path = layoutPathOf(element)
+    if (path != null && !isLayoutSlot(element) && !isLayoutReuseMarker(element)) {
+      entries.push({ path, content: elementChildren(element) })
+      return cloneWithChildren(element, layoutSlot(path))
     }
 
-    const kids = elementChildren(node)
+    const kids = elementChildren(element)
     if (kids == null) return node
     const nextKids = walk(kids)
     if (Object.is(nextKids, kids)) return node
-    return cloneWithChildren(node, nextKids)
+    return cloneWithChildren(element, nextKids)
   }
 
   const shell = walk(document)
@@ -254,21 +269,40 @@ function splitDocumentStamps(document: ReactElement): {
   return { shell, entries }
 }
 
+interface ReusedErrorBoundary {
+  readonly layoutPath: string
+  readonly element: ReactElement
+}
+
+function errorBoundaryAroundReuseMarker(node: ReactNode): ReactElement | null {
+  if (!isValidElement(node) || !isErrorBoundaryWrapper(node)) return null
+  const child = elementChildren(node)
+  return isValidElement(child) && isLayoutReuseMarker(child) ? node : null
+}
+
 function unwrapReuseMarkers(refresh: ReactElement): {
   targetPath: string | null
   content: ReactNode
+  errorBoundary: ReusedErrorBoundary | null
 } {
   let content: ReactNode = refresh
   let targetPath: string | null = null
+  let errorBoundary: ReusedErrorBoundary | null = null
 
   while (isValidElement(content) && isLayoutReuseMarker(content)) {
     const path = layoutPathOf(content)
-    if (path == null) return { targetPath: null, content: refresh }
+    if (path == null) return { targetPath: null, content: refresh, errorBoundary: null }
     targetPath = path
     content = elementChildren(content)
+
+    const element = errorBoundaryAroundReuseMarker(content)
+    if (element != null) {
+      errorBoundary = { layoutPath: path, element }
+      content = elementChildren(element)
+    }
   }
 
-  return { targetPath, content }
+  return { targetPath, content, errorBoundary }
 }
 
 class FlightRouteCache {
@@ -344,21 +378,25 @@ class FlightRouteCache {
     location?: { readonly pathname: string; readonly search: string },
   ): ReactNode | null {
     const { pathname, search } = location ?? currentRouteLocation()
-    if (this.isDeepestLayout(layoutPath, pathname)) {
+    if (this.isDeepestLayout(layoutPath, pathname, search)) {
       return this.readLeaf(pathname, search)
     }
     return this.readChrome(layoutPath)
   }
 
-  isDeepestLayout(layoutPath: string, pathname: string): boolean {
+  isDeepestLayout(layoutPath: string, pathname: string, search = ''): boolean {
     const chrome = this.readChrome(layoutPath)
     if (chrome == null) return true
 
     const paths: string[] = []
     collectLayoutPaths(chrome, paths)
-    return !paths.some(
-      path => isChildLayoutPath(layoutPath, path) && layoutPathMatchesPathname(path, pathname),
-    )
+    const nestedPaths = paths.filter(path => isChildLayoutPath(layoutPath, path))
+    if (nestedPaths.length === 0) return true
+
+    const leaf = findNodeAtSegmentPath(this.root, segmentPathFromPathname(pathname))
+    const leafLayoutPath = leaf?.layoutPaths.get(search)
+    if (leafLayoutPath != null) return leafLayoutPath === layoutPath
+    return !nestedPaths.some(path => layoutPathMatchesPathname(path, pathname))
   }
 
   ingest(document: ReactElement, pathname: string, search: string): boolean {
@@ -385,7 +423,7 @@ class FlightRouteCache {
   ingestSegment(refresh: ReactNode, pathname: string, search: string): boolean {
     if (this.shell == null || !isValidElement(refresh)) return false
 
-    const { targetPath, content } = unwrapReuseMarkers(refresh)
+    const { targetPath, content, errorBoundary } = unwrapReuseMarkers(refresh)
 
     if (targetPath == null) {
       if (!isValidElement(content) || layoutPathOf(content) == null) return false
@@ -395,9 +433,30 @@ class FlightRouteCache {
     }
 
     if (!this.isAddressableLayoutPath(targetPath)) return false
+    if (errorBoundary != null) this.replaceErrorBoundary(errorBoundary)
     this.writeStampContent(targetPath, content, pathname, search)
     this.bump()
     return true
+  }
+
+  settleLayouts(pathname: string, search: string, layoutPath = '/'): void {
+    const chrome = this.readChrome(layoutPath)
+    if (chrome == null) return
+
+    const { nested } = hollowNestedStamps(chrome, layoutPath)
+    if (nested.some(({ content }) => !isValidElement(content) || !isLayoutSlot(content))) {
+      this.writeStampContent(layoutPath, chrome, pathname, search)
+    }
+    for (const { path } of nested) {
+      if (layoutPathMatchesPathname(path, pathname)) this.settleLayouts(pathname, search, path)
+    }
+  }
+
+  private replaceErrorBoundary({ layoutPath, element }: ReusedErrorBoundary): void {
+    const node = findNodeAtSegmentPath(this.root, segmentPathFromLayoutPath(layoutPath))
+    const current = node?.rsc
+    if (node == null || !isValidElement(current) || !isErrorBoundaryWrapper(current)) return
+    node.rsc = cloneWithChildren(element, elementChildren(current))
   }
 
   private ingestStampTree(content: ReactElement, pathname: string, search: string): boolean {
@@ -442,6 +501,7 @@ class FlightRouteCache {
     if (nested.length === 0) {
       const leaf = getNodeAtSegmentPath(this.root, segmentPathFromPathname(pathname))
       leaf.data.set(search, content)
+      leaf.layoutPaths.set(search, layoutPath === '' ? '/' : layoutPath)
       return
     }
 
@@ -500,6 +560,7 @@ class FlightRouteCache {
     const node = findNodeAtSegmentPath(this.root, segmentPath)
     if (node == null) return
     node.data.delete(search)
+    node.layoutPaths.delete(search)
     node.rsc = null
     node.slots = null
     if (nodeIsEmpty(node)) evictSegmentPath(this.root, segmentPath)
@@ -511,6 +572,7 @@ class FlightRouteCache {
     const node = findNodeAtSegmentPath(this.root, segmentPath)
     if (node == null) return
     node.data.delete(search)
+    node.layoutPaths.delete(search)
     if (nodeIsEmpty(node)) evictSegmentPath(this.root, segmentPath)
     this.bump()
   }

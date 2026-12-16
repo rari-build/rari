@@ -10,6 +10,7 @@ use tokio::{
 use uuid::Uuid;
 
 use super::{
+    layout_reuse::layout_segment_path,
     route_exports,
     types::{ChunkedContentType, LayoutRenderContext, PageMetadata, RenderResult},
     utils,
@@ -1683,68 +1684,52 @@ impl LayoutRenderer {
             ))
         })?;
 
-        let page_component_id = if let Some(ref not_found) = route_match.not_found {
-            utils::create_component_id(&not_found.file_path)
-        } else {
-            utils::create_component_id(&route_match.route.file_path)
-        };
-
         let template_key: Value =
             serde_json::from_str(&utils::template_key_json(context)).unwrap_or(Value::Null);
 
-        let page_render_script = if route_match.not_found.is_some() {
-            let page_component_id_json =
-                serde_json::to_string(&page_component_id).unwrap_or_else(|_| "\"\"".to_string());
-            format!(
-                r"
+        let page_file_path = route_match
+            .not_found
+            .as_ref()
+            .map_or(&route_match.route.file_path, |not_found| &not_found.file_path);
+
+        let mut page_options = serde_json::json!({
+            "pageComponentId": utils::create_component_id(page_file_path),
+            "routeFilePath": utils::normalize_route_component_path(page_file_path),
+        });
+
+        if route_match.not_found.is_none()
+            && let Some(loading_id) = loading_component_id
+        {
+            page_options["loadingComponentId"] = loading_id.into();
+            page_options["useSuspense"] = use_suspense.into();
+            if let Some(loading) = &route_match.loading {
+                page_options["loadingFilePath"] =
+                    utils::normalize_route_component_path(&loading.file_path).into();
+            }
+        }
+
+        if route_match.not_found.is_none()
+            && let Some(boundary) = &route_match.not_found_boundary
+        {
+            page_options["notFoundComponentId"] =
+                utils::create_component_id(&boundary.file_path).into();
+            page_options["notFoundFilePath"] =
+                utils::normalize_route_component_path(&boundary.file_path).into();
+        }
+
+        let page_props_js =
+            if route_match.not_found.is_some() { "{}" } else { "__rariRoute.pageProps" };
+
+        let page_render_script = format!(
+            r"
                 const pageElement = globalThis['~rari'].createPageElement({{
-                    pageComponentId: {page_component_id_json},
-                    pageProps: {{}},
+                    ...{page_options},
+                    pageProps: {page_props_js},
                     pageKey: __rariRoute.templateKey,
                 }});
                 timings.pageRender = performance.now() - startPageRender;
                 "
-            )
-        } else if let Some(loading_id) = loading_component_id {
-            let loading_file_path =
-                route_match.loading.as_ref().map(|l| l.file_path.as_str()).unwrap_or("");
-            let page_component_id_json =
-                serde_json::to_string(&page_component_id).unwrap_or_else(|_| "\"\"".to_string());
-            let loading_id_json =
-                serde_json::to_string(&loading_id).unwrap_or_else(|_| "\"\"".to_string());
-            let route_file_json = serde_json::to_string(&route_match.route.file_path)
-                .unwrap_or_else(|_| "\"\"".to_string());
-            let loading_file_json =
-                serde_json::to_string(loading_file_path).unwrap_or_else(|_| "\"\"".to_string());
-            let use_suspense_js = if use_suspense { "true" } else { "false" };
-            format!(
-                r"
-                const pageElement = globalThis['~rari'].createPageElement({{
-                    pageComponentId: {page_component_id_json},
-                    pageProps: __rariRoute.pageProps,
-                    pageKey: __rariRoute.templateKey,
-                    loadingComponentId: {loading_id_json},
-                    useSuspense: {use_suspense_js},
-                    routeFilePath: {route_file_json},
-                    loadingFilePath: {loading_file_json},
-                }});
-                timings.pageRender = performance.now() - startPageRender;
-                "
-            )
-        } else {
-            let page_component_id_json =
-                serde_json::to_string(&page_component_id).unwrap_or_else(|_| "\"\"".to_string());
-            format!(
-                r"
-                const pageElement = globalThis['~rari'].createPageElement({{
-                    pageComponentId: {page_component_id_json},
-                    pageProps: __rariRoute.pageProps,
-                    pageKey: __rariRoute.templateKey,
-                }});
-                timings.pageRender = performance.now() - startPageRender;
-                "
-            )
-        };
+        );
         let action_post_url =
             utils::format_action_post_url(&context.pathname, &context.search_params);
 
@@ -1755,7 +1740,7 @@ impl LayoutRenderer {
                 component_id: utils::create_component_id(&layout.file_path),
                 is_root: layout.is_root,
                 file_path: layout.file_path.clone(),
-                path: layout.path.clone(),
+                path: layout_segment_path(&layout.file_path),
             })
             .collect();
 

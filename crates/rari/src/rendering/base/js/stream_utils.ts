@@ -113,6 +113,24 @@ function rariCreateChunkPipe(onCancel: (reason: unknown) => void): {
   }
 }
 
+function rariIsNotFoundError(error: unknown): boolean {
+  if (error == null || typeof error !== 'object') return false
+  const digest: unknown = Reflect.get(error, 'digest')
+  if (digest === 'RARI_NOT_FOUND') return true
+  const message: unknown = Reflect.get(error, 'message')
+  return message === 'RARI_NOT_FOUND'
+}
+
+function rariCreateNotFoundError(): Error {
+  return Object.assign(new Error('RARI_NOT_FOUND'), { digest: 'RARI_NOT_FOUND' })
+}
+
+function rariErrorDigest(error: unknown): string | undefined {
+  if (error == null || typeof error !== 'object') return undefined
+  const digest: unknown = Reflect.get(error, 'digest')
+  return typeof digest === 'string' ? digest : undefined
+}
+
 function rariRenderFlightChunks(
   element: unknown,
   bundlerConfig: unknown,
@@ -125,7 +143,13 @@ function rariRenderFlightChunks(
   const { destination, source } = rariCreateChunkPipe(reason => {
     abort(reason)
   })
-  const rendering = server.renderToPipeableStream(element, bundlerConfig, options)
+  const rendering = server.renderToPipeableStream(element, bundlerConfig, {
+    ...options,
+    onError(error: unknown) {
+      options.onError?.(error)
+      return rariErrorDigest(error)
+    },
+  })
   abort = rendering.abort
   rendering.pipe(destination)
   return source

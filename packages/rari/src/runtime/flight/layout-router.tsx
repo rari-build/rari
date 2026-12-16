@@ -67,7 +67,7 @@ export function renderFlightLayoutRouter(
   if (snapshot == null) return null
   if (isValidElement(snapshot) && isLayoutSlot(snapshot)) return null
 
-  if (flightRouteCache.isDeepestLayout(layoutPath, pathname)) {
+  if (flightRouteCache.isDeepestLayout(layoutPath, pathname, search)) {
     if (isPendingLoadingLeaf(pathname, search, pendingLoading)) {
       const { fallback } = unwrapLoadingSuspense(snapshot)
       if (fallback != null) return fallback

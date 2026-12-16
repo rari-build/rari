@@ -89,6 +89,7 @@ mod tests {
             loading: None,
             error: None,
             not_found: None,
+            not_found_boundary: None,
             templates: vec![],
             pathname: "/test".to_string(),
         };
@@ -116,6 +117,7 @@ mod tests {
             loading: None,
             error: None,
             not_found: None,
+            not_found_boundary: None,
             templates: vec![],
             pathname: "/test".to_string(),
         };
@@ -140,8 +142,8 @@ mod tests {
         .unwrap();
 
         assert!(script.contains("createPageElement"));
-        assert!(script.contains("useSuspense: true"));
-        assert!(script.contains("loadingComponentId:"));
+        assert!(script.contains(r#""useSuspense":true"#));
+        assert!(script.contains(r#""loadingComponentId":"#));
         assert!(script.contains("pageKey: __rariRoute.templateKey"));
         assert!(script.contains("\"templateKey\":\"/test\""));
         assert!(!script.contains("AsyncFunction"));
@@ -174,6 +176,7 @@ mod tests {
             loading: None,
             error: None,
             not_found: None,
+            not_found_boundary: None,
             templates: vec![],
             pathname: "/test".to_string(),
         };
@@ -198,8 +201,8 @@ mod tests {
         .unwrap();
 
         assert!(script.contains("createPageElement"));
-        assert!(script.contains("useSuspense: false"));
-        assert!(script.contains("loadingComponentId:"));
+        assert!(script.contains(r#""useSuspense":false"#));
+        assert!(script.contains(r#""loadingComponentId":"#));
         assert!(!script.contains("AsyncFunction"));
         assert!(!script.contains("React.ViewTransition"));
     }
@@ -232,6 +235,7 @@ mod tests {
             loading: None,
             error: None,
             not_found: None,
+            not_found_boundary: None,
             templates: vec![],
             pathname: "/test".to_string(),
         };
@@ -274,6 +278,7 @@ mod tests {
             loading: None,
             error: None,
             not_found: None,
+            not_found_boundary: None,
             templates: vec![],
             pathname: "/test".to_string(),
         };
@@ -321,6 +326,7 @@ mod tests {
             loading: None,
             error: None,
             not_found: None,
+            not_found_boundary: None,
             templates: vec![],
             pathname: "/test".to_string(),
         };
@@ -352,13 +358,13 @@ mod tests {
         )
         .unwrap();
 
-        assert!(script_ssr.contains("useSuspense: true"));
+        assert!(script_ssr.contains(r#""useSuspense":true"#));
         assert!(!script_ssr.contains("AsyncFunction"));
         assert!(!script_ssr.contains("React.ViewTransition"));
         assert!(script_ssr.contains("const pageElement = "));
         assert!(script_ssr.contains("createPageElement"));
 
-        assert!(script_rsc.contains("useSuspense: false"));
+        assert!(script_rsc.contains(r#""useSuspense":false"#));
         assert!(!script_rsc.contains("AsyncFunction"));
         assert!(!script_rsc.contains("React.ViewTransition"));
         assert!(script_rsc.contains("const pageElement = "));
@@ -383,6 +389,7 @@ mod tests {
             loading: None,
             error: None,
             not_found: None,
+            not_found_boundary: None,
             templates: vec![],
             pathname: "/test".to_string(),
         };
@@ -434,6 +441,7 @@ mod tests {
             loading: None,
             error: None,
             not_found: None,
+            not_found_boundary: None,
             templates: vec![],
             pathname: "/test".to_string(),
         };
@@ -457,8 +465,8 @@ mod tests {
 
         assert!(script_ssr.contains("createPageElement"));
         assert!(script_rsc.contains("createPageElement"));
-        assert!(script_ssr.contains("pageComponentId:"));
-        assert!(script_rsc.contains("pageComponentId:"));
+        assert!(script_ssr.contains(r#""pageComponentId":"#));
+        assert!(script_rsc.contains(r#""pageComponentId":"#));
         assert!(script_ssr.contains("pageKey:"));
         assert!(script_rsc.contains("pageKey:"));
     }
@@ -481,6 +489,7 @@ mod tests {
             loading: None,
             error: None,
             not_found: None,
+            not_found_boundary: None,
             templates: vec![],
             pathname: "/about".to_string(),
         };
@@ -522,6 +531,7 @@ mod tests {
             loading: None,
             error: None,
             not_found: None,
+            not_found_boundary: None,
             templates: vec![],
             pathname: "/posts/1".to_string(),
         };

@@ -235,6 +235,8 @@ interface GlobalThis {
         readonly useSuspense?: boolean
         readonly routeFilePath?: string
         readonly loadingFilePath?: string
+        readonly notFoundComponentId?: string | null
+        readonly notFoundFilePath?: string
       }>,
     ) => unknown
     wrapLayoutReuse?: (path: string, child: unknown, expandDocument: boolean) => unknown
