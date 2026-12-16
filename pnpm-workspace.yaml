@@ -84,7 +84,7 @@ catalogs:
     '@sentry/react': ^11.27.0
   rari:
     '@rari/font': ^0.18.1
-    '@rari/use-cache': ^0.18.1
+    '@rari/use-cache': ^0.18.2
     rari: ^0.18.1
   react:
     '@types/react': ^19.3.3
