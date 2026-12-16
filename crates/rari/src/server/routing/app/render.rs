@@ -32,10 +32,7 @@ use crate::{
         ServerState,
         compression::{CompressionEncoding, compress_stream},
         config::Config,
-        document::{
-            metadata::parse_page_metadata, pretty_html::pretty_print_html,
-            utils::inject_assets_into_html,
-        },
+        document::{metadata::parse_page_metadata, utils::inject_assets_into_html},
         error_response,
         host::utils::http::merge_vary_with_accept,
         image::schedule_image_prewarm,
@@ -47,11 +44,6 @@ use crate::{
     },
     utils::path_to_file_url,
 };
-
-pub fn wrap_html_with_metadata(html_content: String, state: &ServerState) -> String {
-    schedule_image_prewarm(state, &html_content);
-    if state.config.is_development() { pretty_print_html(&html_content) } else { html_content }
-}
 
 pub fn should_use_streaming(route_match: &AppRouteMatch, config: &Config) -> bool {
     if route_match.not_found.is_some() {
@@ -781,9 +773,8 @@ pub async fn render_synchronous(
 
     match render_result {
         RenderResult::Static(html_content) => {
-            let html_with_assets = inject_assets_into_html(html_content, &state.config).await;
-
-            let final_html = wrap_html_with_metadata(html_with_assets, &state);
+            let final_html = inject_assets_into_html(html_content, &state.config).await;
+            schedule_image_prewarm(&state, &final_html);
 
             let status_code = if is_not_found { StatusCode::NOT_FOUND } else { StatusCode::OK };
             let cache_control = state.config.get_cache_control_for_route(&context.pathname);
@@ -919,9 +910,8 @@ pub async fn render_streaming_with_layout(
         RenderResult::Static(html) => {
             use crate::server::compression::compress_body;
 
-            let html_with_assets = inject_assets_into_html(html, &state.config).await;
-
-            let final_html = wrap_html_with_metadata(html_with_assets, &state);
+            let final_html = inject_assets_into_html(html, &state.config).await;
+            schedule_image_prewarm(&state, &final_html);
 
             let status_code = if is_not_found { StatusCode::NOT_FOUND } else { StatusCode::OK };
             let cache_control = state.config.get_cache_control_for_route(&context.pathname);
@@ -1003,13 +993,7 @@ pub async fn render_fallback_html(
             .unwrap_or_default()
     };
 
-    let mut html_shell = emergency_fallback_shell(&client_head);
-
-    if state.config.is_development() {
-        html_shell = pretty_print_html(&html_shell);
-    }
-
-    let body = Bytes::from(html_shell);
+    let body = Bytes::from(emergency_fallback_shell(&client_head));
     if state.config.is_production() {
         state.html_cache.set_if_generation(body.clone(), cache_generation);
     }

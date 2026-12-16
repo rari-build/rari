@@ -6,9 +6,9 @@ import { fileURLToPath } from 'node:url'
 import { isRecord } from '@rari/shared/utils/type-guards'
 import { describe, expect, it } from 'vite-plus/test'
 
-const require = createRequire(import.meta.url)
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(TEST_DIR, '../../..')
+const require = createRequire(path.join(REPO_ROOT, 'tools/bundle-react-esm/package.json'))
 const VENDOR_DIR = path.join(REPO_ROOT, 'crates/rari/src/runtime/ext/rari/react/vendor')
 const MANIFEST_PATH = path.join(VENDOR_DIR, 'versions.json')
 

@@ -82,7 +82,7 @@ describe('soft-nav hollow-shell paint', () => {
     expect(flightRouteCache.readLeaf('/about', '')).toEqual(page('about'))
   })
 
-  it('after soft-nav, FlightLayoutRouter at / paints the new leaf in a stable Suspense', () => {
+  it('after soft-nav, FlightLayoutRouter at / paints the new leaf', () => {
     const home = playgroundDoc(page('home'))
     flightRouteCache.set('/', '', home)
 
@@ -100,14 +100,10 @@ describe('soft-nav hollow-shell paint', () => {
       pathname: '/about',
       search: '',
     })
-    expect(isValidElement(rendered)).toBe(true)
-    if (!isValidElement(rendered)) return
-    expect(rendered.type).toBe(Suspense)
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    expect((rendered.props as { children?: unknown }).children).toEqual(page('about'))
+    expect(rendered).toEqual(page('about'))
   })
 
-  it('keeps a stable Suspense when soft-nav swaps a bare page for a loading boundary', () => {
+  it('leaves the loading boundary where the server put it', () => {
     const home = playgroundDoc(page('home'))
     flightRouteCache.set('/', '', home)
 
@@ -135,14 +131,19 @@ describe('soft-nav hollow-shell paint', () => {
       pathname: '/server-data',
       search: '',
     })
-    expect(isValidElement(fromHome) && fromHome.type === Suspense).toBe(true)
+    expect(fromHome).toEqual(page('home'))
     expect(isValidElement(toServerData) && toServerData.type === Suspense).toBe(true)
-    if (!isValidElement(fromHome) || !isValidElement(toServerData)) return
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    expect((fromHome.props as { children?: unknown }).children).toEqual(page('home'))
+    if (!isValidElement(toServerData)) return
     expect(suspenseFallbackChildren(toServerData)).toBe('loading')
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     expect((toServerData.props as { children?: unknown }).children).toEqual(page('server-data'))
+  })
+
+  it("keeps a page's own Suspense boundary when it has no fallback", () => {
+    const leaf = createElement(Suspense, null, page('client-only'))
+    flightRouteCache.set('/', '', playgroundDoc(leaf))
+
+    expect(renderFlightLayoutRouter({ layoutPath: '/', pathname: '/', search: '' })).toEqual(leaf)
   })
 
   it('detects loading.tsx through layout-reuse + ErrorBoundary (soft-nav flight shape)', async () => {
@@ -214,7 +215,7 @@ describe('soft-nav hollow-shell paint', () => {
     expect(flightRouteCache.readLeaf('/server-data', '')).toEqual(page('server-data'))
   })
 
-  it('hoists loading Suspense through ErrorBoundaryWrapper (composeRoute leaf shape)', () => {
+  it('keeps the loading boundary inside ErrorBoundaryWrapper, and shows its fallback while pending', () => {
     const home = playgroundDoc(page('home'))
     flightRouteCache.set('/', '', home)
 
@@ -248,16 +249,14 @@ describe('soft-nav hollow-shell paint', () => {
       pathname: '/server-data',
       search: '',
     })
-    expect(isValidElement(toServerData) && toServerData.type === Suspense).toBe(true)
-    if (!isValidElement(toServerData)) return
-    expect(suspenseFallbackChildren(toServerData)).toBe('loading')
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    const content = (toServerData.props as { children?: ReactElement }).children
-    expect(isValidElement(content) && content.type === ErrorBoundaryWrapper).toBe(true)
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    expect((content as ReactElement<{ children?: unknown }>).props.children).toEqual(
-      page('server-data'),
+    expect(toServerData).toEqual(loadingLeaf)
+
+    const whilePending = renderFlightLayoutRouter(
+      { layoutPath: '/', pathname: '/server-data', search: '' },
+      undefined,
+      { pathname: '/server-data', search: '' },
     )
+    expect(whilePending).toEqual(createElement('div', null, 'loading'))
   })
 
   it('marks maySuspend only when a thenable remains, not a resolved Suspense', async () => {

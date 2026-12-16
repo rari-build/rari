@@ -1,5 +1,6 @@
 import type { ReactElement, ReactNode } from 'react'
 import {
+  containsLayoutSlot,
   flightRouteCache,
   isLayoutSlot,
   segmentPathFromLayoutPath,
@@ -44,7 +45,8 @@ describe('flightRouteCache (chrome / slot split)', () => {
     const chrome = flightRouteCache.readChrome('/')
     expect(isValidElement(chrome)).toBe(true)
     if (!isValidElement(chrome)) return
-    expect(isLayoutSlot(chrome)).toBe(true)
+    expect(isLayoutSlot(chrome)).toBe(false)
+    expect(containsLayoutSlot(chrome)).toBe(true)
   })
 
   it('keeps parent chrome identity across leaf-only ingestSegment', () => {

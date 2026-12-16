@@ -474,13 +474,10 @@ impl ResponseCache {
     }
 
     pub fn generate_etag(content: &[u8]) -> String {
-        use std::{
-            collections::hash_map::DefaultHasher,
-            hash::{Hash, Hasher},
-        };
+        use std::hash::Hasher;
 
-        let mut hasher = DefaultHasher::new();
-        content.hash(&mut hasher);
+        let mut hasher = rustc_hash::FxHasher::default();
+        hasher.write(content);
         let hash = hasher.finish();
 
         format!("W/\"{hash:x}\"")

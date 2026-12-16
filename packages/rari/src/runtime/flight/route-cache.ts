@@ -167,7 +167,7 @@ function hollowNestedStamps(
       !isLayoutSlot(node)
     ) {
       nested.push({ path, content: elementChildren(node) })
-      return layoutSlot(path)
+      return cloneWithChildren(node, layoutSlot(path))
     }
 
     const kids = elementChildren(node)

@@ -22,7 +22,7 @@ use super::{
     render::{
         collect_page_metadata, mark_route_not_found_if_signaled, render_chunked_response,
         render_fallback_html, render_rsc_navigation_streaming, render_with_fallback,
-        resolve_not_found_entry, should_use_streaming, wrap_html_with_metadata,
+        resolve_not_found_entry, should_use_streaming,
     },
 };
 use crate::{
@@ -53,6 +53,7 @@ use crate::{
                 path_validation::validate_safe_path,
             },
         },
+        image::schedule_image_prewarm,
         middleware::request_context::RequestContext,
     },
 };
@@ -750,10 +751,8 @@ pub async fn handle_app_route(
 
             let (final_html, etag) = match render_result {
                 RenderResult::Static(html_content) => {
-                    let html_with_assets =
-                        inject_assets_into_html(html_content, &state.config).await;
-
-                    let final_html = wrap_html_with_metadata(html_with_assets, &state);
+                    let final_html = inject_assets_into_html(html_content, &state.config).await;
+                    schedule_image_prewarm(&state, &final_html);
 
                     let etag = response::ResponseCache::generate_etag(final_html.as_bytes());
 
@@ -765,7 +764,7 @@ pub async fn handle_app_route(
                     closing,
                     mut chunks,
                 } => {
-                    let html = match drain_chunked_stream(shell, closing, &mut chunks).await {
+                    let final_html = match drain_chunked_stream(shell, closing, &mut chunks).await {
                         Ok(html) => html,
                         Err(error) => {
                             tracing::error!(
@@ -775,7 +774,7 @@ pub async fn handle_app_route(
                                 .await;
                         }
                     };
-                    let final_html = wrap_html_with_metadata(html, &state);
+                    schedule_image_prewarm(&state, &final_html);
                     let etag = response::ResponseCache::generate_etag(final_html.as_bytes());
                     (final_html, etag)
                 }

@@ -122,12 +122,6 @@ export function isComponentType(value: unknown): value is ComponentType<any> {
   )
 }
 
-export function isFlightImportTuple(
-  value: unknown,
-): value is [string, unknown, string | undefined, ...unknown[]] {
-  return Array.isArray(value) && typeof value[0] === 'string'
-}
-
 export function isClientReferenceType(type: unknown): boolean {
   return isRecord(type) && type.$$typeof === Symbol.for('react.client.reference')
 }

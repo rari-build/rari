@@ -705,22 +705,34 @@ impl JsRuntimePool {
             .filter(|&idx| idx < self.runtimes.len() && self.is_healthy(idx))
     }
 
+    fn claim_idle_slot(&self) -> Option<usize> {
+        self.stream_load.iter().enumerate().find_map(|(idx, load)| {
+            let claimed = self.is_healthy(idx)
+                && load.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire).is_ok();
+            claimed.then_some(idx)
+        })
+    }
+
     /// Sticky streaming pick that increments soft load until the guard drops.
     pub async fn pick_runtime_for_streaming(
         &self,
     ) -> Result<(PooledRuntime, StreamingSlotGuard), RariError> {
+        fn unavailable() -> RariError {
+            RariError::js_runtime("No healthy JS runtime available in pool".to_string())
+        }
+
         self.probe_and_heal().await;
-        let idx = self.pick_least_busy().ok_or_else(|| {
-            RariError::js_runtime("No healthy JS runtime available in pool".to_string())
-        })?;
-        let runtime = self.runtime_at(idx).ok_or_else(|| {
-            RariError::js_runtime("No healthy JS runtime available in pool".to_string())
-        })?;
-        let load = self.stream_load.get(idx).cloned().ok_or_else(|| {
-            RariError::js_runtime("No healthy JS runtime available in pool".to_string())
-        })?;
-        load.fetch_add(1, Ordering::AcqRel);
-        Ok((PooledRuntime::new(idx, runtime, self.timeout_ms), StreamingSlotGuard { load }))
+        let idx = if let Some(idx) = self.claim_idle_slot() {
+            idx
+        } else {
+            let idx = self.pick_least_busy().ok_or_else(unavailable)?;
+            self.stream_load.get(idx).ok_or_else(unavailable)?.fetch_add(1, Ordering::AcqRel);
+            idx
+        };
+        let load = self.stream_load.get(idx).cloned().ok_or_else(unavailable)?;
+        let guard = StreamingSlotGuard { load };
+        let runtime = self.runtime_at(idx).ok_or_else(unavailable)?;
+        Ok((PooledRuntime::new(idx, runtime, self.timeout_ms), guard))
     }
 
     pub async fn execute_script_in_request(
