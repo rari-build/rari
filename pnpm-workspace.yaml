@@ -11,13 +11,13 @@ minimumReleaseAgeExclude:
   - '@rari/use-cache-win32-arm64@0.18.2'
   - '@rari/use-cache-win32-x64@0.18.2'
   - '@rari/use-cache@0.18.2'
-  - rari-darwin-arm64@0.18.1 || 0.18.2
-  - rari-darwin-x64@0.18.1 || 0.18.2
-  - rari-linux-arm64@0.18.1 || 0.18.2
-  - rari-linux-x64@0.18.1 || 0.18.2
-  - rari-win32-arm64@0.18.1 || 0.18.2
-  - rari-win32-x64@0.18.1 || 0.18.2
-  - rari@0.18.1
+  - rari-darwin-arm64@0.18.2
+  - rari-darwin-x64@0.18.2
+  - rari-linux-arm64@0.18.2
+  - rari-linux-x64@0.18.2
+  - rari-win32-arm64@0.18.2
+  - rari-win32-x64@0.18.2
+  - rari@0.18.2
 
 shellEmulator: true
 
@@ -85,7 +85,7 @@ catalogs:
   rari:
     '@rari/font': ^0.18.2
     '@rari/use-cache': ^0.18.2
-    rari: ^0.18.1
+    rari: ^0.18.2
   react:
     '@types/react': ^19.3.3
     '@types/react-dom': ^19.3.0
