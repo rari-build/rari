@@ -58,7 +58,7 @@ describe('rari dev server', () => {
     const second = createDevServer()
     const urls = await Promise.all([run(first, LISTEN_AND_REPORT), run(second, LISTEN_AND_REPORT)])
 
-    expect(urls[0]).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
+    for (const url of urls) expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
     expect(urls[1]).not.toBe(urls[0])
     expect([first.url, second.url]).toEqual(urls)
   })
@@ -104,6 +104,21 @@ describe('rari dev server', () => {
     const server = createDevServer()
     server.close()
     expect(await run(server, LISTEN_AND_REPORT)).toBeNull()
+  })
+
+  it('does not block later servers when closed as its program fails to start', async () => {
+    const failing = createDevServer()
+    const closeRightAfterSpawn = {
+      get env() {
+        queueMicrotask(() => {
+          failing.close()
+        })
+        return process.env
+      },
+    }
+    expect(await failing.start('/missing/rari', [], closeRightAfterSpawn)).toBeNull()
+
+    expect(await run(createDevServer(), LISTEN_AND_REPORT)).not.toBeNull()
   })
 
   it('looks up the address by Vite config', async () => {

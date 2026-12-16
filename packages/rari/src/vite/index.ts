@@ -2249,13 +2249,19 @@ ${clientTransformedCode}`
         }
 
         const serverPort = getRequestedServerPort() ?? 0
-        const mode = process.env.NODE_ENV === 'production' ? 'production' : 'development'
 
         const origin = options.origin?.trim().replace(/\/+$/, '')
         const envOrigin = process.env.RARI_ORIGIN?.trim().replace(/\/+$/, '')
         const layoutCssHrefs = collectLayoutCssDevHrefs(projectRoot, resolvedAlias)
 
-        const args = ['--mode', mode, '--port', serverPort.toString(), '--host', '127.0.0.1']
+        const args = [
+          '--mode',
+          'development',
+          '--port',
+          serverPort.toString(),
+          '--host',
+          '127.0.0.1',
+        ]
 
         const serverUrl = await rariServer.start(binaryPath, args, {
           cwd: projectRoot,
