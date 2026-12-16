@@ -21,7 +21,7 @@ use super::cache::rsc_vary_header;
 use crate::{
     error::RariError,
     rendering::{
-        html_shell::RscHtmlRenderer,
+        html_shell::HtmlShell,
         layout::{
             ChunkedContentType, LayoutRenderContext, LayoutRenderer, OpenGraphImage,
             OpenGraphImageDescriptor, OpenGraphMetadata, PageMetadata, RenderResult,
@@ -378,14 +378,14 @@ pub async fn render_rsc_navigation_streaming(
 
     match render_result {
         RenderResult::Chunked {
-            content_type: ChunkedContentType::RscFlight,
+            content_type: ChunkedContentType::Flight,
             shell,
             closing,
             chunks,
         } => Ok(render_chunked_response(
             &state,
             &context,
-            ChunkedContentType::RscFlight,
+            ChunkedContentType::Flight,
             shell,
             closing,
             chunks,
@@ -398,10 +398,10 @@ pub async fn render_rsc_navigation_streaming(
                 "HTML chunked render not supported in RSC-only mode",
             )))
         }
-        RenderResult::Static(rsc_flight_protocol) => {
+        RenderResult::Static(flight_protocol) => {
             let status_code = if is_not_found { StatusCode::NOT_FOUND } else { StatusCode::OK };
 
-            let sorted_flight_protocol = sort_flight_protocol(&rsc_flight_protocol);
+            let sorted_flight_protocol = sort_flight_protocol(&flight_protocol);
 
             let final_payload = if sorted_flight_protocol.ends_with('\n') {
                 sorted_flight_protocol
@@ -592,7 +592,7 @@ pub(super) fn render_chunked_response(
                     yield Ok(closing);
                 }
             }
-            ChunkedContentType::RscFlight => {
+            ChunkedContentType::Flight => {
                 loop {
                     match time::timeout(stall_timeout, chunks.recv()).await {
                         Ok(Some(Ok(chunk_bytes))) => {
@@ -628,12 +628,12 @@ pub(super) fn render_chunked_response(
     let encoding = match content_type {
         // Prefer identity for streaming HTML so compressor setup does not delay the shell.
         ChunkedContentType::Html => CompressionEncoding::Identity,
-        ChunkedContentType::RscFlight => CompressionEncoding::from_accept_encoding(accept_encoding),
+        ChunkedContentType::Flight => CompressionEncoding::from_accept_encoding(accept_encoding),
     };
     let compressed_stream = compress_stream(byte_stream, encoding);
     let cookie_header = layout_cookie_header(context);
     let vary = match content_type {
-        ChunkedContentType::RscFlight => {
+        ChunkedContentType::Flight => {
             let router_state_sensitive =
                 context.template_navigation_id.is_some() || !context.reuse_layout_paths.is_empty();
             rsc_vary_header(cookie_header, router_state_sensitive)
@@ -667,7 +667,7 @@ pub(super) fn render_chunked_response(
         ChunkedContentType::Html => {
             response_builder = response_builder.header("content-type", "text/html; charset=utf-8");
         }
-        ChunkedContentType::RscFlight => {
+        ChunkedContentType::Flight => {
             response_builder = response_builder.header("content-type", "text/x-component");
 
             if let Some(ref metadata) = context.metadata
@@ -821,7 +821,7 @@ pub async fn render_synchronous(
                 .body(Body::from(html_content))
                 .expect("Valid response"))
         }
-        RenderResult::Chunked { content_type: ChunkedContentType::RscFlight, .. } => {
+        RenderResult::Chunked { content_type: ChunkedContentType::Flight, .. } => {
             tracing::error!("RSC chunked render not supported in HTML synchronous mode");
             Err(error_response::status(&RariError::internal(
                 "RSC chunked render not supported in HTML synchronous mode",
@@ -940,7 +940,7 @@ pub async fn render_streaming_with_layout(
         RenderResult::StaticBinary(_) => Err(error_response::status(&RariError::internal(
             "Binary render result not supported in HTML streaming mode",
         ))),
-        RenderResult::Chunked { content_type: ChunkedContentType::RscFlight, .. } => {
+        RenderResult::Chunked { content_type: ChunkedContentType::Flight, .. } => {
             tracing::error!("RSC chunked render not supported in HTML streaming mode");
             Err(error_response::status(&RariError::internal(
                 "RSC chunked render not supported in HTML streaming mode",
@@ -986,7 +986,7 @@ pub async fn render_fallback_html(
     let vite_port = state.config.vite.port;
     let cache_generation = state.html_cache.generation();
     let client_head = if state.config.is_development() {
-        RscHtmlRenderer::generate_dev_client_head(&state.config.vite.host, vite_port)
+        HtmlShell::generate_dev_client_head(&state.config.vite.host, vite_port)
     } else {
         fs::read_to_string(state.config.public_dir().join("rari-client-head.html"))
             .await
@@ -1014,7 +1014,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        RscHtmlRenderer, RscRenderer,
+        RenderEngine,
         rendering::layout::LayoutHtmlCache,
         runtime::JsExecutionRuntime,
         server::{
@@ -1075,10 +1075,9 @@ mod tests {
         public_dir: path::PathBuf,
     ) -> ServerState {
         let runtime = Arc::new(JsExecutionRuntime::new(None));
-        let rsc_renderer = RscRenderer::new(Arc::clone(&runtime));
-        let pipelines = Arc::clone(&rsc_renderer.pipelines);
-        let renderer = Arc::new(Mutex::new(rsc_renderer));
-        let ssr_renderer = Arc::new(RscHtmlRenderer::new(runtime));
+        let render_engine = RenderEngine::new(Arc::clone(&runtime));
+        let pipelines = Arc::clone(&render_engine.pipelines);
+        let renderer = Arc::new(Mutex::new(render_engine));
         let cache_registry = Arc::new(CacheHandlerRegistry::default_with_memory());
         let image_handler = Arc::new(MemoryCacheHandler::default());
 
@@ -1088,7 +1087,6 @@ mod tests {
         ServerState {
             renderer,
             pipelines,
-            ssr_renderer,
             config: Arc::new(config),
             app_router: None,
             api_route_handler: None,

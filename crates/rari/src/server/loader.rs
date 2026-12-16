@@ -8,7 +8,7 @@ use tokio::fs;
 use crate::{
     error::RariError,
     rendering::base::{
-        RscRenderer,
+        RenderEngine,
         constants::{
             component_registration_script, mark_client_component_script,
             server_action_registration_script,
@@ -43,7 +43,7 @@ impl ComponentLoader {
     }
 
     pub async fn load_production_components(
-        renderer: &mut RscRenderer,
+        renderer: &mut RenderEngine,
         manifest: &Value,
     ) -> Result<(), RariError> {
         Self::init_use_cache_build_id(renderer, manifest).await?;
@@ -126,7 +126,7 @@ impl ComponentLoader {
     }
 
     pub async fn load_server_actions_from_source(
-        renderer: &mut RscRenderer,
+        renderer: &mut RenderEngine,
     ) -> Result<(), RariError> {
         let src_dir = Path::new("src");
         if !fs::try_exists(src_dir).await.unwrap_or(false) {
@@ -140,7 +140,7 @@ impl ComponentLoader {
 
     fn scan_for_server_actions<'a>(
         dir: &'a Path,
-        renderer: &'a mut RscRenderer,
+        renderer: &'a mut RenderEngine,
     ) -> Pin<Box<dyn Future<Output = Result<(), RariError>> + 'a>> {
         Box::pin(async move {
             let mut entries = fs::read_dir(dir).await.map_err(|e| {
@@ -250,7 +250,7 @@ impl ComponentLoader {
         })
     }
 
-    pub async fn load_app_router_components(renderer: &mut RscRenderer) -> Result<(), RariError> {
+    pub async fn load_app_router_components(renderer: &mut RenderEngine) -> Result<(), RariError> {
         let server_dir = Path::new(DIST_DIR).join("server");
         if !fs::try_exists(&server_dir).await.unwrap_or(false) {
             return Ok(());
@@ -265,7 +265,7 @@ impl ComponentLoader {
     fn load_server_components_recursive<'a>(
         dir: &'a Path,
         base_dir: &'a Path,
-        renderer: &'a mut RscRenderer,
+        renderer: &'a mut RenderEngine,
         server_actions_only: bool,
     ) -> Pin<Box<dyn Future<Output = Result<(), RariError>> + 'a>> {
         Box::pin(async move {
@@ -461,7 +461,7 @@ impl ComponentLoader {
     pub async fn load_component_from_manifest(
         component_id: &str,
         component_info: &serde_json::Value,
-        renderer: &mut RscRenderer,
+        renderer: &mut RenderEngine,
     ) -> Result<(), RariError> {
         let bundle_path =
             component_info.get("bundlePath").and_then(|p| p.as_str()).ok_or_else(|| {
@@ -627,7 +627,7 @@ impl ComponentLoader {
     }
 
     async fn init_use_cache_build_id(
-        renderer: &RscRenderer,
+        renderer: &RenderEngine,
         manifest: &Value,
     ) -> Result<(), RariError> {
         let build_id = manifest

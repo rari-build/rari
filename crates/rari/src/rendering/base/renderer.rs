@@ -13,7 +13,7 @@ use crate::{
     server::config::Config,
 };
 
-pub struct RscRenderer {
+pub struct RenderEngine {
     pub(crate) runtime: Arc<JsExecutionRuntime>,
     pub(crate) timeout_ms: u64,
     pub(crate) initialized: bool,
@@ -21,7 +21,7 @@ pub struct RscRenderer {
     pub(crate) pipelines: Arc<RenderPipelines>,
 }
 
-impl RscRenderer {
+impl RenderEngine {
     pub fn new(runtime: Arc<JsExecutionRuntime>) -> Self {
         Self {
             pipelines: Arc::new(RenderPipelines::new(Arc::clone(&runtime))),
@@ -60,8 +60,8 @@ impl RscRenderer {
         Ok(())
     }
 
-    pub async fn ensure_rsc_pipeline(&self) -> Result<(), RariError> {
-        self.pipelines.ensure_rsc_pipeline().await
+    pub async fn ensure_flight_pipeline(&self) -> Result<(), RariError> {
+        self.pipelines.ensure_flight_pipeline().await
     }
 
     pub async fn ensure_streaming_pipeline(&self) -> Result<(), RariError> {

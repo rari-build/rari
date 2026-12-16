@@ -5,6 +5,7 @@ import { useIdleLoad } from '@/lib/hooks/use-idle-load'
 const EXTENSION_PATTERN =
   /chrome-extension:\/\/|moz-extension:\/\/|safari-extension:|edge-extension:|extensions::/
 const SENTRY_SDK_PATTERN = /@sentry|node_modules\/@sentry/
+const FLIGHT_PARSE_PATTERN = /parse(?:Rsc)?FlightProtocol|AppRouter/
 
 let sentryInitPromise: Promise<void> | null = null
 
@@ -43,7 +44,7 @@ async function initSentry(dsn: string) {
 
             if (error.message.includes('Unexpected non-whitespace character after JSON')) {
               const stack = error.stack ?? ''
-              if (stack.includes('parseRscFlightProtocol') || stack.includes('AppRouter')) {
+              if (FLIGHT_PARSE_PATTERN.test(stack)) {
                 console.warn('[Sentry] Skipping RSC parsing error (likely userscript corruption)')
                 return null
               }

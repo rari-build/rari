@@ -13,7 +13,6 @@ use deno_core::{ModuleSpecifier, OpDecl, OpState, op2};
 use deno_error::JsErrorBox;
 use rari_runtime::BootstrapOptions;
 use rustc_hash::FxHashMap;
-use serde::Deserialize;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::{
@@ -27,47 +26,11 @@ use crate::{
     },
 };
 
-#[derive(Deserialize, Debug)]
-#[serde(tag = "type")]
-enum RscStreamOperation {
-    #[serde(rename = "module")]
-    ModuleReference {
-        row_id: String,
-        module_id: String,
-        chunks: Vec<String>,
-        name: String,
-        #[serde(default)]
-        async_module: bool,
-    },
-    #[serde(rename = "element")]
-    ReactElement { row_id: String, element: serde_json::Value },
-    #[serde(rename = "symbol")]
-    Symbol { row_id: String, symbol_ref: String },
-    #[serde(rename = "error")]
-    Error {
-        row_id: String,
-        message: String,
-        #[serde(default)]
-        stack: Option<String>,
-        #[serde(default)]
-        phase: Option<String>,
-        #[serde(default)]
-        digest: Option<String>,
-    },
-    #[serde(rename = "complete")]
-    Complete {
-        #[serde(default)]
-        #[expect(unused)]
-        final_row_id: Option<String>,
-    },
-}
-
 #[derive(Default)]
 #[non_exhaustive]
 pub struct StreamOpState {
     /// Per-stream chunk senders so concurrent streams on one isolate don't clobber each other.
     pub chunk_senders: FxHashMap<String, mpsc::Sender<Result<Vec<u8>, RariError>>>,
-    pub row_counters: FxHashMap<String, u32>,
     /// Filled by `op_stream_promise_settled` so the isolate worker can complete
     /// pending streams without polling V8 via `execute_script` every pump tick.
     pub settled: FxHashMap<String, Result<(), String>>,
@@ -99,15 +62,13 @@ impl StreamOpState {
         stream_id: String,
         sender: mpsc::Sender<Result<Vec<u8>, RariError>>,
     ) {
-        self.chunk_senders.insert(stream_id.clone(), sender);
-        self.row_counters.entry(stream_id).or_insert(0);
+        self.chunk_senders.insert(stream_id, sender);
     }
 
     pub fn take_sender(
         &mut self,
         stream_id: &str,
     ) -> Option<mpsc::Sender<Result<Vec<u8>, RariError>>> {
-        self.row_counters.remove(stream_id);
         self.chunk_senders.remove(stream_id)
     }
 
@@ -121,13 +82,6 @@ impl StreamOpState {
 
     pub fn mark_settled(&mut self, stream_id: String, result: Result<(), String>) {
         self.settled.insert(stream_id, result);
-    }
-
-    pub fn get_next_row_id(&mut self, stream_id: &str) -> String {
-        let counter = self.row_counters.entry(stream_id.to_string()).or_insert(0);
-        let id = format!("{:x}", *counter);
-        *counter += 1;
-        id
     }
 }
 
@@ -162,150 +116,36 @@ fn resolve_request_context(
     op_state.try_borrow::<Arc<RequestContext>>().cloned()
 }
 
-fn parse_hex_row_id(row_id: &str, context: &str) -> Result<u32, JsErrorBox> {
-    if !row_id.chars().all(|c| c.is_ascii_hexdigit()) {
-        tracing::error!("op_send_chunk_to_rust: invalid row_id '{}' for {}", row_id, context);
-        return Err(JsErrorBox::generic(format!("Invalid row_id: {row_id}")));
-    }
-
-    u32::from_str_radix(row_id, 16).map_err(|e| {
-        tracing::error!(
-            "op_send_chunk_to_rust: invalid row_id '{}' for {}: {}",
-            row_id,
-            context,
-            e
-        );
-        JsErrorBox::generic(format!("Invalid row_id: {row_id}"))
-    })
-}
-
-#[op2]
-pub async fn op_send_chunk_to_rust(
-    state: Rc<RefCell<OpState>>,
-    #[string] stream_id: String,
-    #[string] operation_json: String,
-) -> Result<(), JsErrorBox> {
-    let operation: RscStreamOperation = match serde_json::from_str(&operation_json) {
-        Ok(op) => op,
-        Err(e) => {
-            let err_msg = format!(
-                "Invalid JSON for RSC operation: {e}. JSON length: {}",
-                operation_json.len()
-            );
-            tracing::error!("{err_msg}");
-            return Err(JsErrorBox::generic(err_msg));
-        }
-    };
-
-    let sender_option = {
-        let mut op_state_ref = state.borrow_mut();
-        let Some(stream_op_state) = op_state_ref.try_borrow_mut::<StreamOpState>() else {
-            return Err(JsErrorBox::generic("StreamOpState not found."));
-        };
-
-        match &operation {
-            RscStreamOperation::Complete { .. } | RscStreamOperation::Error { .. } => {
-                stream_op_state.take_sender(&stream_id)
-            }
-            _ => stream_op_state.get_sender(&stream_id),
-        }
-    };
-
-    match (sender_option, operation) {
-        (
-            Some(sender),
-            RscStreamOperation::ModuleReference { row_id, module_id, chunks, name, async_module },
-        ) => {
-            let module_data = serde_json::json!({
-                "id": module_id,
-                "chunks": chunks,
-                "name": name,
-                "async": async_module
-            });
-
-            let row_id_num = parse_hex_row_id(&row_id, "module reference")?;
-            let rsc_row = format!("{row_id_num:x}:M{module_data}");
-
-            if sender.send(Ok(rsc_row.into_bytes())).await.is_err() {
-                tracing::error!("op_send_chunk_to_rust: receiver dropped for module reference.");
-            }
-        }
-        (Some(sender), RscStreamOperation::ReactElement { row_id, element }) => {
-            let row_id_num = parse_hex_row_id(&row_id, "React element")?;
-            let rsc_row = format!("{row_id_num:x}:J{element}");
-
-            if sender.send(Ok(rsc_row.into_bytes())).await.is_err() {
-                tracing::error!("op_send_chunk_to_rust: receiver dropped for React element.");
-            }
-        }
-        (Some(sender), RscStreamOperation::Symbol { row_id, symbol_ref }) => {
-            let row_id_num = parse_hex_row_id(&row_id, "symbol reference")?;
-            let rsc_row = format!("{row_id_num:x}:S\"{symbol_ref}\"");
-
-            if sender.send(Ok(rsc_row.into_bytes())).await.is_err() {
-                tracing::error!("op_send_chunk_to_rust: receiver dropped for symbol reference.");
-            }
-        }
-        (Some(sender), RscStreamOperation::Error { row_id, message, stack, phase, digest }) => {
-            tracing::error!("Streaming error in row {row_id}: {message}");
-            if let Some(stack_trace) = &stack {
-                tracing::error!("Stack trace: {stack_trace}");
-            }
-
-            let error_data = serde_json::json!({
-                "message": message,
-                "stack": stack,
-                "phase": phase,
-                "digest": digest
-            });
-
-            let row_id_num = parse_hex_row_id(&row_id, "error message")?;
-            let rsc_row = format!("{row_id_num:x}:E{error_data}");
-
-            if sender.send(Ok(rsc_row.into_bytes())).await.is_err() {
-                tracing::error!("op_send_chunk_to_rust: receiver dropped for error message.");
-            }
-        }
-        (Some(_sender), RscStreamOperation::Complete { final_row_id: _ }) => {}
-        (None, operation) => {
-            tracing::error!("No sender available for operation: {operation:?}");
-            return Err(JsErrorBox::generic("No chunk sender available"));
-        }
-    }
-
-    Ok(())
-}
-
-/// Binary RSC payloads handed from JS to Rust as raw bytes, keyed per request so
+/// HTML and binary Flight payloads handed from JS to Rust as raw bytes, keyed per request so
 /// concurrent compositions on one isolate can't clobber each other.
-static RSC_BINARY_PAYLOADS: LazyLock<DashMap<String, (Instant, Vec<u8>)>> =
+static BINARY_SLOT_PAYLOADS: LazyLock<DashMap<String, (Instant, Vec<u8>)>> =
     LazyLock::new(DashMap::new);
 
 /// A store that lands after its request was abandoned has no one left to take
 /// it; it is dropped by the next store once it is this old.
-const RSC_BINARY_ABANDONED_AFTER: Duration = Duration::from_secs(60);
+const BINARY_SLOT_ABANDONED_AFTER: Duration = Duration::from_secs(60);
 
 /// Keys of slots still waiting for their bytes. A store for any other key
 /// comes from a request that was abandoned (for example after a timeout) and is
 /// dropped, so it can never be read as another request's payload.
-static RSC_BINARY_LIVE_SLOTS: LazyLock<DashSet<String>> = LazyLock::new(DashSet::new);
+static BINARY_SLOT_LIVE_KEYS: LazyLock<DashSet<String>> = LazyLock::new(DashSet::new);
 
-fn put_rsc_binary(key: &str, bytes: &[u8]) {
-    if !RSC_BINARY_LIVE_SLOTS.contains(key) {
+fn put_binary(key: &str, bytes: &[u8]) {
+    if !BINARY_SLOT_LIVE_KEYS.contains(key) {
         return;
     }
     let now = Instant::now();
-    RSC_BINARY_PAYLOADS
-        .retain(|_, (stored_at, _)| now.duration_since(*stored_at) < RSC_BINARY_ABANDONED_AFTER);
-    RSC_BINARY_PAYLOADS.insert(key.to_string(), (now, bytes.to_vec()));
-    if !RSC_BINARY_LIVE_SLOTS.contains(key) {
-        RSC_BINARY_PAYLOADS.remove(key);
+    BINARY_SLOT_PAYLOADS
+        .retain(|_, (stored_at, _)| now.duration_since(*stored_at) < BINARY_SLOT_ABANDONED_AFTER);
+    BINARY_SLOT_PAYLOADS.insert(key.to_string(), (now, bytes.to_vec()));
+    if !BINARY_SLOT_LIVE_KEYS.contains(key) {
+        BINARY_SLOT_PAYLOADS.remove(key);
     }
 }
 
 #[op2(fast)]
-pub fn op_rari_put_rsc_binary(#[string] key: &str, #[buffer] bytes: &[u8]) {
-    put_rsc_binary(key, bytes);
+pub fn op_rari_put_binary(#[string] key: &str, #[buffer] bytes: &[u8]) {
+    put_binary(key, bytes);
 }
 
 #[op2]
@@ -358,24 +198,24 @@ pub fn op_rari_put_static_html(
     #[buffer] bytes: &[u8],
 ) {
     if let Some(ctx) = resolve_request_context(state, Some(request_id)) {
-        put_rsc_binary(&static_html_slot_key(ctx.request_id()), bytes);
+        put_binary(&static_html_slot_key(ctx.request_id()), bytes);
     }
 }
 
-/// The slot a composition stores its binary RSC payload in. Dropping the slot
+/// The slot a render stores its HTML or binary Flight payload in. Dropping the slot
 /// removes any stored bytes, so a request that is cancelled mid-render (its
 /// future dropped) leaves nothing behind.
-pub struct RscBinarySlot {
+pub struct BinarySlot {
     key: String,
 }
 
-impl RscBinarySlot {
+impl BinarySlot {
     pub fn new() -> Self {
         Self::with_key(uuid::Uuid::new_v4().to_string())
     }
 
     pub fn with_key(key: String) -> Self {
-        RSC_BINARY_LIVE_SLOTS.insert(key.clone());
+        BINARY_SLOT_LIVE_KEYS.insert(key.clone());
         Self { key }
     }
 
@@ -383,42 +223,42 @@ impl RscBinarySlot {
         &self.key
     }
 
-    /// Removes and returns the bytes `op_rari_put_rsc_binary` stored here.
+    /// Removes and returns the bytes `op_rari_put_binary` stored here.
     pub fn take(&self) -> Option<Vec<u8>> {
-        RSC_BINARY_PAYLOADS.remove(&self.key).map(|(_, (_, bytes))| bytes)
+        BINARY_SLOT_PAYLOADS.remove(&self.key).map(|(_, (_, bytes))| bytes)
     }
 
     #[cfg(test)]
     pub fn put_for_test(&self, bytes: &[u8]) {
-        put_rsc_binary(&self.key, bytes);
+        put_binary(&self.key, bytes);
     }
 
     #[cfg(test)]
     pub fn is_stored(&self) -> bool {
-        RSC_BINARY_PAYLOADS.contains_key(&self.key)
+        BINARY_SLOT_PAYLOADS.contains_key(&self.key)
     }
 }
 
-impl Default for RscBinarySlot {
+impl Default for BinarySlot {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Drop for RscBinarySlot {
+impl Drop for BinarySlot {
     fn drop(&mut self) {
-        RSC_BINARY_LIVE_SLOTS.remove(&self.key);
-        RSC_BINARY_PAYLOADS.remove(&self.key);
+        BINARY_SLOT_LIVE_KEYS.remove(&self.key);
+        BINARY_SLOT_PAYLOADS.remove(&self.key);
     }
 }
 
 #[cfg(test)]
-mod rsc_binary_tests {
+mod binary_slot_tests {
     use super::*;
 
     #[test]
     fn slot_hands_over_bytes_once() {
-        let slot = RscBinarySlot::new();
+        let slot = BinarySlot::new();
         assert!(slot.take().is_none());
         slot.put_for_test(&[1, 2, 3]);
         assert_eq!(slot.take(), Some(vec![1, 2, 3]));
@@ -427,45 +267,45 @@ mod rsc_binary_tests {
 
     #[test]
     fn static_html_slot_receives_bytes_stored_under_its_request() {
-        let slot = RscBinarySlot::with_key(static_html_slot_key("request-a"));
-        put_rsc_binary(&static_html_slot_key("request-b"), &[2]);
+        let slot = BinarySlot::with_key(static_html_slot_key("request-a"));
+        put_binary(&static_html_slot_key("request-b"), &[2]);
         assert!(slot.take().is_none());
-        put_rsc_binary(&static_html_slot_key("request-a"), &[1]);
+        put_binary(&static_html_slot_key("request-a"), &[1]);
         assert_eq!(slot.take(), Some(vec![1]));
     }
 
     #[test]
     fn dropping_a_slot_removes_unclaimed_bytes() {
-        let slot = RscBinarySlot::new();
+        let slot = BinarySlot::new();
         let key = slot.key().to_string();
         slot.put_for_test(&[9]);
         drop(slot);
-        assert!(!RSC_BINARY_PAYLOADS.contains_key(&key));
+        assert!(!BINARY_SLOT_PAYLOADS.contains_key(&key));
     }
 
     #[test]
     fn stores_for_dropped_slots_are_refused() {
-        let slot = RscBinarySlot::new();
+        let slot = BinarySlot::new();
         let key = slot.key().to_string();
         drop(slot);
-        put_rsc_binary(&key, &[7]);
-        assert!(!RSC_BINARY_PAYLOADS.contains_key(&key));
+        put_binary(&key, &[7]);
+        assert!(!BINARY_SLOT_PAYLOADS.contains_key(&key));
 
-        put_rsc_binary("rsc-binary-test-never-a-slot", &[8]);
-        assert!(!RSC_BINARY_PAYLOADS.contains_key("rsc-binary-test-never-a-slot"));
+        put_binary("binary-slot-test-never-a-slot", &[8]);
+        assert!(!BINARY_SLOT_PAYLOADS.contains_key("binary-slot-test-never-a-slot"));
     }
 
     #[test]
     fn late_stores_for_abandoned_requests_expire() {
-        let stale_key = "rsc-binary-test-stale".to_string();
+        let stale_key = "binary-slot-test-stale".to_string();
         let stale_at = Instant::now()
-            .checked_sub(RSC_BINARY_ABANDONED_AFTER + Duration::from_secs(1))
+            .checked_sub(BINARY_SLOT_ABANDONED_AFTER + Duration::from_secs(1))
             .unwrap_or_else(Instant::now);
-        RSC_BINARY_PAYLOADS.insert(stale_key.clone(), (stale_at, vec![1]));
+        BINARY_SLOT_PAYLOADS.insert(stale_key.clone(), (stale_at, vec![1]));
 
-        let slot = RscBinarySlot::new();
+        let slot = BinarySlot::new();
         slot.put_for_test(&[2]);
-        assert!(!RSC_BINARY_PAYLOADS.contains_key(&stale_key));
+        assert!(!BINARY_SLOT_PAYLOADS.contains_key(&stale_key));
         assert!(slot.is_stored());
     }
 }
@@ -546,7 +386,7 @@ pub fn rari_main_module() -> ModuleSpecifier {
 pub fn get_streaming_ops() -> Vec<OpDecl> {
     vec![
         op_rari_has_node_modules_dir(),
-        op_rari_put_rsc_binary(),
+        op_rari_put_binary(),
         op_rari_put_static_html(),
         op_rari_take_route_data(),
         op_rari_take_action_body(),
@@ -554,7 +394,6 @@ pub fn get_streaming_ops() -> Vec<OpDecl> {
         op_rari_record_revalidation(),
         op_main_module(),
         op_ppid(),
-        op_send_chunk_to_rust(),
         op_fizz_chunk_try(),
         op_fizz_chunk(),
         op_fizz_done(),
@@ -1037,70 +876,10 @@ mod tests {
 
     use super::*;
 
-    fn create_module_operation(
-        row_id: &str,
-        module_id: &str,
-        chunks: &[&str],
-        name: &str,
-    ) -> String {
-        serde_json::json!({
-            "type": "module",
-            "row_id": row_id,
-            "module_id": module_id,
-            "chunks": chunks,
-            "name": name,
-            "async_module": false
-        })
-        .to_string()
-    }
-
-    fn create_element_operation(row_id: &str, element: &serde_json::Value) -> String {
-        serde_json::json!({
-            "type": "element",
-            "row_id": row_id,
-            "element": element
-        })
-        .to_string()
-    }
-
-    fn create_symbol_operation(row_id: &str, symbol_ref: &str) -> String {
-        serde_json::json!({
-            "type": "symbol",
-            "row_id": row_id,
-            "symbol_ref": symbol_ref
-        })
-        .to_string()
-    }
-
-    fn create_error_operation(
-        row_id: &str,
-        message: &str,
-        stack: Option<&str>,
-        phase: Option<&str>,
-        digest: Option<&str>,
-    ) -> String {
-        serde_json::json!({
-            "type": "error",
-            "row_id": row_id,
-            "message": message,
-            "stack": stack,
-            "phase": phase,
-            "digest": digest
-        })
-        .to_string()
-    }
-
     #[test]
     fn test_stream_op_state_operations() {
         let mut stream_state = StreamOpState::default();
         let stream_id = "s1";
-
-        let row_id_1 = stream_state.get_next_row_id(stream_id);
-        let row_id_2 = stream_state.get_next_row_id(stream_id);
-
-        assert_eq!(row_id_1, "0");
-        assert_eq!(row_id_2, "1");
-        assert_eq!(stream_state.row_counters.get(stream_id), Some(&2));
 
         let (sender, _receiver) = mpsc::channel::<Result<Vec<u8>, RariError>>(32);
         stream_state.register_sender(stream_id.to_string(), sender);
@@ -1108,26 +887,5 @@ mod tests {
         assert!(stream_state.get_sender(stream_id).is_some());
         assert!(stream_state.take_sender(stream_id).is_some());
         assert!(stream_state.get_sender(stream_id).is_none());
-    }
-
-    #[test]
-    fn test_operation_creation() {
-        let module_op = create_module_operation("0", "Button", &["chunk1", "chunk2"], "default");
-        assert!(module_op.contains("\"type\":\"module\""));
-        assert!(module_op.contains("\"row_id\":\"0\""));
-        assert!(module_op.contains("\"module_id\":\"Button\""));
-
-        let element_op = create_element_operation("1", &serde_json::json!({"type": "div"}));
-        assert!(element_op.contains("\"type\":\"element\""));
-        assert!(element_op.contains("\"row_id\":\"1\""));
-
-        let symbol_op = create_symbol_operation("2", "Symbol.for('react.transitional.element')");
-        assert!(symbol_op.contains("\"type\":\"symbol\""));
-        assert!(symbol_op.contains("\"row_id\":\"2\""));
-
-        let error_op = create_error_operation("3", "Test error", Some("stack trace"), None, None);
-        assert!(error_op.contains("\"type\":\"error\""));
-        assert!(error_op.contains("\"message\":\"Test error\""));
-        assert!(error_op.contains("\"stack\":\"stack trace\""));
     }
 }

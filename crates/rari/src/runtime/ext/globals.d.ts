@@ -83,8 +83,8 @@ interface GlobalThis {
     resolvedValue?: unknown
     resolutionComplete?: boolean
   }
-  'renderToRsc'?: (element: unknown) => Promise<string>
-  'renderToRscPayload'?: (element: unknown) => Promise<{ text: string; binary?: Uint8Array }>
+  'renderToFlight'?: (element: unknown) => Promise<string>
+  'renderToFlightPayload'?: (element: unknown) => Promise<{ text: string; binary?: Uint8Array }>
   'React'?: {
     createElement: (component: unknown, props: unknown, ...children: readonly unknown[]) => unknown
     cloneElement: (element: unknown, props?: unknown, ...children: readonly unknown[]) => unknown
@@ -217,7 +217,7 @@ interface GlobalThis {
         readonly templateKey: string
         readonly errorComponentId?: string
         readonly metadata?: unknown
-        readonly deferRsc?: boolean
+        readonly deferFlight?: boolean
         readonly captureStreamId?: string | null
         readonly expandRootLayout?: boolean
         readonly reuseLayoutPaths?: readonly string[]
@@ -245,11 +245,10 @@ interface GlobalThis {
       ...children: readonly unknown[]
     ) => unknown
     injectStreamError?: (caughtErrors: unknown[], streamId: string) => Promise<void>
-    pumpRscElementStream?: (
+    pumpFlightStream?: (
       element: unknown,
       pumpChunk: (text: string) => Promise<boolean>,
     ) => Promise<void>
-    streaming?: { complete?: boolean }
   }
 }
 

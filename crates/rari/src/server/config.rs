@@ -461,11 +461,11 @@ impl Default for CacheControlConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
-pub struct RscHtmlConfig {
+pub struct HtmlShellConfig {
     pub cache_template: bool,
 }
 
-impl Default for RscHtmlConfig {
+impl Default for HtmlShellConfig {
     fn default() -> Self {
         Self { cache_template: true }
     }
@@ -490,7 +490,7 @@ pub struct Config {
     pub server: ServerConfig,
     pub vite: ViteConfig,
     pub static_files: StaticConfig,
-    pub rsc_html: RscHtmlConfig,
+    pub html_shell: HtmlShellConfig,
     pub caching: CacheControlConfig,
     pub loading: LoadingConfig,
     #[serde(default)]
@@ -569,7 +569,7 @@ impl Config {
                 host: default_config.server.host.clone(),
                 ..default_config.vite
             },
-            rsc_html: default_config.rsc_html,
+            html_shell: default_config.html_shell,
             caching: CacheControlConfig {
                 server_components: Self::server_components_cache_control_for_mode(mode),
                 ..default_config.caching
@@ -609,11 +609,10 @@ impl Config {
             config.static_files.prod_public_dir = PathBuf::from(dist_dir);
         }
 
-        if let Ok(rsc_html_cache_template_str) = env::var("RARI_RSC_HTML_CACHE_TEMPLATE") {
-            config.rsc_html.cache_template = rsc_html_cache_template_str.cow_to_lowercase()
-                == "true"
-                || rsc_html_cache_template_str == "1"
-                || rsc_html_cache_template_str.cow_to_lowercase() == "yes";
+        if let Ok(cache_template_str) = env::var("RARI_HTML_SHELL_CACHE_TEMPLATE") {
+            config.html_shell.cache_template = cache_template_str.cow_to_lowercase() == "true"
+                || cache_template_str == "1"
+                || cache_template_str.cow_to_lowercase() == "yes";
         }
 
         if let Ok(loading_enabled_str) = env::var("RARI_LOADING_ENABLED") {

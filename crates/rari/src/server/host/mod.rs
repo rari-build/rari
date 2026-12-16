@@ -26,7 +26,7 @@ use tower_http::{
 use types::{FallbackHtmlCache, ServerState};
 
 use crate::{
-    RscHtmlRenderer, RscRenderer,
+    RenderEngine,
     error::RariError,
     rendering::layout::LayoutRenderer,
     runtime::JsExecutionRuntime,
@@ -121,7 +121,7 @@ impl Server {
             config.server.js_pool_size,
         ));
         js_runtime.set_setup_mode(true);
-        let mut renderer = RscRenderer::new(Arc::clone(&js_runtime));
+        let mut renderer = RenderEngine::new(Arc::clone(&js_runtime));
         renderer.initialize().await?;
 
         let inject_image_size_config = config.images.runtime_size_config_inject_script();
@@ -166,12 +166,6 @@ impl Server {
                 manifest.api_manifest(),
             ))),
             Err(_) => None,
-        };
-
-        let ssr_renderer = {
-            let runtime = Arc::clone(&renderer.runtime);
-            let ssr = RscHtmlRenderer::with_public_dir(runtime, config.public_dir().clone());
-            Arc::new(ssr)
         };
 
         let pipelines = Arc::clone(&renderer.pipelines);
@@ -243,7 +237,6 @@ impl Server {
         let state = ServerState {
             renderer: renderer_arc,
             pipelines,
-            ssr_renderer,
             config: Arc::new(config.clone()),
             app_router,
             api_route_handler,

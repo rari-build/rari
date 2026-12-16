@@ -52,12 +52,6 @@ export type RariGlobalBag = NonNullable<GlobalWithRari['~rari']>
 export interface GlobalWithRari {
   '~rari'?: {
     isDevelopment?: boolean
-    streaming?: {
-      enabled?: boolean
-      complete?: boolean
-      bufferedRows: string[]
-      streamingBridgeInstalled?: boolean
-    }
     serverComponents?: Set<string>
     cookies?: () => CookieStore
     headers?: () => ReadonlyHeaders
@@ -70,8 +64,6 @@ export interface GlobalWithRari {
   }
   '~clientComponents'?: Record<string, ComponentInfo>
 }
-
-export type WindowWithRari = Window & GlobalWithRari
 
 declare global {
   interface GlobalThis {

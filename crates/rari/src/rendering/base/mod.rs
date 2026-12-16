@@ -4,7 +4,7 @@ pub mod renderer;
 pub mod renderer_lock;
 
 pub use pipelines::RenderPipelines;
-pub use renderer::RscRenderer;
+pub use renderer::RenderEngine;
 pub use renderer_lock::{run_with_renderer, run_with_renderer_result};
 
 #[cfg(test)]
@@ -12,14 +12,14 @@ pub use renderer_lock::{run_with_renderer, run_with_renderer_result};
 mod tests {
     use std::sync::Arc;
 
-    use super::renderer::RscRenderer;
+    use super::renderer::RenderEngine;
     use crate::runtime::JsExecutionRuntime;
 
     #[tokio::test]
     async fn test_renderer_initialization() {
         let runtime = Arc::new(JsExecutionRuntime::new(None));
 
-        let mut renderer = RscRenderer::new(runtime);
+        let mut renderer = RenderEngine::new(runtime);
 
         let result = renderer.initialize().await;
         assert!(result.is_ok());
@@ -29,7 +29,7 @@ mod tests {
     #[tokio::test]
     async fn test_render_to_readable_stream() {
         let runtime = Arc::new(JsExecutionRuntime::new(None));
-        let mut renderer = RscRenderer::new(runtime);
+        let mut renderer = RenderEngine::new(runtime);
 
         renderer.initialize().await.expect("Failed to initialize renderer");
 

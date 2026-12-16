@@ -29,7 +29,7 @@ export interface CommitNavigationPayloadOptions<T extends object> {
   readonly currentNavigationIdRef: RefObject<number>
   readonly pendingScrollPayloadRef: RefObject<PendingScrollToTop<T> | null>
   readonly setRenderKey: Dispatch<SetStateAction<number>>
-  readonly setRscPayload: Dispatch<SetStateAction<T | undefined>>
+  readonly setFlightPayload: Dispatch<SetStateAction<T | undefined>>
   readonly setRouteLocation?: Dispatch<SetStateAction<RouteLocation>>
   readonly setPendingLoadingLeaf?: Dispatch<SetStateAction<PendingLoadingLeaf | null>>
   readonly clearHmrError: () => void
@@ -92,7 +92,7 @@ export function commitNavigationPayload<T extends object>(
     currentNavigationIdRef,
     pendingScrollPayloadRef,
     setRenderKey,
-    setRscPayload,
+    setFlightPayload,
     setRouteLocation,
     setPendingLoadingLeaf,
     clearHmrError,
@@ -128,7 +128,7 @@ export function commitNavigationPayload<T extends object>(
         : null
       return commitKey
     })
-    setRscPayload(parsedPayload)
+    setFlightPayload(parsedPayload)
     clearHmrError()
     pendingNavigateCommittedIdRef.current = navigationId
     setCommittedNavigationId?.(navigationId)

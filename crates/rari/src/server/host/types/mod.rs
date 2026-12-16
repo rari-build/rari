@@ -7,7 +7,7 @@ use tokio::sync::Mutex;
 pub mod request;
 
 use crate::{
-    RscHtmlRenderer, RscRenderer,
+    RenderEngine,
     rendering::{base::RenderPipelines, layout::LayoutHtmlCache},
     server::{
         cache::{
@@ -79,10 +79,9 @@ impl FallbackHtmlCache {
 #[non_exhaustive]
 pub struct ServerState {
     /// Exclusive access for dev-time component registration and HMR only.
-    pub renderer: Arc<Mutex<RscRenderer>>,
+    pub renderer: Arc<Mutex<RenderEngine>>,
     /// The runtime and pipeline handle for requests: shared without a lock.
     pub pipelines: Arc<RenderPipelines>,
-    pub ssr_renderer: Arc<RscHtmlRenderer>,
     pub config: Arc<Config>,
     pub app_router: Option<Arc<AppRouter>>,
     pub api_route_handler: Option<Arc<ApiRouteHandler>>,

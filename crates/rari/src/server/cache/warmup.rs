@@ -215,11 +215,11 @@ async fn warm_route(
         state.response_cache.set(html_cache_key, cached_response).await;
     }
 
-    let rsc_result = layout_renderer
+    let flight_result = layout_renderer
         .render_route(&route_match, &context, Some(Arc::clone(&request_context)))
         .await;
 
-    if let Ok(rsc_flight_protocol) = rsc_result {
+    if let Ok(flight_protocol) = flight_result {
         let rsc_cache_key =
             response::ResponseCache::generate_cache_key_with_mode(path, None, Some("rsc"), None);
 
@@ -238,7 +238,7 @@ async fn warm_route(
             }
 
             let cached_response = response::CachedResponse {
-                body: bytes::Bytes::from(rsc_flight_protocol),
+                body: bytes::Bytes::from(flight_protocol),
                 headers: cache_headers,
                 metadata: response::CacheMetadata {
                     cached_at: Instant::now(),

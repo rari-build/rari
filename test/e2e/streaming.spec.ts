@@ -365,7 +365,7 @@ test.describe('Client-Side Navigation Tests', () => {
     expect(requests.length).toBeGreaterThan(0)
   })
 
-  test('should receive RSC Flight protocol on navigation', async ({ page }) => {
+  test('should receive Flight protocol on navigation', async ({ page }) => {
     await page.goto('/')
     await page.waitForLoadState('networkidle')
 
