@@ -3,20 +3,20 @@ cleanupUnusedCatalogs: true
 
 minimumReleaseAgeExcludePrune: true
 minimumReleaseAgeExclude:
-  - '@rari/font@0.18.1'
-  - '@rari/use-cache-darwin-arm64@0.18.1 || 0.18.2'
-  - '@rari/use-cache-darwin-x64@0.18.1 || 0.18.2'
-  - '@rari/use-cache-linux-arm64@0.18.1 || 0.18.2'
-  - '@rari/use-cache-linux-x64@0.18.1 || 0.18.2'
-  - '@rari/use-cache-win32-arm64@0.18.1 || 0.18.2'
-  - '@rari/use-cache-win32-x64@0.18.1 || 0.18.2'
+  - '@rari/font@0.18.2'
+  - '@rari/use-cache-darwin-arm64@0.18.2'
+  - '@rari/use-cache-darwin-x64@0.18.2'
+  - '@rari/use-cache-linux-arm64@0.18.2'
+  - '@rari/use-cache-linux-x64@0.18.2'
+  - '@rari/use-cache-win32-arm64@0.18.2'
+  - '@rari/use-cache-win32-x64@0.18.2'
+  - '@rari/use-cache@0.18.2'
   - rari-darwin-arm64@0.18.1
   - rari-darwin-x64@0.18.1
   - rari-linux-arm64@0.18.1
   - rari-linux-x64@0.18.1
   - rari-win32-arm64@0.18.1
   - rari-win32-x64@0.18.1
-  - '@rari/use-cache@0.18.1'
   - rari@0.18.1
 
 shellEmulator: true
@@ -83,7 +83,7 @@ catalogs:
   monitoring:
     '@sentry/react': ^11.27.0
   rari:
-    '@rari/font': ^0.18.1
+    '@rari/font': ^0.18.2
     '@rari/use-cache': ^0.18.2
     rari: ^0.18.1
   react:
