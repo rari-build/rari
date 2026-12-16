@@ -230,8 +230,30 @@ export function fulfilledFlightValue(content: unknown): unknown {
   return content.value
 }
 
+interface ArrivedLazyChunk {
+  readonly _payload: unknown
+  readonly _init: (payload: unknown) => unknown
+}
+
+function isArrivedLazyChunk(value: unknown): value is ArrivedLazyChunk {
+  return (
+    isRecord(value) &&
+    isRecord(value._payload) &&
+    value._payload.status === 'resolved_model' &&
+    typeof value._init === 'function'
+  )
+}
+
+function readArrivedLazyChunk(value: unknown): void {
+  if (!isArrivedLazyChunk(value)) return
+  try {
+    value._init(value._payload)
+  } catch {}
+}
+
 function fulfilledThenableValue(value: unknown): unknown {
   if (!isRecord(value)) return undefined
+  readArrivedLazyChunk(value)
   if (value.status === 'fulfilled') return value.value
   if (isRecord(value._payload) && value._payload.status === 'fulfilled') return value._payload.value
   return undefined
