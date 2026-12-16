@@ -6,9 +6,9 @@ export default async function ServerLayout({ children }: LayoutProps) {
   })
 
   return (
-    <section data-testid="server-layout">
+    <>
       <p>Server layout</p>
-      {children}
-    </section>
+      <section data-testid="server-layout">{children}</section>
+    </>
   )
 }

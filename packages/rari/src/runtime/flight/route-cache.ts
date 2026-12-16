@@ -157,11 +157,11 @@ function layoutPathMatchesPathname(layoutPath: string, pathname: string): boolea
 }
 
 function collectLayoutPaths(node: ReactNode, out: string[]): void {
-  if (Array.isArray(node)) {
-    for (const child of childList(node)) collectLayoutPaths(child, out)
+  const element = unwrapFulfilledFlightNode(node)
+  if (Array.isArray(element)) {
+    for (const child of childList(element)) collectLayoutPaths(child, out)
     return
   }
-  const element = unwrapFulfilledFlightNode(node)
   if (!isValidElement(element)) return
 
   const path = layoutPathOf(element)
@@ -172,6 +172,15 @@ function collectLayoutPaths(node: ReactNode, out: string[]): void {
   }
 }
 
+function walkChildList(
+  node: ReactNode,
+  children: readonly ReactNode[],
+  walk: (child: ReactNode) => ReactNode,
+): ReactNode {
+  const next = children.map(walk)
+  return next.every((child, index) => Object.is(child, children[index])) ? node : next
+}
+
 function hollowNestedStamps(
   children: ReactNode,
   parentPath: string,
@@ -180,8 +189,8 @@ function hollowNestedStamps(
 
   function walk(node: ReactNode): ReactNode {
     if (node == null || node === false || node === true) return node
-    if (Array.isArray(node)) return childList(node).map(walk)
     const element = unwrapFulfilledFlightNode(node)
+    if (Array.isArray(element)) return walkChildList(node, childList(element), walk)
     if (!isValidElement(element)) return node
 
     const path = layoutPathOf(element)
@@ -208,24 +217,18 @@ function hollowNestedStamps(
 function findStampOrSlot(root: ReactElement, layoutPath: string): ReactElement | null {
   if (layoutPathOf(root) === layoutPath) return root
 
-  for (const node of childList(elementChildren(root))) {
-    const child = unwrapFulfilledFlightNode(node)
-    if (!isValidElement(child)) continue
-    const found = findStampOrSlot(child, layoutPath)
-    if (found != null) return found
-  }
-  return null
+  return findStampOrSlotInNode(elementChildren(root), layoutPath)
 }
 
 function findStampOrSlotInNode(node: ReactNode, layoutPath: string): ReactElement | null {
-  if (Array.isArray(node)) {
-    for (const child of childList(node)) {
+  const element = unwrapFulfilledFlightNode(node)
+  if (Array.isArray(element)) {
+    for (const child of childList(element)) {
       const found = findStampOrSlotInNode(child, layoutPath)
       if (found != null) return found
     }
     return null
   }
-  const element = unwrapFulfilledFlightNode(node)
   return isValidElement(element) ? findStampOrSlot(element, layoutPath) : null
 }
 
@@ -245,8 +248,8 @@ function splitDocumentStamps(document: ReactElement): {
 
   function walk(node: ReactNode): ReactNode {
     if (node == null || node === false || node === true) return node
-    if (Array.isArray(node)) return childList(node).map(walk)
     const element = unwrapFulfilledFlightNode(node)
+    if (Array.isArray(element)) return walkChildList(node, childList(element), walk)
     if (!isValidElement(element)) return node
 
     const path = layoutPathOf(element)

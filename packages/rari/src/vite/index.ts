@@ -1128,6 +1128,7 @@ function applyRariOptimizeDeps(config: UserConfig): void {
 }
 
 const PORT_RELEASE_TIMEOUT_MS = 6000
+const DEFAULT_VITE_PORT = 5173
 
 function applyRariServerProxy(config: UserConfig): void {
   config.server ??= {}
@@ -1976,7 +1977,9 @@ ${clientTransformedCode}`
     name: 'rari',
 
     async config(config: UserConfig, { command, isPreview }) {
-      if (command === 'serve' && isPreview !== true) await claimRariServerPort()
+      if (command === 'serve' && isPreview !== true) {
+        await claimRariServerPort(config.server?.port ?? DEFAULT_VITE_PORT)
+      }
 
       // Layout owns <html>/<body>; client entry is virtual:rari-entry-client (no index.html).
       config.appType = 'custom'
@@ -2251,6 +2254,16 @@ ${clientTransformedCode}`
         }
       }
 
+      const viteClosed = new AbortController()
+
+      const waitForServerPort = async (port: number): Promise<boolean> => {
+        const isFree = await waitForPortToFree(port, PORT_RELEASE_TIMEOUT_MS, viteClosed.signal)
+        if (viteClosed.signal.aborted) return false
+        if (!isFree)
+          console.error(`[rari] Port ${port} is already in use, cannot start the rari server`)
+        return isFree
+      }
+
       const startRustServer = async (vitePort: number) => {
         if (rustServerProcess) return
 
@@ -2267,10 +2280,7 @@ ${clientTransformedCode}`
         }
 
         const serverPort = getRariServerPort()
-        if (!(await waitForPortToFree(serverPort, PORT_RELEASE_TIMEOUT_MS))) {
-          console.error(`[rari] Port ${serverPort} is already in use, cannot start the rari server`)
-          return
-        }
+        if (!(await waitForServerPort(serverPort))) return
         const mode = process.env.NODE_ENV === 'production' ? 'production' : 'development'
 
         const origin = options.origin?.trim().replace(/\/+$/, '')
@@ -2540,6 +2550,7 @@ ${clientTransformedCode}`
       })
 
       server.httpServer?.on('close', () => {
+        viteClosed.abort()
         clearViteEmitBuilder(projectRoot)
         if (devServerComponentBuilder != null) {
           devServerComponentBuilder.setViteBuilder(null)
