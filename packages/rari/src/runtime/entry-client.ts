@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { FlightContent } from './flight/react-helpers'
-import { createElement } from 'react'
+import { createElement, useEffect } from 'react'
 import { createRoot, hydrateRoot } from 'react-dom/client'
 import { AppRouterProvider } from 'virtual:app-router-provider'
 import { ClientRouter } from 'virtual:client-router'
@@ -53,13 +53,18 @@ async function mountFlightContent(element: FlightContent): Promise<boolean> {
     },
     content,
   )
-  mountApp(content)
+  mountApp(createElement(ClientReadyNotifier, null, content))
   return true
 }
 
 function notifyClientReady() {
   Reflect.set(globalThis, '__rari_client_ready', true)
   window.dispatchEvent(new CustomEvent(RARI_EVENTS.clientReady))
+}
+
+function ClientReadyNotifier({ children }: { readonly children?: ReactNode }): ReactNode {
+  useEffect(notifyClientReady, [])
+  return children
 }
 
 function restoreDocumentTitle(ssrTitle: string) {
@@ -99,7 +104,6 @@ function mountApp(content: ReactNode) {
 
   restoreDocumentTitle(ssrTitle)
   installRouteAnnouncer()
-  notifyClientReady()
 }
 
 getClientComponents()
