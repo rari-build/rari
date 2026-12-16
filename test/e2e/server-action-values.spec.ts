@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test'
+import { gotoInteractive } from './shared/helpers'
 
 test.describe('Server action values', () => {
   test('arguments arrive as React decoded them', async ({ page }) => {
-    await page.goto('/action-values')
+    await gotoInteractive(page, '/action-values')
     await page.click('[data-testid="send-args"]')
     await expect(page.locator('[data-testid="args-result"]')).toHaveText(
       'Map(1) Set(1) Infinity -0 object(constructor,prototype) string(20000) Date(2026-01-02T00:00:00.000Z)',
@@ -11,7 +12,7 @@ test.describe('Server action values', () => {
   })
 
   test('results reach the client unchanged', async ({ page }) => {
-    await page.goto('/action-values')
+    await gotoInteractive(page, '/action-values')
     await page.click('[data-testid="return-date"]')
     await expect(page.locator('[data-testid="date-result"]')).toHaveText(
       'Date(2026-01-02T00:00:00.000Z)',
@@ -23,7 +24,7 @@ test.describe('Server action values', () => {
     test(`an action that changes data (${action}) refreshes the page and keeps client state`, async ({
       page,
     }) => {
-      await page.goto('/action-values')
+      await gotoInteractive(page, '/action-values')
       const renderId = await page.locator('[data-testid="render-id"]').textContent()
 
       await page.click('[data-testid="local-click"]')
@@ -43,7 +44,7 @@ test.describe('Server action values', () => {
   }
 
   test('an action that changes nothing does not refresh the page', async ({ page }) => {
-    await page.goto('/action-values')
+    await gotoInteractive(page, '/action-values')
     const renderId = await page.locator('[data-testid="render-id"]').textContent()
 
     const response = page.waitForResponse(r => r.request().method() === 'POST')
@@ -56,7 +57,7 @@ test.describe('Server action values', () => {
   })
 
   test('an action that throws rejects on the client', async ({ page }) => {
-    await page.goto('/action-values')
+    await gotoInteractive(page, '/action-values')
     await page.click('[data-testid="throw-error"]')
     await expect(page.locator('[data-testid="thrown-result"]')).toHaveText('rejected', {
       timeout: 15_000,
@@ -67,7 +68,7 @@ test.describe('Server action values', () => {
     page,
   }) => {
     test.setTimeout(30_000)
-    await page.goto('/action-values')
+    await gotoInteractive(page, '/action-values')
     await page.click('[data-testid="slow-action"]')
     await page.click('[data-testid="send-args"]')
     await expect(page.locator('[data-testid="args-result"]')).not.toHaveText('', {
@@ -80,7 +81,7 @@ test.describe('Server action values', () => {
   })
 
   test('aliased and re-exported actions resolve', async ({ page }) => {
-    await page.goto('/action-values')
+    await gotoInteractive(page, '/action-values')
     await page.click('[data-testid="aliased-exports"]')
     await expect(page.locator('[data-testid="exports-result"]')).toHaveText('aliased reexported', {
       timeout: 15_000,
@@ -88,7 +89,7 @@ test.describe('Server action values', () => {
   })
 
   test('an unknown action id fails instead of resolving to undefined', async ({ page }) => {
-    await page.goto('/action-values')
+    await gotoInteractive(page, '/action-values')
     const origin = new URL(page.url()).origin
     for (const actionId of ['missing/module#action', 'app/action-values/page#default']) {
       const response = await page.request.post('/action-values', {
@@ -124,7 +125,7 @@ test.describe('Server action values', () => {
         })
         .toBe(true)
 
-      await page.goto('/action-values')
+      await gotoInteractive(page, '/action-values')
       const response = page.waitForResponse(r => r.request().method() === 'POST')
       await page.click(`[data-testid="revalidate-target-${kind}"]`)
       expect((await response).headers()['x-action-revalidated']).toBe('1')

@@ -1,12 +1,40 @@
-use std::{env, fmt::Write, path::PathBuf, sync::Arc};
+use std::{
+    env,
+    fmt::Write,
+    path::{Path, PathBuf},
+    sync::LazyLock,
+};
 
 use cow_utils::CowUtils;
+use dashmap::DashMap;
 use rustc_hash::FxHashSet;
 use tokio::fs;
 
-use crate::{
-    error::RariError, runtime::JsExecutionRuntime, server::routing::app_router::AppRouteMatch,
-};
+use crate::{error::RariError, server::routing::app_router::AppRouteMatch};
+
+pub(crate) const CLIENT_HEAD_FILE: &str = "rari-client-head.html";
+
+static CLIENT_HEADS: LazyLock<DashMap<PathBuf, String>> = LazyLock::new(DashMap::new);
+
+pub(crate) async fn load_client_head_file(public_dir: &Path, use_cache: bool) -> Option<String> {
+    let path = public_dir.join(CLIENT_HEAD_FILE);
+    if use_cache && let Some(cached) = CLIENT_HEADS.get(&path) {
+        return Some(cached.value().clone());
+    }
+
+    match fs::read_to_string(&path).await {
+        Ok(content) => {
+            if use_cache {
+                CLIENT_HEADS.insert(path, content.clone());
+            }
+            Some(content)
+        }
+        Err(_) => {
+            tracing::warn!(path = %path.display(), "Client head file not found");
+            None
+        }
+    }
+}
 
 fn split_head_inject_units(tags: &str) -> Vec<String> {
     let mut units = Vec::new();
@@ -143,9 +171,7 @@ pub fn escape_html(text: &str) -> String {
         .into_owned()
 }
 
-pub struct RscHtmlRenderer {
-    runtime: Arc<JsExecutionRuntime>,
-    template_cache: parking_lot::Mutex<Option<String>>,
+pub struct HtmlShell {
     public_dir: PathBuf,
 }
 
@@ -195,9 +221,12 @@ pub(crate) fn inject_css_links_into(mut result: String, css_links: &[String]) ->
     let mut stylesheet_links = Vec::new();
     let mut preload_links = Vec::new();
 
+    let head_end = find_closing_head_tag(&result);
+    let head = &result[..head_end.unwrap_or(result.len())];
+
     for href in css_links {
         if let Some(font_url) = href.strip_prefix("preload:") {
-            if RscHtmlRenderer::template_has_href(&result, font_url) {
+            if HtmlShell::template_has_href(head, font_url) {
                 continue;
             }
             let type_attr = if font_url.ends_with(".woff") {
@@ -211,13 +240,13 @@ pub(crate) fn inject_css_links_into(mut result: String, css_links: &[String]) ->
             };
             preload_links.push(format!(
                 r#"<link rel="preload" href="{}" as="font" type="{}" crossorigin>"#,
-                RscHtmlRenderer::escape_html_attribute(font_url),
+                HtmlShell::escape_html_attribute(font_url),
                 type_attr
             ));
-        } else if !RscHtmlRenderer::template_has_href(&result, href) {
+        } else if !HtmlShell::template_has_href(head, href) {
             stylesheet_links.push(format!(
                 r#"<link rel="stylesheet" href="{}">"#,
-                RscHtmlRenderer::escape_html_attribute(href)
+                HtmlShell::escape_html_attribute(href)
             ));
         }
     }
@@ -226,50 +255,31 @@ pub(crate) fn inject_css_links_into(mut result: String, css_links: &[String]) ->
         return result;
     }
 
-    if find_closing_head_tag(&result).is_none() {
+    let Some(head_end) = head_end else {
         let mut combined = Vec::with_capacity(preload_links.len() + stylesheet_links.len());
         combined.extend(preload_links);
         combined.extend(stylesheet_links);
         let block = format!("{}\n", combined.join("\n"));
         result.insert_str(0, &block);
         return result;
+    };
+
+    let preload_at = HtmlShell::first_stylesheet_link_offset(head).unwrap_or(head_end);
+
+    if !stylesheet_links.is_empty() {
+        result.insert_str(head_end, &format!("{}\n", stylesheet_links.join("\n")));
     }
 
     if !preload_links.is_empty() {
-        let preload_block = format!("{}\n", preload_links.join("\n"));
-        let insert_at = RscHtmlRenderer::first_stylesheet_link_offset(&result)
-            .or_else(|| find_closing_head_tag(&result));
-        if let Some(pos) = insert_at {
-            result.insert_str(pos, &preload_block);
-        }
-    }
-
-    if !stylesheet_links.is_empty() {
-        let stylesheet_block = format!("{}\n", stylesheet_links.join("\n"));
-        if let Some(head_end) = find_closing_head_tag(&result) {
-            result.insert_str(head_end, &stylesheet_block);
-        }
+        result.insert_str(preload_at, &format!("{}\n", preload_links.join("\n")));
     }
 
     result
 }
 
-impl RscHtmlRenderer {
-    pub fn new(runtime: Arc<JsExecutionRuntime>) -> Self {
-        Self::with_public_dir(runtime, PathBuf::from("dist/client"))
-    }
-
-    pub fn with_public_dir(runtime: Arc<JsExecutionRuntime>, public_dir: PathBuf) -> Self {
-        Self { runtime, template_cache: parking_lot::Mutex::new(None), public_dir }
-    }
-
-    pub fn runtime(&self) -> &Arc<JsExecutionRuntime> {
-        &self.runtime
-    }
-
-    pub fn clear_template_cache(&self) {
-        let mut cache = self.template_cache.lock();
-        *cache = None;
+impl HtmlShell {
+    pub fn new(public_dir: PathBuf) -> Self {
+        Self { public_dir }
     }
 
     pub async fn load_template(
@@ -279,25 +289,11 @@ impl RscHtmlRenderer {
         vite_host: &str,
         vite_port: u16,
     ) -> Result<String, RariError> {
-        if cache_enabled {
-            let cache = self.template_cache.lock();
-            if let Some(cached_template) = cache.as_ref() {
-                return Ok(cached_template.clone());
-            }
+        if is_dev_mode {
+            return Ok(Self::generate_dev_client_head(vite_host, vite_port));
         }
 
-        let template = if is_dev_mode {
-            Self::generate_dev_client_head(vite_host, vite_port)
-        } else {
-            self.read_client_head_file().await?
-        };
-
-        if cache_enabled {
-            let mut cache = self.template_cache.lock();
-            *cache = Some(template.clone());
-        }
-
-        Ok(template)
+        Ok(load_client_head_file(&self.public_dir, cache_enabled).await.unwrap_or_default())
     }
 
     pub(crate) fn browser_vite_host(host: &str) -> &str {
@@ -362,17 +358,6 @@ import 'http://{host}:{vite_port}/@id/virtual:rari-entry-client';
 "#
         );
         head
-    }
-
-    async fn read_client_head_file(&self) -> Result<String, RariError> {
-        let path = self.public_dir.join("rari-client-head.html");
-        match fs::read_to_string(&path).await {
-            Ok(content) => Ok(content),
-            Err(_) => {
-                tracing::warn!(path = %path.display(), "Client head file not found");
-                Ok(String::new())
-            }
-        }
     }
 
     pub(crate) fn client_head_fragment(template: &str) -> &str {
@@ -714,9 +699,10 @@ import 'http://{host}:{vite_port}/@id/virtual:rari-entry-client';
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, clippy::clone_on_ref_ptr)]
+#[expect(clippy::expect_used)]
 mod tests {
     use rustc_hash::FxHashMap;
+    use uuid::Uuid;
 
     use super::*;
     use crate::server::routing::app_router::{
@@ -761,35 +747,32 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_rsc_html_renderer_creation() {
-        let runtime = Arc::new(JsExecutionRuntime::new(None));
-        let renderer = RscHtmlRenderer::new(runtime.clone());
+    #[tokio::test]
+    async fn test_load_template_is_cached_across_shells() {
+        let public_dir = env::temp_dir().join(format!("rari-client-head-{}", Uuid::new_v4()));
+        fs::create_dir_all(&public_dir).await.expect("temp public dir");
+        let head_file = public_dir.join(CLIENT_HEAD_FILE);
 
-        assert!(Arc::ptr_eq(renderer.runtime(), &runtime));
-    }
+        let load = async |cache_enabled: bool| {
+            HtmlShell::new(public_dir.clone())
+                .load_template(cache_enabled, false, "localhost", 5173)
+                .await
+                .expect("load_template")
+        };
 
-    #[test]
-    fn test_template_cache_clear() {
-        let runtime = Arc::new(JsExecutionRuntime::new(None));
-        let renderer = RscHtmlRenderer::new(runtime);
+        assert_eq!(load(true).await, "", "a missing file is an empty head");
+        fs::write(&head_file, "first").await.expect("write head");
+        assert_eq!(load(true).await, "first", "a missing file must not be cached");
+        fs::write(&head_file, "second").await.expect("write head");
+        assert_eq!(load(true).await, "first");
+        assert_eq!(load(false).await, "second");
 
-        {
-            let mut cache = renderer.template_cache.lock();
-            *cache = Some("<html></html>".to_string());
-        }
-
-        renderer.clear_template_cache();
-
-        {
-            let cache = renderer.template_cache.lock();
-            assert!(cache.is_none());
-        }
+        let _ = fs::remove_dir_all(public_dir).await;
     }
 
     #[test]
     fn test_generate_dev_client_head() {
-        let template = RscHtmlRenderer::generate_dev_client_head_with_css("localhost", 5173, None);
+        let template = HtmlShell::generate_dev_client_head_with_css("localhost", 5173, None);
         assert!(template.contains("http://localhost:5173/@react-refresh"));
         assert!(template.contains("injectIntoGlobalHook"));
         assert!(template.contains("__vite_plugin_react_preamble_installed__"));
@@ -803,16 +786,16 @@ mod tests {
                 < template.find("@vite/client").expect("vite client")
         );
 
-        let remote = RscHtmlRenderer::generate_dev_client_head_with_css("192.168.1.10", 5173, None);
+        let remote = HtmlShell::generate_dev_client_head_with_css("192.168.1.10", 5173, None);
         assert!(remote.contains("http://192.168.1.10:5173/@react-refresh"));
         assert!(remote.contains("http://192.168.1.10:5173/@vite/client"));
         assert!(remote.contains("http://192.168.1.10:5173/@id/virtual:rari-entry-client"));
 
-        let bind_all = RscHtmlRenderer::generate_dev_client_head_with_css("0.0.0.0", 5173, None);
+        let bind_all = HtmlShell::generate_dev_client_head_with_css("0.0.0.0", 5173, None);
         assert!(bind_all.contains("http://localhost:5173/@react-refresh"));
         assert!(bind_all.contains("http://localhost:5173/@vite/client"));
 
-        let ipv6 = RscHtmlRenderer::generate_dev_client_head_with_css("::1", 5173, None);
+        let ipv6 = HtmlShell::generate_dev_client_head_with_css("::1", 5173, None);
         assert!(ipv6.contains("http://[::1]:5173/@react-refresh"));
         assert!(ipv6.contains("http://[::1]:5173/@vite/client"));
         assert!(!ipv6.contains("http://::1:5173"));
@@ -820,7 +803,7 @@ mod tests {
 
     #[test]
     fn test_generate_dev_client_head_includes_layout_css_links() {
-        let template = RscHtmlRenderer::generate_dev_client_head_with_css(
+        let template = HtmlShell::generate_dev_client_head_with_css(
             "localhost",
             5173,
             Some("/src/app/globals.css,/src/app/blog/theme.css"),
@@ -1144,8 +1127,31 @@ import '/entry.js';
     }
 
     #[test]
+    fn test_inject_css_links_only_looks_for_existing_links_in_the_head() {
+        let template = r#"<html><head>
+<!-- </head> --><script>const s = "</head>";</script>
+<link rel="stylesheet" href="/in-head.css">
+</head><body>
+<link rel="stylesheet" href="/in-body.css">
+</body></html>"#;
+        let css_links = vec![
+            "preload:/font.woff2".to_string(),
+            "/in-head.css".to_string(),
+            "/in-body.css".to_string(),
+        ];
+
+        let result = inject_css_links(template, &css_links);
+        let (head, body) = result.split_once("</head><body>").expect("head and body");
+        assert_eq!(head.matches("/in-head.css").count(), 1);
+        assert_eq!(head.matches("/in-body.css").count(), 1);
+        assert_eq!(body.matches("/in-body.css").count(), 1);
+        let preload = head.find("/font.woff2").expect("preload");
+        assert!(preload < head.find("/in-head.css").expect("existing stylesheet"));
+    }
+
+    #[test]
     fn test_css_links_for_route_deduplicates() {
-        let links = RscHtmlRenderer::css_links_for_route(&sample_route_match());
+        let links = HtmlShell::css_links_for_route(&sample_route_match());
 
         assert_eq!(
             links,
@@ -1160,10 +1166,9 @@ import '/entry.js';
 
     #[tokio::test]
     async fn test_assemble_document_rejects_fragment() {
-        let runtime = Arc::new(JsExecutionRuntime::new(None));
-        let renderer = RscHtmlRenderer::new(runtime);
+        let shell = HtmlShell::new(PathBuf::from("dist/client"));
 
-        let err = renderer
+        let err = shell
             .assemble_document("<main>Page</main>".to_string(), false, true, "localhost", 5173, &[])
             .await
             .expect_err("fragment HTML should be rejected");
@@ -1173,13 +1178,12 @@ import '/entry.js';
 
     #[tokio::test]
     async fn test_assemble_document_complete_doc_injects_css() {
-        let runtime = Arc::new(JsExecutionRuntime::new(None));
-        let renderer = RscHtmlRenderer::new(runtime);
+        let shell = HtmlShell::new(PathBuf::from("dist/client"));
         let css_links = vec!["/extra.css".to_string()];
         let html_content =
             "<!DOCTYPE html><html><head></head><body><main>Page</main></body></html>";
 
-        let html = renderer
+        let html = shell
             .assemble_document(html_content.to_string(), false, true, "localhost", 5173, &css_links)
             .await
             .expect("assemble_document should succeed");

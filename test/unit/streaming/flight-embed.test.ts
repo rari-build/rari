@@ -65,7 +65,7 @@ function loadFlightInternals(): FlightInternals {
     '../../../crates/rari/src/rendering/layout/js/streaming_fizz.ts',
   )
   const source = stripTypeScriptTypes(fs.readFileSync(sourcePath, 'utf8'))
-  const hook = 'rari.pumpRscElementStream = pumpRscElementStream'
+  const hook = 'rari.pumpFlightStream = pumpFlightStream'
   if (!source.includes(hook)) throw new Error(`streaming_fizz.ts no longer contains "${hook}"`)
   const exposed = source.replace(
     hook,
@@ -224,6 +224,32 @@ describe('static document assembly', () => {
           expect(
             decoder.decode(finishStaticDocumentBytes(encoder.encode(fizzHtml), head, injection)),
           ).toBe(finishStaticDocument(fizzHtml, head, injection))
+  })
+})
+
+describe('closing head tag lookup', () => {
+  it.each([
+    ['a plain head', '<html><head>', '</head><body></head>'],
+    ['upper-case tags', '<HTML><HEAD><TITLE></head></TITLE>', '</HEAD><BODY>'],
+    ['a comment', '<head><!-- </head> <script> -->', '</head>'],
+    ['a comment opener inside a script', '<head><script>"<!--"</script>', '</head><!-- -->'],
+    ['every text-only element', '<head><style></head></style><title></head></title>', '</head>'],
+    ['a self-closing tag', '<head><script src="/a.js"/>', '</head>'],
+    ['a tag that only starts like one', '<head><titles>', '</head></titles>'],
+  ])('finds it past %s', (_name, before, after) => {
+    expect(findClosingHeadTag(before + after)).toBe(before.length)
+  })
+
+  it.each(['', '<html><body>', '<head><!-- </head>', '<head><script></head>', '<head><script'])(
+    'reports none in %j',
+    html => {
+      expect(findClosingHeadTag(html)).toBe(-1)
+    },
+  )
+
+  it('starts from the beginning on every call', () => {
+    expect(findClosingHeadTag('<head><title>long</title></head>')).toBe(25)
+    expect(findClosingHeadTag('</head>')).toBe(0)
   })
 })
 

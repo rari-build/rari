@@ -8,7 +8,7 @@ async function encodeActionFlight(
 
   try {
     const bytes = await encodeActionFlightResponse(actionResult, refreshElement, renderedSearch)
-    if (binaryKey !== '' && bytes.length > 0) Deno.core.ops.op_rari_put_rsc_binary(binaryKey, bytes)
+    if (binaryKey !== '' && bytes.length > 0) Deno.core.ops.op_rari_put_binary(binaryKey, bytes)
     return { '~actionFlight': true }
   } finally {
     if (g['~rari']) {

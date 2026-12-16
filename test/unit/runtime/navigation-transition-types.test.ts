@@ -74,8 +74,8 @@ describe('commitNavigationPayload', () => {
         order.push('setRenderKey')
         applyNumberUpdater(updater, 0)
       },
-      setRscPayload: () => {
-        order.push('setRscPayload')
+      setFlightPayload: () => {
+        order.push('setFlightPayload')
       },
       setRouteLocation: () => {
         order.push('setRouteLocation')
@@ -91,7 +91,7 @@ describe('commitNavigationPayload', () => {
       'pushState',
       'setRouteLocation',
       'setRenderKey',
-      'setRscPayload',
+      'setFlightPayload',
       'clearHmrError',
       'transition-end',
     ])
@@ -126,8 +126,8 @@ describe('commitNavigationPayload', () => {
       setRenderKey: () => {
         order.push('setRenderKey')
       },
-      setRscPayload: () => {
-        order.push('setRscPayload')
+      setFlightPayload: () => {
+        order.push('setFlightPayload')
       },
       setRouteLocation: () => {
         order.push('setRouteLocation')
@@ -143,7 +143,7 @@ describe('commitNavigationPayload', () => {
       'transition-start',
       'setRouteLocation',
       'setRenderKey',
-      'setRscPayload',
+      'setFlightPayload',
       'clearHmrError',
       'transition-end',
     ])
@@ -179,8 +179,8 @@ describe('commitNavigationPayload', () => {
       setRenderKey: () => {
         order.push('setRenderKey')
       },
-      setRscPayload: () => {
-        order.push('setRscPayload')
+      setFlightPayload: () => {
+        order.push('setFlightPayload')
       },
       setRouteLocation: () => {
         order.push('setRouteLocation')
@@ -214,7 +214,7 @@ describe('commitNavigationPayload', () => {
       'pendingLoading:clear',
       'setRouteLocation',
       'setRenderKey',
-      'setRscPayload',
+      'setFlightPayload',
       'clearHmrError',
       'setCommittedNavigationId',
       'transition-end',
@@ -223,7 +223,7 @@ describe('commitNavigationPayload', () => {
 
   it('skips commit when navigation id is stale', () => {
     const pushState = vi.fn()
-    const setRscPayload = vi.fn<Dispatch<SetStateAction<Payload | undefined>>>()
+    const setFlightPayload = vi.fn<Dispatch<SetStateAction<Payload | undefined>>>()
     vi.stubGlobal('window', {
       history: { pushState, replaceState: vi.fn() },
       dispatchEvent: vi.fn(),
@@ -240,12 +240,12 @@ describe('commitNavigationPayload', () => {
       currentNavigationIdRef: { current: 2 },
       pendingScrollPayloadRef: { current: null },
       setRenderKey: () => {},
-      setRscPayload,
+      setFlightPayload,
       clearHmrError: () => {},
       pendingNavigateCommittedIdRef: { current: null },
     })
 
-    expect(setRscPayload).not.toHaveBeenCalled()
+    expect(setFlightPayload).not.toHaveBeenCalled()
     expect(pushState).not.toHaveBeenCalled()
   })
 
@@ -272,7 +272,7 @@ describe('commitNavigationPayload', () => {
       setRenderKey: () => {
         generationsAtCommit.push(getNavigationTransitionSnapshot().generation)
       },
-      setRscPayload: () => {
+      setFlightPayload: () => {
         generationsAtCommit.push(getNavigationTransitionSnapshot().generation)
       },
       clearHmrError: () => {},
@@ -303,7 +303,7 @@ describe('commitNavigationPayload', () => {
       setRenderKey: updater => {
         applyNumberUpdater(updater, 0)
       },
-      setRscPayload: () => {},
+      setFlightPayload: () => {},
       clearHmrError: () => {},
       pendingNavigateCommittedIdRef,
     })
@@ -354,7 +354,7 @@ describe('commitNavigationPayload', () => {
         currentNavigationIdRef: { current: 11 },
         pendingScrollPayloadRef: { current: null },
         setRenderKey: () => {},
-        setRscPayload: () => {},
+        setFlightPayload: () => {},
         setRouteLocation: () => {},
         clearHmrError: () => {},
         pendingNavigateCommittedIdRef: { current: null },
@@ -395,7 +395,7 @@ describe('commitNavigationPayload', () => {
         currentNavigationIdRef,
         pendingScrollPayloadRef: { current: null },
         setRenderKey: () => {},
-        setRscPayload: () => {},
+        setFlightPayload: () => {},
         setRouteLocation: () => {},
         clearHmrError: () => {},
         pendingNavigateCommittedIdRef: { current: null },

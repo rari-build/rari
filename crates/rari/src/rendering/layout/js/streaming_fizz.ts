@@ -59,10 +59,6 @@
     return nonce ? `<script nonce="${nonce}">` : '<script>'
   }
 
-  function rariStreamingCompleteScript(nonce: string): string {
-    return `${rariScriptOpen(nonce)}if(!window['~rari'])window['~rari']={};window['~rari'].streaming={complete:true}</script>`
-  }
-
   type RariFlightItem = Readonly<{ type: 'line'; line: string } | { type: 'binary'; b64: string }>
 
   function rariFormatFlightItems(items: readonly RariFlightItem[], nonce: string): string {
@@ -92,6 +88,7 @@
   }
 
   const RARI_ENCODER = new TextEncoder()
+  const RARI_DECODER = new TextDecoder()
   const RARI_EMPTY_BYTES = new Uint8Array(0)
   const RARI_NEWLINE_BYTES = RARI_ENCODER.encode('\n')
   const RARI_DOCTYPE_BYTES = RARI_ENCODER.encode('<!DOCTYPE html>\n')
@@ -114,7 +111,7 @@
 
   function rariDecodeThroughTagEnd(bytes: Uint8Array): string {
     const end = bytes.indexOf(RARI_TAG_END)
-    return new TextDecoder().decode(end === -1 ? bytes : bytes.subarray(0, end + 1))
+    return RARI_DECODER.decode(end === -1 ? bytes : bytes.subarray(0, end + 1))
   }
 
   function rariMatchesAscii(bytes: Uint8Array, at: number, needle: string, ignoreCase: boolean) {
@@ -144,7 +141,7 @@
       if (!rariMatchesAscii(bytes, i, HEAD_CLOSE, true)) continue
       tried += 1
       if (tried > RARI_HEAD_CANDIDATE_LIMIT) return null
-      const prefix = new TextDecoder().decode(bytes.subarray(0, i + HEAD_CLOSE.length))
+      const prefix = RARI_DECODER.decode(bytes.subarray(0, i + HEAD_CLOSE.length))
       if (rariFindClosingHeadTag(prefix) === prefix.length - HEAD_CLOSE.length) return i
     }
     return -1
@@ -545,128 +542,50 @@
     return `<div class=rari-error style=color:red;border:1px_solid_red;padding:10px;border-radius:4px;background-color:#fff5f5><strong>Error loading content: </strong>${errMsg}</div>`
   }
 
-  function isHtmlTagNameTerminator(ch: string): boolean {
-    return ch === '>' || ch === '/' || ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r'
+  const RARI_HEAD_SCAN = /<(?:!--|\/head>|(script|style|title|textarea|noscript)(?=[\t\n\r />]))/gi
+
+  const RARI_RAW_TEXT_CLOSE: Readonly<Record<string, RegExp>> = {
+    script: /<\/script>/gi,
+    style: /<\/style>/gi,
+    title: /<\/title>/gi,
+    textarea: /<\/textarea>/gi,
+    noscript: /<\/noscript>/gi,
   }
 
-  function rariTryEnterRawTag(
-    html: string,
-    i: number,
-    open: string,
-    close: string,
-  ): { readonly i: number; readonly rawClose: string | null } | null {
-    if (html.slice(i, i + open.length).toLowerCase() !== open) return null
-    const after = i + open.length
-    if (after < html.length && !isHtmlTagNameTerminator(html.charAt(after))) return null
-    const gt = html.indexOf('>', i)
-    if (gt === -1) return { i: -1, rawClose: null }
-    const openEnd = gt + 1
-    if (gt >= 1 && html.charAt(gt - 1) === '/') return { i: openEnd, rawClose: null }
-    return { i: openEnd, rawClose: close }
-  }
-
-  type HeadDataStep =
-    | { readonly kind: 'comment'; readonly i: number }
-    | { readonly kind: 'found'; readonly i: number }
-    | { readonly kind: 'error' }
-    | { readonly kind: 'raw'; readonly i: number; readonly rawClose: string | null }
-    | { readonly kind: 'advance'; readonly i: number }
-
-  function rariScanHeadDataState(
-    html: string,
-    i: number,
-    headClose: string,
-    rawTags: ReadonlyArray<{ readonly open: string; readonly close: string }>,
-  ): HeadDataStep {
-    if (html.startsWith('<!--', i)) return { kind: 'comment', i: i + 4 }
-    if (html.slice(i, i + headClose.length).toLowerCase() === headClose) {
-      return { kind: 'found', i }
+  function rariProcessHeadScanMatch(html: string, match: RegExpExecArray): number | null {
+    const at = match.index
+    if (match[0] === '<!--') {
+      const end = html.indexOf('-->', at + 4)
+      if (end === -1) return null
+      RARI_HEAD_SCAN.lastIndex = end + 3
+      return -1
     }
-    for (const { open, close } of rawTags) {
-      const entered = rariTryEnterRawTag(html, i, open, close)
-      if (entered == null) continue
-      if (entered.i === -1) return { kind: 'error' }
-      return { kind: 'raw', i: entered.i, rawClose: entered.rawClose }
-    }
-    return { kind: 'advance', i: i + 1 }
-  }
 
-  type HeadScanState = 'data' | 'comment' | { readonly rawClose: string }
+    const rawTag = match[1] as string | undefined
+    if (rawTag === undefined) return at
 
-  function rariAdvanceCommentState(
-    html: string,
-    i: number,
-  ): { readonly i: number; readonly done: boolean } {
-    if (html.startsWith('-->', i)) return { i: i + 3, done: true }
-    return { i: i + 1, done: false }
-  }
+    const openEnd = html.indexOf('>', at)
+    if (openEnd === -1) return null
+    RARI_HEAD_SCAN.lastIndex = openEnd + 1
+    if (html.charAt(openEnd - 1) === '/') return -1
 
-  function rariAdvanceRawCloseState(
-    html: string,
-    i: number,
-    close: string,
-  ): { readonly i: number; readonly done: boolean } {
-    if (html.slice(i, i + close.length).toLowerCase() === close) {
-      return { i: i + close.length, done: true }
-    }
-    return { i: i + 1, done: false }
-  }
-
-  function rariApplyHeadDataStep(
-    state: HeadScanState,
-    step: HeadDataStep,
-  ): { readonly state: HeadScanState; readonly i: number; readonly result: number | null } {
-    if (step.kind === 'found') return { state, i: step.i, result: step.i }
-    if (step.kind === 'error') return { state, i: 0, result: -1 }
-    if (step.kind === 'comment') return { state: 'comment', i: step.i, result: null }
-    if (step.kind === 'raw') {
-      return {
-        state: step.rawClose != null ? { rawClose: step.rawClose } : state,
-        i: step.i,
-        result: null,
-      }
-    }
-    return { state, i: step.i, result: null }
+    const close = RARI_RAW_TEXT_CLOSE[rawTag.toLowerCase()]
+    close.lastIndex = openEnd + 1
+    if (!close.test(html)) return null
+    RARI_HEAD_SCAN.lastIndex = close.lastIndex
+    return -1
   }
 
   function rariFindClosingHeadTag(html: string): number {
-    const HEAD_CLOSE = '</head>'
-    const RAW_TAGS: ReadonlyArray<{ readonly open: string; readonly close: string }> = [
-      { open: '<script', close: '</script>' },
-      { open: '<style', close: '</style>' },
-      { open: '<title', close: '</title>' },
-      { open: '<textarea', close: '</textarea>' },
-      { open: '<noscript', close: '</noscript>' },
-    ]
+    RARI_HEAD_SCAN.lastIndex = 0
+    for (;;) {
+      const match = RARI_HEAD_SCAN.exec(html)
+      if (!match) return -1
 
-    let state: HeadScanState = 'data'
-    let i = 0
-
-    while (i < html.length) {
-      if (state === 'data') {
-        const applied = rariApplyHeadDataStep(
-          state,
-          rariScanHeadDataState(html, i, HEAD_CLOSE, RAW_TAGS),
-        )
-        if (applied.result != null) return applied.result
-        state = applied.state
-        i = applied.i
-        continue
-      }
-
-      if (state === 'comment') {
-        const step = rariAdvanceCommentState(html, i)
-        if (step.done) state = 'data'
-        i = step.i
-        continue
-      }
-
-      const step = rariAdvanceRawCloseState(html, i, state.rawClose)
-      if (step.done) state = 'data'
-      i = step.i
+      const result = rariProcessHeadScanMatch(html, match)
+      if (result === null) return -1
+      if (result !== -1) return result
     }
-
-    return -1
   }
 
   function rariInjectHeadContent(
@@ -711,7 +630,6 @@
     let flightPumpCount = 0
     let flightBootstrapped = false
     let strippedDoctype = false
-    let completeScriptSent = false
     let finalPackageSent = false
     let headInjected = false
     let headPending = ''
@@ -781,12 +699,6 @@
       return session.pumpFizzChunk(combined)
     }
 
-    const takeCompleteScript = (): string => {
-      if (completeScriptSent) return ''
-      completeScriptSent = true
-      return rariStreamingCompleteScript(nonce)
-    }
-
     const markFinalPackageSent = () => {
       finalPackageSent = true
       // Drop the mpsc sender in this turn so HTTP endgame coalesce sees
@@ -814,7 +726,7 @@
       // "tail", that yield lets HTTP flush a penultimate chunk alone.
       if (ensureSourceComplete) await ensureSourceComplete()
       const flight = takeFlightBootstrap() + (await liveFlight.collectAllRemainingText(nonce))
-      const combined = before + flight + takeErrorHtml() + takeCompleteScript() + after
+      const combined = before + flight + takeErrorHtml() + after
       if (!combined) return true
 
       // Sync try-send when possible so we don't microtask-yield before op_fizz_done.
@@ -844,8 +756,7 @@
       rariStreamLog('mux.drainRemaining.start')
       if (ensureSourceComplete) await ensureSourceComplete()
       const flight = takeFlightBootstrap() + (await liveFlight.collectAllRemainingText(nonce))
-      const complete = takeCompleteScript()
-      const tail = takeErrorHtml() + flight + complete
+      const tail = takeErrorHtml() + flight
       if (tail) {
         const status = Deno.core.ops.op_fizz_chunk_try(session.streamId, tail)
         if (status === 2) {
@@ -922,7 +833,7 @@
 
     const bundlerConfig = g['~rari']?.clientReferenceManifest ?? {}
 
-    const rscSource = rariRenderFlightChunks(
+    const flightSource = rariRenderFlightChunks(
       capturedElement,
       bundlerConfig,
       rariFlightRenderOptions((error: unknown) => {
@@ -933,7 +844,7 @@
     rariStreamLog('rsc.stream.ready')
 
     const { flightReadable, liveFlight, ensureSourceComplete } =
-      rariCreatePullFlightFanout(rscSource)
+      rariCreatePullFlightFanout(flightSource)
 
     const fullDoc = await rariCreateStreamingRoot(flightReadable, pathname)
 
@@ -993,7 +904,7 @@
 
     const headClose = headContent ? rariFindClosingHeadByte(body) : -1
     if (headClose === null) {
-      const html = new TextDecoder().decode(fizzBytes)
+      const html = RARI_DECODER.decode(fizzBytes)
       return RARI_ENCODER.encode(rariFinishStaticDocument(html, headContent, bodyInjection))
     }
 
@@ -1049,7 +960,7 @@
     const bundlerConfig = g['~rari']?.clientReferenceManifest ?? {}
 
     try {
-      const rscSource = rariRenderFlightChunks(
+      const flightSource = rariRenderFlightChunks(
         capturedElement,
         bundlerConfig,
         rariFlightRenderOptions((error: unknown) => {
@@ -1059,7 +970,7 @@
       )
 
       const { flightReadable, liveFlight, ensureSourceComplete } =
-        rariCreatePullFlightFanout(rscSource)
+        rariCreatePullFlightFanout(flightSource)
 
       const fullDoc = await rariCreateStreamingRoot(flightReadable, options.pathname)
 
@@ -1094,9 +1005,8 @@
 
       const fizzBytes = await readChunksToUint8Array(fizzSource)
       const flightScripts = await rariCollectFlightEmbedScripts(liveFlight, nonce)
-      const bodyInjection = `${flightScripts}\n${rariStreamingCompleteScript(nonce)}`
 
-      return rariFinishStaticDocumentBytes(fizzBytes, headContent, bodyInjection)
+      return rariFinishStaticDocumentBytes(fizzBytes, headContent, flightScripts)
     } catch (error) {
       if (rariIsNotFoundError(error) || caughtErrors.some(rariIsNotFoundError)) {
         throw rariCreateNotFoundError()
@@ -1105,7 +1015,7 @@
     }
   }
 
-  async function pumpRscElementStream(
+  async function pumpFlightStream(
     element: unknown,
     pumpChunk: (text: string) => Promise<boolean>,
   ): Promise<void> {
@@ -1147,5 +1057,5 @@
   rari.renderStreamingDocument = renderStreamingDocument
   rari.renderStaticDocument = renderStaticDocument
   rari.injectStreamError = injectStreamError
-  rari.pumpRscElementStream = pumpRscElementStream
+  rari.pumpFlightStream = pumpFlightStream
 })()

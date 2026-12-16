@@ -1,4 +1,4 @@
-//! Cancel-correct exclusive access to the shared [`RscRenderer`].
+//! Cancel-correct exclusive access to the shared [`RenderEngine`].
 //!
 //! Holding a `tokio::sync::Mutex` across `.await` is cancel-unsafe: if the
 //! caller is cancelled mid-await, the guard drops and shared state can be left
@@ -8,19 +8,19 @@ use std::{future::Future, sync::Arc};
 
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
-use crate::{RscRenderer, error::RariError};
+use crate::{RenderEngine, error::RariError};
 
 /// Run `f` with exclusive access to the renderer on a spawned task.
 ///
 /// The spawned task is not cancelled when the caller is, so mutex critical
 /// sections that `.await` still complete and leave shared state consistent.
 pub async fn run_with_renderer<T, F, Fut>(
-    renderer: Arc<Mutex<RscRenderer>>,
+    renderer: Arc<Mutex<RenderEngine>>,
     f: F,
 ) -> Result<T, RariError>
 where
     T: Send + 'static,
-    F: FnOnce(OwnedMutexGuard<RscRenderer>) -> Fut + Send + 'static,
+    F: FnOnce(OwnedMutexGuard<RenderEngine>) -> Fut + Send + 'static,
     Fut: Future<Output = T> + Send + 'static,
 {
     tokio::spawn(async move {
@@ -39,12 +39,12 @@ where
 
 /// Like [`run_with_renderer`], but flattens an inner `Result`.
 pub async fn run_with_renderer_result<T, F, Fut>(
-    renderer: Arc<Mutex<RscRenderer>>,
+    renderer: Arc<Mutex<RenderEngine>>,
     f: F,
 ) -> Result<T, RariError>
 where
     T: Send + 'static,
-    F: FnOnce(OwnedMutexGuard<RscRenderer>) -> Fut + Send + 'static,
+    F: FnOnce(OwnedMutexGuard<RenderEngine>) -> Fut + Send + 'static,
     Fut: Future<Output = Result<T, RariError>> + Send + 'static,
 {
     run_with_renderer(renderer, f).await?

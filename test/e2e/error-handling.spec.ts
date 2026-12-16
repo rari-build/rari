@@ -1,9 +1,10 @@
 import { expect, test } from '@playwright/test'
+import { gotoInteractive } from './shared/helpers'
 
 test.describe('Error Handling', () => {
   test.describe('Error Boundaries', () => {
     test('should catch component errors with error boundary', async ({ page }) => {
-      await page.goto(`/error-test`)
+      await gotoInteractive(page, `/error-test`)
 
       await expect(page.locator('[data-testid="error-test-page"]')).toBeVisible()
 
@@ -16,7 +17,7 @@ test.describe('Error Handling', () => {
     })
 
     test('should allow error recovery with reset button', async ({ page }) => {
-      await page.goto(`/error-test`)
+      await gotoInteractive(page, `/error-test`)
 
       await page.click('[data-testid="trigger-error-button"]')
       await expect(page.locator('[data-testid="error-boundary"]')).toBeVisible()
@@ -27,7 +28,7 @@ test.describe('Error Handling', () => {
     })
 
     test('should display error message in error boundary', async ({ page }) => {
-      await page.goto(`/error-test`)
+      await gotoInteractive(page, `/error-test`)
 
       await page.click('[data-testid="trigger-error-button"]')
 
@@ -39,7 +40,7 @@ test.describe('Error Handling', () => {
 
   test.describe('Layout Error Boundaries', () => {
     test('should catch layout errors', async ({ page }) => {
-      await page.goto(`/error-layout`)
+      await gotoInteractive(page, `/error-layout`)
 
       await expect(page.locator('[data-testid="error-layout"]')).toBeVisible()
       await expect(page.locator('[data-testid="error-layout-page"]')).toBeVisible()
@@ -53,7 +54,7 @@ test.describe('Error Handling', () => {
     })
 
     test('should allow layout error recovery', async ({ page }) => {
-      await page.goto(`/error-layout`)
+      await gotoInteractive(page, `/error-layout`)
 
       await page.click('[data-testid="trigger-layout-error-button"]')
       await expect(page.locator('[data-testid="layout-error-boundary"]')).toBeVisible()
@@ -66,7 +67,7 @@ test.describe('Error Handling', () => {
 
   test.describe('Nested Error Boundaries', () => {
     test('should catch errors in nested routes', async ({ page }) => {
-      await page.goto(`/nested-error/child`)
+      await gotoInteractive(page, `/nested-error/child`)
 
       await expect(page.locator('[data-testid="nested-error-child-page"]')).toBeVisible()
 
@@ -79,7 +80,7 @@ test.describe('Error Handling', () => {
     })
 
     test('should isolate errors to nearest error boundary', async ({ page }) => {
-      await page.goto(`/nested-error/child`)
+      await gotoInteractive(page, `/nested-error/child`)
 
       await page.click('[data-testid="trigger-nested-error-button"]')
 
@@ -90,7 +91,7 @@ test.describe('Error Handling', () => {
     })
 
     test('should allow nested error recovery', async ({ page }) => {
-      await page.goto(`/nested-error/child`)
+      await gotoInteractive(page, `/nested-error/child`)
 
       await page.click('[data-testid="trigger-nested-error-button"]')
       await expect(page.locator('[data-testid="nested-error-boundary"]')).toBeVisible()
@@ -162,7 +163,7 @@ test.describe('Error Handling', () => {
 
   test.describe('Error Propagation', () => {
     test('should not affect other routes after error', async ({ page }) => {
-      await page.goto(`/error-test`)
+      await gotoInteractive(page, `/error-test`)
       await page.click('[data-testid="trigger-error-button"]')
       await expect(page.locator('[data-testid="error-boundary"]')).toBeVisible()
 
@@ -172,7 +173,7 @@ test.describe('Error Handling', () => {
     })
 
     test('should handle navigation from error state', async ({ page }) => {
-      await page.goto(`/error-test`)
+      await gotoInteractive(page, `/error-test`)
       await page.click('[data-testid="trigger-error-button"]')
       await expect(page.locator('[data-testid="error-boundary"]')).toBeVisible()
 
@@ -184,7 +185,7 @@ test.describe('Error Handling', () => {
 
   test.describe('Error Boundary Rendering', () => {
     test('should render error boundary UI correctly', async ({ page }) => {
-      await page.goto(`/error-test`)
+      await gotoInteractive(page, `/error-test`)
       await page.click('[data-testid="trigger-error-button"]')
 
       const errorBoundary = page.locator('[data-testid="error-boundary"]')
@@ -195,7 +196,7 @@ test.describe('Error Handling', () => {
     })
 
     test('should render layout error boundary UI correctly', async ({ page }) => {
-      await page.goto(`/error-layout`)
+      await gotoInteractive(page, `/error-layout`)
       await page.click('[data-testid="trigger-layout-error-button"]')
 
       const layoutErrorBoundary = page.locator('[data-testid="layout-error-boundary"]')

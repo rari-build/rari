@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import { describe, expect, it } from 'vite-plus/test'
 
-interface RscPayload {
+interface FlightPayload {
   text: string
   binary?: Uint8Array
 }
@@ -14,11 +14,11 @@ const jsDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '../../../crates/rari/src/rendering/base/js',
 )
-const source = ['stream_utils.ts', 'rsc_renderer.ts']
+const source = ['stream_utils.ts', 'flight_renderer.ts']
   .map(file => stripTypeScriptTypes(fs.readFileSync(path.join(jsDir, file), 'utf8')))
   .join('\n')
 
-function renderer(payload: Uint8Array): (element: unknown) => Promise<RscPayload> {
+function renderer(payload: Uint8Array): (element: unknown) => Promise<FlightPayload> {
   const sandbox: Record<string, unknown> = { TextDecoder, TextEncoder, console }
   sandbox.g = sandbox
   sandbox['~flightServer'] = {
@@ -33,17 +33,18 @@ function renderer(payload: Uint8Array): (element: unknown) => Promise<RscPayload
   }
   vm.runInNewContext(source, sandbox)
 
-  const render: unknown = sandbox.renderToRscPayload
-  if (!isRenderer(render)) throw new TypeError('rsc_renderer.ts did not define renderToRscPayload')
+  const render: unknown = sandbox.renderToFlightPayload
+  if (!isRenderer(render))
+    throw new TypeError('flight_renderer.ts did not define renderToFlightPayload')
 
   return render
 }
 
-function isRenderer(value: unknown): value is (element: unknown) => Promise<RscPayload> {
+function isRenderer(value: unknown): value is (element: unknown) => Promise<FlightPayload> {
   return typeof value === 'function'
 }
 
-describe('renderToRscPayload', () => {
+describe('renderToFlightPayload', () => {
   it('returns the exact text and no binary copy for a UTF-8 payload', async () => {
     const text = '0:["$","p",null,{"children":"héllo ✓"}]\n'
     const payload = await renderer(new TextEncoder().encode(text))(null)

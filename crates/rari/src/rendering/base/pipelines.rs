@@ -4,7 +4,7 @@ use deno_core::FastString;
 use tokio::sync::OnceCell;
 
 use super::constants::{
-    ACTION_SCRIPT, ROUTE_COMPOSER_SCRIPT, RSC_RENDERER_SCRIPT, STREAMING_FIZZ_SCRIPT,
+    ACTION_SCRIPT, FLIGHT_RENDERER_SCRIPT, ROUTE_COMPOSER_SCRIPT, STREAMING_FIZZ_SCRIPT,
     STREAMING_PIPELINE_READY_CHECK,
 };
 use crate::{
@@ -14,7 +14,7 @@ use crate::{
 
 type TranspiledScript = OnceLock<Result<String, String>>;
 
-static RSC_RENDERER_JS: TranspiledScript = OnceLock::new();
+static FLIGHT_RENDERER_JS: TranspiledScript = OnceLock::new();
 static ROUTE_COMPOSER_JS: TranspiledScript = OnceLock::new();
 static STREAMING_FIZZ_JS: TranspiledScript = OnceLock::new();
 static ACTION_JS: TranspiledScript = OnceLock::new();
@@ -35,27 +35,27 @@ fn transpiled(
 
 #[derive(Clone, Copy)]
 enum PipelineScripts {
-    Rsc,
+    Flight,
     Streaming,
 }
 
 pub struct RenderPipelines {
     runtime: Arc<JsExecutionRuntime>,
     streaming: OnceCell<()>,
-    rsc: OnceCell<()>,
+    flight: OnceCell<()>,
 }
 
 impl RenderPipelines {
     pub fn new(runtime: Arc<JsExecutionRuntime>) -> Self {
-        Self { runtime, streaming: OnceCell::new(), rsc: OnceCell::new() }
+        Self { runtime, streaming: OnceCell::new(), flight: OnceCell::new() }
     }
 
     pub fn runtime(&self) -> &Arc<JsExecutionRuntime> {
         &self.runtime
     }
 
-    pub async fn ensure_rsc_pipeline(&self) -> Result<(), RariError> {
-        self.rsc.get_or_try_init(|| async { self.load_rsc_pipeline().await }).await?;
+    pub async fn ensure_flight_pipeline(&self) -> Result<(), RariError> {
+        self.flight.get_or_try_init(|| async { self.load_flight_pipeline().await }).await?;
         Ok(())
     }
 
@@ -70,18 +70,18 @@ impl RenderPipelines {
         }
         self.load_pipeline_scripts(PipelineScripts::Streaming).await?;
         let _ = self.streaming.set(());
-        let _ = self.rsc.set(());
+        let _ = self.flight.set(());
         Ok(true)
     }
 
-    async fn load_rsc_pipeline(&self) -> Result<(), RariError> {
-        self.load_pipeline_scripts(PipelineScripts::Rsc).await?;
+    async fn load_flight_pipeline(&self) -> Result<(), RariError> {
+        self.load_pipeline_scripts(PipelineScripts::Flight).await?;
 
         let ready = self
             .runtime
             .execute_script(
-                "<check_rsc>".to_string(),
-                "typeof globalThis.renderToRsc === 'function' && typeof globalThis['~rari']?.composeRoute === 'function' && typeof globalThis['~rari']?.createPageElement === 'function' && typeof globalThis['~rari']?.wrapLayoutReuse === 'function' && typeof globalThis['~rari']?.stampLayoutPath === 'function'".to_string(),
+                "<check_flight>".to_string(),
+                "typeof globalThis.renderToFlight === 'function' && typeof globalThis['~rari']?.composeRoute === 'function' && typeof globalThis['~rari']?.createPageElement === 'function' && typeof globalThis['~rari']?.wrapLayoutReuse === 'function' && typeof globalThis['~rari']?.stampLayoutPath === 'function'".to_string(),
             )
             .await
             .map_err(|e| {
@@ -135,9 +135,9 @@ impl RenderPipelines {
     fn pipeline_scripts(
         mode: PipelineScripts,
     ) -> Result<Vec<(&'static str, &'static str)>, RariError> {
-        let rsc_renderer = (
-            "rsc_renderer.js",
-            transpiled(&RSC_RENDERER_JS, "rsc_renderer.ts", RSC_RENDERER_SCRIPT)?,
+        let flight_renderer = (
+            "flight_renderer.js",
+            transpiled(&FLIGHT_RENDERER_JS, "flight_renderer.ts", FLIGHT_RENDERER_SCRIPT)?,
         );
         let route_composer = (
             "route_composer.js",
@@ -145,9 +145,9 @@ impl RenderPipelines {
         );
         let action = ("action.js", transpiled(&ACTION_JS, "action.ts", ACTION_SCRIPT)?);
         Ok(match mode {
-            PipelineScripts::Rsc => vec![rsc_renderer, route_composer, action],
+            PipelineScripts::Flight => vec![flight_renderer, route_composer, action],
             PipelineScripts::Streaming => vec![
-                rsc_renderer,
+                flight_renderer,
                 route_composer,
                 (
                     "streaming_fizz.js",
@@ -183,7 +183,7 @@ mod tests {
     #[test]
     fn pipeline_scripts_are_transpiled_once() {
         let first = RenderPipelines::pipeline_scripts(PipelineScripts::Streaming).unwrap();
-        let second = RenderPipelines::pipeline_scripts(PipelineScripts::Rsc).unwrap();
+        let second = RenderPipelines::pipeline_scripts(PipelineScripts::Flight).unwrap();
 
         for (name, script) in &first {
             assert!(name.ends_with(".js"));

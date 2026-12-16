@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::{
     error::RariError,
     rendering::layout::{LayoutRenderer, create_layout_context},
-    runtime::{factory::JsRuntimeInterface, ops::RscBinarySlot},
+    runtime::{factory::JsRuntimeInterface, ops::BinarySlot},
     server::{
         ServerState,
         cache::revalidate::{
@@ -670,7 +670,7 @@ async fn handle_server_action_at_path(
     request_context.set_action_body(Vec::from(body));
     request_context.set_action_call(call_json);
 
-    if let Err(e) = state.pipelines.ensure_rsc_pipeline().await {
+    if let Err(e) = state.pipelines.ensure_flight_pipeline().await {
         tracing::error!("Failed to ensure RSC pipeline for server action: {}", e);
         return Ok(rpc_action_error_response(
             &e,
@@ -842,7 +842,7 @@ async fn handle_server_action_at_path(
         };
     }
 
-    let flight_binary = RscBinarySlot::new();
+    let flight_binary = BinarySlot::new();
     let encode_script = format!(
         "globalThis['~rari'].encodeActionFlight({}, {})",
         serde_json::to_string(flight_binary.key()).unwrap_or_default(),

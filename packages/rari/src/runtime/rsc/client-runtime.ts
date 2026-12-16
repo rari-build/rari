@@ -2,7 +2,7 @@ import { RARI_EVENTS } from '@/shared/rari-events'
 import { emitRariEvent } from '@/shared/router-bus'
 import { isRecord } from '@/shared/utils/type-guards'
 import { installRscChunkLoader, requireClientComponent } from '../shared/get-client-component'
-import { getClientComponents, getRariGlobal, getRariWindowBag } from '../shared/rari-global'
+import { getClientComponents, getRariGlobal } from '../shared/rari-global'
 
 getRariGlobal().isDevelopment = process.env.NODE_ENV !== 'production'
 
@@ -15,11 +15,6 @@ declare global {
 if (typeof window !== 'undefined') {
   installRscChunkLoader()
   Reflect.set(globalThis, '__rari_require__', requireClientComponent)
-}
-
-if (typeof window !== 'undefined') {
-  const windowRari = getRariWindowBag()!
-  windowRari.streaming ??= { bufferedRows: [] }
 }
 
 if (import.meta.hot) {

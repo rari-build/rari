@@ -74,18 +74,6 @@ export function readViteBinFromPackageRecord(
   return null
 }
 
-export function getCustomEventDetail<T>(
-  event: Event,
-  predicate: (detail: unknown) => detail is T,
-): T | undefined {
-  if (!(event instanceof CustomEvent)) return undefined
-
-  const detail: unknown = event.detail
-  if (!predicate(detail)) return undefined
-
-  return detail
-}
-
 export function getErrnoCode(error: unknown): string | undefined {
   return isErrnoException(error) ? error.code : undefined
 }

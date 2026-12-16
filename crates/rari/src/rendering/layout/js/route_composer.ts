@@ -58,12 +58,12 @@
     readonly templateKey: string
     readonly errorComponentId?: string
     readonly metadata?: unknown
-    readonly deferRsc?: boolean
+    readonly deferFlight?: boolean
     readonly captureStreamId?: string | null
     readonly expandRootLayout?: boolean
     readonly reuseLayoutPaths?: readonly string[]
     readonly actionPostUrl?: unknown
-    readonly rscBinaryKey?: string | null
+    readonly flightBinaryKey?: string | null
     readonly timings: Record<string, number>
     readonly startTotal: number
   }
@@ -164,23 +164,23 @@
     timings: Record<string, number>,
     startTotal: number,
   ): Promise<unknown> {
-    const startRsc = performance.now()
-    const prepared = await prepareElementForRsc(element, options)
+    const startFlight = performance.now()
+    const prepared = await prepareElementForFlight(element, options)
     if (prepared.deferred) return undefined
 
-    const renderToRscPayload = g.renderToRscPayload
-    if (typeof renderToRscPayload !== 'function') {
-      throw new TypeError('[rari] renderToRscPayload is not available')
+    const renderToFlightPayload = g.renderToFlightPayload
+    if (typeof renderToFlightPayload !== 'function') {
+      throw new TypeError('[rari] renderToFlightPayload is not available')
     }
-    const payload = await renderToRscPayload(prepared.element)
+    const payload = await renderToFlightPayload(prepared.element)
 
-    timings.rscConversion = performance.now() - startRsc
+    timings.flightRender = performance.now() - startFlight
     timings.total = performance.now() - startTotal
 
     return storeRenderResult(payload.text, options, timings, payload.binary)
   }
 
-  async function prepareElementForRsc(
+  async function prepareElementForFlight(
     element: unknown,
     options: ComposeRouteOptions,
   ): Promise<{ element: unknown; deferred: boolean }> {
@@ -202,7 +202,7 @@
       blockingHeadHtml = typeof hoisted.html === 'string' ? hoisted.html : ''
     }
 
-    if (options.deferRsc === true) {
+    if (options.deferFlight === true) {
       captureDeferredElement(rari, options, elementToRender, blockingHeadHtml)
       return { element: elementToRender, deferred: true }
     }
@@ -239,18 +239,18 @@
   }
 
   function storeRenderResult(
-    rscData: unknown,
+    flightText: unknown,
     options: ComposeRouteOptions,
     timings: Record<string, number>,
-    rscBinary?: Uint8Array,
+    flightBinary?: Uint8Array,
   ): unknown {
     const suspense = g['~suspense']
     const boundaries = suspense?.discoveredBoundaries ?? []
     const pendingPromises = suspense?.pendingPromises ?? []
 
-    const binaryKey = options.rscBinaryKey
-    const sentBinary = rscBinary != null && binaryKey != null && binaryKey !== ''
-    if (sentBinary) Deno.core.ops.op_rari_put_rsc_binary(binaryKey, rscBinary)
+    const binaryKey = options.flightBinaryKey
+    const sentBinary = flightBinary != null && binaryKey != null && binaryKey !== ''
+    if (sentBinary) Deno.core.ops.op_rari_put_binary(binaryKey, flightBinary)
 
     const rari = g['~rari']
     const isDynamic = (rari?.useCacheDynamicDepth ?? 0) > 0
@@ -259,8 +259,8 @@
       : [...new Set([...(rari?.pageCacheTags ?? []), ...(g.__rariGetActiveUseCacheTags?.() ?? [])])]
 
     const result = {
-      rsc_data: sentBinary ? '' : rscData,
-      rsc_binary: sentBinary ? true : undefined,
+      flight_text: sentBinary ? '' : flightText,
+      flight_binary: sentBinary ? true : undefined,
       is_dynamic: isDynamic,
       page_cache_tags: pageCacheTags,
       boundaries,

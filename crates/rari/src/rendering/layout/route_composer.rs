@@ -68,7 +68,7 @@ impl RouteComposer {
         template_key_json: &str,
         error_boundary: Option<&ComponentRef>,
         metadata_json: &str,
-        defer_rsc: bool,
+        defer_flight: bool,
         action_post_url_json: &str,
         capture_stream: bool,
         expand_root_layout: bool,
@@ -82,7 +82,7 @@ impl RouteComposer {
             template_key_json,
             error_boundary,
             metadata_json,
-            defer_rsc,
+            defer_flight,
             action_post_url_json,
             capture_stream,
             expand_root_layout,
@@ -100,12 +100,12 @@ impl RouteComposer {
         template_key_json: &str,
         error_boundary: Option<&ComponentRef>,
         metadata_json: &str,
-        defer_rsc: bool,
+        defer_flight: bool,
         action_post_url_json: &str,
         capture_stream: bool,
         expand_root_layout: bool,
         reuse_layout_paths_js: &str,
-        rsc_binary_key_js: &str,
+        flight_binary_key_js: &str,
     ) -> String {
         let layouts_json = Self::layouts_json(layouts);
         let templates_json = Self::templates_json(templates);
@@ -113,7 +113,7 @@ impl RouteComposer {
             serde_json::to_string(error_boundary.map(|b| b.component_id.as_str()).unwrap_or(""))
                 .unwrap_or_else(|_| "\"\"".to_string());
         let capture_stream_id_json = if capture_stream { "__RARI_STREAM_ID__" } else { "null" };
-        let defer_rsc_js = if defer_rsc { "true" } else { "false" };
+        let defer_flight_js = if defer_flight { "true" } else { "false" };
         let expand_root_js = if expand_root_layout { "true" } else { "false" };
 
         format!(
@@ -142,12 +142,12 @@ impl RouteComposer {
                         templateKey: {template_key_json},
                         errorComponentId: {error_component_id_json},
                         metadata: {metadata_json},
-                        deferRsc: {defer_rsc_js},
+                        deferFlight: {defer_flight_js},
                         captureStreamId: {capture_stream_id_json},
                         expandRootLayout: {expand_root_js},
                         reuseLayoutPaths: {reuse_layout_paths_js},
                         actionPostUrl: {action_post_url_json},
-                        rscBinaryKey: {rsc_binary_key_js},
+                        flightBinaryKey: {flight_binary_key_js},
                         timings,
                         startTotal,
                     }});
@@ -287,7 +287,7 @@ mod tests {
         );
 
         assert!(script.contains("expandRootLayout: true"));
-        assert!(script.contains("deferRsc: true"));
+        assert!(script.contains("deferFlight: true"));
         assert!(script.contains("captureStreamId: __RARI_STREAM_ID__"));
         assert!(script.contains("RootLayout"));
     }
@@ -435,7 +435,7 @@ mod tests {
               templateKey: '/',
               errorComponentId: '',
               metadata: {},
-              deferRsc: true,
+              deferFlight: true,
               captureStreamId: null,
               expandRootLayout: true,
               reuseLayoutPaths: [],
@@ -494,7 +494,7 @@ mod tests {
               templateKey: '/',
               errorComponentId: '',
               metadata: {},
-              deferRsc: true,
+              deferFlight: true,
               captureStreamId: null,
               expandRootLayout: true,
               reuseLayoutPaths: [],
@@ -594,7 +594,7 @@ mod tests {
         assert!(script.contains("reuseLayoutPaths"));
         assert!(script.contains(r#""/""#));
         assert!(script.contains("RootLayout"));
-        assert!(script.contains("deferRsc: true"));
+        assert!(script.contains("deferFlight: true"));
         assert!(
             ROUTE_COMPOSER_SCRIPT.contains("wrapLayoutReuse")
                 && ROUTE_COMPOSER_SCRIPT.contains("stampLayoutPath")
@@ -605,17 +605,17 @@ mod tests {
 
     #[test]
     fn test_route_composer_script_streaming_markers() {
-        assert!(ROUTE_COMPOSER_SCRIPT.contains("rsc_data: sentBinary ? '' : rscData"));
-        assert!(ROUTE_COMPOSER_SCRIPT.contains("op_rari_put_rsc_binary(binaryKey, rscBinary)"));
+        assert!(ROUTE_COMPOSER_SCRIPT.contains("flight_text: sentBinary ? '' : flightText"));
+        assert!(ROUTE_COMPOSER_SCRIPT.contains("op_rari_put_binary(binaryKey, flightBinary)"));
         assert!(ROUTE_COMPOSER_SCRIPT.contains("pending_promises: pendingPromises"));
         assert!(ROUTE_COMPOSER_SCRIPT.contains("boundaries,"));
     }
 
     #[test]
-    fn rsc_binary_key_only_set_when_requested() {
+    fn flight_binary_key_only_set_when_requested() {
         let without =
             RouteComposer::format_compose_route_basic("const pageElement = Page();", &[], "\"/\"");
-        assert!(without.contains("rscBinaryKey: null"));
+        assert!(without.contains("flightBinaryKey: null"));
 
         let with = RouteComposer::format_compose_route_with_binary_key(
             "const pageElement = Page();",
@@ -632,7 +632,7 @@ mod tests {
             "[]",
             "\"nav-key\"",
         );
-        assert!(with.contains("rscBinaryKey: \"nav-key\""));
+        assert!(with.contains("flightBinaryKey: \"nav-key\""));
     }
 
     #[test]
@@ -699,7 +699,7 @@ mod tests {
               templateKey: '/about',
               errorComponentId: '',
               metadata: {},
-              deferRsc: true,
+              deferFlight: true,
               captureStreamId: null,
               expandRootLayout: true,
               reuseLayoutPaths: ['/'],
@@ -775,7 +775,7 @@ mod tests {
               templateKey: '/about',
               errorComponentId: '',
               metadata: {},
-              deferRsc: true,
+              deferFlight: true,
               captureStreamId: null,
               expandRootLayout: true,
               reuseLayoutPaths: [],

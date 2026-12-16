@@ -2,9 +2,7 @@ use std::{fmt::Write as _, fs, sync::OnceLock};
 
 use axum::http::{HeaderMap, HeaderValue, header};
 
-use crate::server::config::Config;
-
-const CLIENT_HEAD_FILE: &str = "rari-client-head.html";
+use crate::{rendering::html_shell::CLIENT_HEAD_FILE, server::config::Config};
 
 pub fn font_preload_link_header(head: &str) -> Option<String> {
     let mut entries = Vec::new();

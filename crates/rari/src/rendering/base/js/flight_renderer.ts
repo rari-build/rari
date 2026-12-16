@@ -1,11 +1,11 @@
-interface RscPayload {
+interface FlightPayload {
   readonly text: string
   readonly binary?: Uint8Array
 }
 
 const exactUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
-async function renderToRscPayload(element: unknown): Promise<RscPayload> {
+async function renderToFlightPayload(element: unknown): Promise<FlightPayload> {
   const bundlerConfig = g['~rari']?.clientReferenceManifest ?? {}
 
   const source = rariRenderFlightChunks(element, bundlerConfig, {
@@ -23,9 +23,9 @@ async function renderToRscPayload(element: unknown): Promise<RscPayload> {
   }
 }
 
-async function renderToRsc(element: unknown): Promise<string> {
-  return (await renderToRscPayload(element)).text
+async function renderToFlight(element: unknown): Promise<string> {
+  return (await renderToFlightPayload(element)).text
 }
 
-g.renderToRsc = renderToRsc
-g.renderToRscPayload = renderToRscPayload
+g.renderToFlight = renderToFlight
+g.renderToFlightPayload = renderToFlightPayload

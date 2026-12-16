@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test'
 import process from 'node:process'
 import { expect } from '@playwright/test'
+import { waitForRariRuntime } from './helpers'
 
 function isActionPostResponse(
   response: Readonly<{
@@ -14,10 +15,6 @@ function isActionPostResponse(
     (response.headers()['content-type']?.includes('text/x-component') ||
       response.url().includes('/_rari/action'))
   )
-}
-
-interface ClientReadyWindow extends Window {
-  __rari_client_ready?: boolean
 }
 
 async function waitForClientActions(page: Page) {
@@ -36,9 +33,7 @@ async function waitForClientActions(page: Page) {
     }
   }
 
-  await page.waitForFunction(() => (window as ClientReadyWindow).__rari_client_ready === true, {
-    timeout: 30_000,
-  })
+  await waitForRariRuntime(page, 30_000)
 }
 
 export async function resetActionsFixture(

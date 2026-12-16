@@ -206,7 +206,7 @@ pub struct AppleWebAppMetadata {
 #[non_exhaustive]
 pub enum ChunkedContentType {
     Html,
-    RscFlight,
+    Flight,
 }
 
 #[non_exhaustive]

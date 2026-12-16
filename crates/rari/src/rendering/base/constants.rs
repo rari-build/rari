@@ -12,8 +12,8 @@ pub const ROUTE_COMPOSER_SCRIPT: &str = concat!(
     include_str!("../layout/js/route_composer.ts"),
 );
 pub const STREAMING_FIZZ_SCRIPT: &str = include_str!("../layout/js/streaming_fizz.ts");
-pub const RSC_RENDERER_SCRIPT: &str =
-    concat!(include_str!("js/stream_utils.ts"), include_str!("js/rsc_renderer.ts"),);
+pub const FLIGHT_RENDERER_SCRIPT: &str =
+    concat!(include_str!("js/stream_utils.ts"), include_str!("js/flight_renderer.ts"),);
 
 pub const STREAMING_PIPELINE_READY_CHECK: &str = "typeof globalThis['~rari']?.renderStreamingDocument === 'function' \
         && typeof globalThis['~rari']?.renderStaticDocument === 'function' \

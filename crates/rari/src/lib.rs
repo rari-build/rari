@@ -6,5 +6,5 @@ pub mod server;
 pub mod telemetry;
 mod utils;
 pub use ::async_trait;
-pub use rendering::{base::RscRenderer, html_shell::RscHtmlRenderer};
+pub use rendering::{base::RenderEngine, html_shell::HtmlShell};
 pub use rsc::{ComponentRegistry, extract_dependencies};

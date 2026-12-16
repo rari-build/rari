@@ -315,11 +315,11 @@ pub async fn handle_app_route(
 
             context.metadata = collect_page_metadata(&state, &route_match, &context).await;
 
-            let rsc_result = layout_renderer
+            let flight_result = layout_renderer
                 .render_route(&route_match, &context, Some(Arc::clone(&request_context)))
                 .await;
 
-            let rsc_flight_protocol = match rsc_result {
+            let flight_protocol = match flight_result {
                 Ok(payload) => payload,
                 Err(e) => {
                     if let Some(app_router) = state.app_router.as_ref()
@@ -391,7 +391,7 @@ pub async fn handle_app_route(
                         insert_response_cache_vary_header(&mut cache_headers, cookie_header, false);
                     }
                     let cached_response = response::CachedResponse {
-                        body: Bytes::from(rsc_flight_protocol.clone()),
+                        body: Bytes::from(flight_protocol.clone()),
                         headers: cache_headers,
                         metadata: response::CacheMetadata {
                             cached_at: Instant::now(),
@@ -411,9 +411,7 @@ pub async fn handle_app_route(
                     clippy::expect_used,
                     reason = "Response::builder() with valid components never fails"
                 )]
-                Ok(response_builder
-                    .body(Body::from(rsc_flight_protocol))
-                    .expect("Valid RSC response"))
+                Ok(response_builder.body(Body::from(flight_protocol)).expect("Valid RSC response"))
             }
         }
         RenderMode::Ssr => {
@@ -782,7 +780,7 @@ pub async fn handle_app_route(
                     tracing::error!("StaticBinary not supported in build mode");
                     return render_fallback_html(&state, route_match.not_found.is_some()).await;
                 }
-                RenderResult::Chunked { content_type: ChunkedContentType::RscFlight, .. } => {
+                RenderResult::Chunked { content_type: ChunkedContentType::Flight, .. } => {
                     tracing::error!(
                         "RSC chunked render not supported in build mode HTML rendering"
                     );

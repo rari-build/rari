@@ -1,44 +1,16 @@
-use std::{path::PathBuf, sync::LazyLock};
-
-use dashmap::DashMap;
-use tokio::fs;
-
 use crate::{
     rendering::html_shell::{
-        RscHtmlRenderer, inject_head_tags_into, starts_with_ignore_ascii_case,
+        HtmlShell, inject_head_tags_into, load_client_head_file, starts_with_ignore_ascii_case,
     },
     server::config::Config,
 };
 
-static CLIENT_HEADS: LazyLock<DashMap<PathBuf, String>> = LazyLock::new(DashMap::new);
-
 async fn load_client_head(config: &Config) -> Option<String> {
     if config.is_development() {
-        return Some(RscHtmlRenderer::generate_dev_client_head(
-            &config.vite.host,
-            config.vite.port,
-        ));
+        return Some(HtmlShell::generate_dev_client_head(&config.vite.host, config.vite.port));
     }
 
-    let path = config.public_dir().join("rari-client-head.html");
-    if config.is_production()
-        && let Some(cached) = CLIENT_HEADS.get(&path)
-    {
-        return Some(cached.value().clone());
-    }
-
-    match fs::read_to_string(&path).await {
-        Ok(content) => {
-            if config.is_production() {
-                CLIENT_HEADS.insert(path, content.clone());
-            }
-            Some(content)
-        }
-        Err(_) => {
-            tracing::warn!(path = %path.display(), "Client head file not found");
-            None
-        }
-    }
+    load_client_head_file(config.public_dir(), config.is_production()).await
 }
 
 pub async fn inject_assets_into_html(html: String, config: &Config) -> String {

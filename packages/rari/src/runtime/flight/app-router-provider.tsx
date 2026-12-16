@@ -75,7 +75,7 @@ async function sleep(ms: number): Promise<void> {
   })
 }
 
-interface RscPayload {
+interface FlightPayload {
   readonly element: FlightContent
   readonly flightProtocol?: string
   readonly maySuspend?: boolean
@@ -87,10 +87,10 @@ interface RscPayload {
 const LOADING_SETTLE_MS = 100
 
 async function refineMaySuspendAfterSettle(
-  payload: RscPayload,
+  payload: FlightPayload,
   pathname: string,
   search: string,
-): Promise<RscPayload> {
+): Promise<FlightPayload> {
   if (payload.maySuspend !== true || payload.hasLoadingFallback !== true) return payload
 
   if (payload.bodyComplete == null) {
@@ -120,7 +120,7 @@ async function refineMaySuspendAfterSettle(
 
 interface AppRouterProviderProps {
   readonly children: ReactNode
-  readonly initialPayload?: RscPayload
+  readonly initialPayload?: FlightPayload
   readonly onNavigate?: (detail: Readonly<NavigationDetail>) => void
 }
 
@@ -130,7 +130,7 @@ interface NavigationDetail {
   readonly navigationId: number
   readonly options: NavigationOptions
   readonly abortSignal?: AbortSignal
-  readonly rscFlightProtocol?: string
+  readonly flightProtocol?: string
   readonly rscResponse?: Response
   readonly rscResponsePromise?: Promise<Response>
   readonly isStreaming?: boolean
@@ -236,7 +236,7 @@ function shouldScrollToTopForNavigation(detail: NavigationDetail): boolean {
 }
 
 async function mergeNavigatedFlightPayload(
-  parsedPayload: RscPayload,
+  parsedPayload: FlightPayload,
   previousElement: FlightContent | undefined,
   navigationId: number,
   currentNavigationId: number,
@@ -246,7 +246,7 @@ async function mergeNavigatedFlightPayload(
   fromSearch: string,
   revalidationMark: number,
 ): Promise<
-  | { readonly kind: 'payload'; readonly payload: RscPayload }
+  | { readonly kind: 'payload'; readonly payload: FlightPayload }
   | { readonly kind: 'hard-nav' }
   | { readonly kind: 'error'; readonly error: Error }
   | { readonly kind: 'superseded' }
@@ -330,31 +330,31 @@ export function AppRouterProvider({
   initialPayload,
   onNavigate,
 }: AppRouterProviderProps) {
-  const [rscPayload, setRscPayload] = useState(() => {
+  const [flightPayload, setFlightPayload] = useState(() => {
     if (initialPayload != null && !isFlightThenable(initialPayload.element)) {
       const { pathname, search } = currentRouteLocation()
       flightRouteCache.set(pathname, search, initialPayload.element)
     }
     return initialPayload
   })
-  const rscPayloadRef = useRef(initialPayload)
+  const flightPayloadRef = useRef(initialPayload)
   const [renderKey, setRenderKey] = useState(0)
   const [routeLocation, setRouteLocation] = useState(() => currentRouteLocation())
   const [pendingLoadingLeaf, setPendingLoadingLeaf] = useState<PendingLoadingLeaf | null>(null)
   const routeLocationRef = useRef(routeLocation)
   const scrollPositionRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 })
-  const pendingScrollPayloadRef = useRef<PendingScrollToTop<RscPayload> | null>(null)
+  const pendingScrollPayloadRef = useRef<PendingScrollToTop<FlightPayload> | null>(null)
   const formDataRef = useRef<Map<string, FormData>>(new Map())
   const onNavigateRef = useRef(onNavigate)
 
   const currentNavigationIdRef = useRef<number>(0)
   const actionRefreshGenerationRef = useRef(0)
   const hmrRouteCacheSeqRef = useRef(new Map<string, number>())
-  const pendingFormScrollRestoreRef = useRef<RscPayload | null>(null)
+  const pendingFormScrollRestoreRef = useRef<FlightPayload | null>(null)
   const pendingNavigateCommittedIdRef = useRef<number | null>(null)
   const [committedNavigationId, setCommittedNavigationId] = useState<number | null>(null)
   const pendingEvictLeavesRef = useRef<PendingLeafEviction[]>([])
-  const pendingFetchesRef = useRef<Map<string, Promise<RscPayload | undefined>>>(new Map())
+  const pendingFetchesRef = useRef<Map<string, Promise<FlightPayload | undefined>>>(new Map())
   const failureHistoryRef = useRef<HmrFailure[]>([])
   const lastSuccessfulPayloadRef = useRef<string | null>(null)
   const consecutiveFailuresRef = useRef<number>(0)
@@ -372,7 +372,7 @@ export function AppRouterProvider({
   useLayoutEffect(() => {
     const { shouldScroll, nextPending } = resolvePendingScrollToTop(
       pendingScrollPayloadRef.current,
-      rscPayload,
+      flightPayload,
       renderKey,
     )
     pendingScrollPayloadRef.current = nextPending
@@ -393,7 +393,7 @@ export function AppRouterProvider({
       }
     }
     emitRariEvent(RARI_EVENTS.navigateCommitted, { navigationId: pendingNavigationId })
-  }, [rscPayload, renderKey, committedNavigationId])
+  }, [flightPayload, renderKey, committedNavigationId])
 
   useEffect(() => {
     syncNavigationTransitionFromWindow()
@@ -422,14 +422,14 @@ export function AppRouterProvider({
   }, [rememberRouteCache])
 
   useEffect(() => {
-    rscPayloadRef.current = rscPayload
-    if (rscPayload?.element == null) return
-    rememberRouteCache(rscPayload.element)
-  }, [rscPayload, rememberRouteCache])
+    flightPayloadRef.current = flightPayload
+    if (flightPayload?.element == null) return
+    rememberRouteCache(flightPayload.element)
+  }, [flightPayload, rememberRouteCache])
 
   useEffect(() => {
-    if (rscPayload?.element != null) {
-      const element = rscPayload.element
+    if (flightPayload?.element != null) {
+      const element = flightPayload.element
       if (isRecord(element) && 'status' in element) {
         const status = element.status
         if (status === 'rejected') {
@@ -439,7 +439,7 @@ export function AppRouterProvider({
         }
       }
     }
-  }, [rscPayload])
+  }, [flightPayload])
 
   const saveFormState = () => {
     formDataRef.current = captureIndexedFormData()
@@ -451,11 +451,11 @@ export function AppRouterProvider({
 
   useLayoutEffect(() => {
     const pending = pendingFormScrollRestoreRef.current
-    if (pending == null || rscPayload !== pending) return
+    if (pending == null || flightPayload !== pending) return
     pendingFormScrollRestoreRef.current = null
     window.scrollTo(scrollPositionRef.current.x, scrollPositionRef.current.y)
     restoreFormState()
-  }, [rscPayload, renderKey])
+  }, [flightPayload, renderKey])
 
   const trackHMRFailure = (
     error: Error,
@@ -515,7 +515,7 @@ export function AppRouterProvider({
     return false
   }
 
-  const parseRscFlightProtocol = (flightProtocol: string): RscPayload => {
+  const parseFlightProtocol = (flightProtocol: string): FlightPayload => {
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new TextEncoder().encode(flightProtocol))
@@ -531,7 +531,7 @@ export function AppRouterProvider({
     }
   }
 
-  const parseRscResponse = async (responsePromise: Promise<Response>) => {
+  const parseFlightResponse = async (responsePromise: Promise<Response>) => {
     const response = await responsePromise
 
     if (!response.body) throw new Error('Response has no body stream')
@@ -559,16 +559,16 @@ export function AppRouterProvider({
   const parseRefetchResponse = async (
     response: Response,
     requestKey: string,
-  ): Promise<RscPayload | Error | 'stale'> => {
+  ): Promise<FlightPayload | Error | 'stale'> => {
     try {
-      const rscFlightProtocol = await response.text()
+      const flightProtocol = await response.text()
 
-      if (isStaleContent(rscFlightProtocol)) {
+      if (isStaleContent(flightProtocol)) {
         pendingFetchesRef.current.delete(requestKey)
         return 'stale'
       }
 
-      const parsed = parseRscFlightProtocol(rscFlightProtocol)
+      const parsed = parseFlightProtocol(flightProtocol)
       const resolvedElement = await resolveFlightContent(parsed.element)
       if (!isDocumentRoot(resolvedElement)) {
         throw new Error(
@@ -577,12 +577,12 @@ export function AppRouterProvider({
       }
       return {
         element: resolvedElement,
-        flightProtocol: rscFlightProtocol,
+        flightProtocol,
       }
     } catch (parseError) {
       if (isAbortError(parseError)) throw parseError
       const error = toError(parseError)
-      const wrapped = new Error(`Failed to parse RSC Flight protocol: ${error.message}`, {
+      const wrapped = new Error(`Failed to parse Flight protocol: ${error.message}`, {
         cause: error,
       })
       trackHMRFailure(wrapped, 'parse', wrapped.message, window.location.pathname)
@@ -590,7 +590,7 @@ export function AppRouterProvider({
     }
   }
 
-  const refetchRscPayload = async (
+  const refetchFlightPayload = async (
     targetPath?: string,
     abortSignal?: AbortSignal,
     options?: {
@@ -615,7 +615,7 @@ export function AppRouterProvider({
     const expectedRoute = options?.expectedRoute
     const expectedSeq = options?.expectedSeq
 
-    const fetchPromise = (async (): Promise<RscPayload | undefined> => {
+    const fetchPromise = (async (): Promise<FlightPayload | undefined> => {
       try {
         const url = pathToFetch + window.location.search
         const response = await fetch(url, {
@@ -650,7 +650,7 @@ export function AppRouterProvider({
           hmrRouteCacheSeqRef.current.get(expectedRoute) === expectedSeq
 
         if (currentNavigationIdRef.current === navigationId && hmrStillCurrent) {
-          if (commit) setRscPayload(parsed)
+          if (commit) setFlightPayload(parsed)
           if (parsed.flightProtocol != null && parsed.flightProtocol !== '')
             lastSuccessfulPayloadRef.current = parsed.flightProtocol
           resetFailureTracking()
@@ -681,11 +681,11 @@ export function AppRouterProvider({
     return fetchPromise
   }
 
-  const parseRscFlightProtocolRef =
-    useRef<(flightProtocol: string) => RscPayload | Promise<RscPayload>>(parseRscFlightProtocol)
-  const parseRscResponseRef =
-    useRef<(responsePromise: Promise<Response>) => Promise<RscPayload>>(parseRscResponse)
-  const refetchRscPayloadRef = useRef<
+  const parseFlightProtocolRef =
+    useRef<(flightProtocol: string) => FlightPayload | Promise<FlightPayload>>(parseFlightProtocol)
+  const parseFlightResponseRef =
+    useRef<(responsePromise: Promise<Response>) => Promise<FlightPayload>>(parseFlightResponse)
+  const refetchFlightPayloadRef = useRef<
     (
       targetPath?: string,
       abortSignal?: AbortSignal,
@@ -694,13 +694,13 @@ export function AppRouterProvider({
         readonly expectedRoute?: string
         readonly expectedSeq?: number
       },
-    ) => Promise<RscPayload | undefined>
-  >(refetchRscPayload)
+    ) => Promise<FlightPayload | undefined>
+  >(refetchFlightPayload)
 
   useEffect(() => {
-    parseRscFlightProtocolRef.current = parseRscFlightProtocol
-    parseRscResponseRef.current = parseRscResponse
-    refetchRscPayloadRef.current = refetchRscPayload
+    parseFlightProtocolRef.current = parseFlightProtocol
+    parseFlightResponseRef.current = parseFlightResponse
+    refetchFlightPayloadRef.current = refetchFlightPayload
   })
 
   useEffect(() => {
@@ -708,24 +708,24 @@ export function AppRouterProvider({
 
     const loadNavigationPayload = async (
       detail: NavigationDetail,
-    ): Promise<RscPayload | undefined> => {
+    ): Promise<FlightPayload | undefined> => {
       if (detail.rscResponsePromise) {
         const response = await detail.rscResponsePromise
         if (currentNavigationIdRef.current !== detail.navigationId) return undefined
-        const parsed = await parseRscResponseRef.current(Promise.resolve(response))
+        const parsed = await parseFlightResponseRef.current(Promise.resolve(response))
         if (currentNavigationIdRef.current !== detail.navigationId) return undefined
         return parsed
       }
       if (detail.rscResponse) {
-        const parsed = await parseRscResponseRef.current(Promise.resolve(detail.rscResponse))
+        const parsed = await parseFlightResponseRef.current(Promise.resolve(detail.rscResponse))
         if (currentNavigationIdRef.current !== detail.navigationId) return undefined
         return parsed
       }
-      if (detail.rscFlightProtocol != null && detail.rscFlightProtocol !== '') {
-        return parseRscFlightProtocolRef.current(detail.rscFlightProtocol)
+      if (detail.flightProtocol != null && detail.flightProtocol !== '') {
+        return parseFlightProtocolRef.current(detail.flightProtocol)
       }
       if (!detail.isStreaming) {
-        return refetchRscPayloadRef.current(detail.to, detail.abortSignal, {
+        return refetchFlightPayloadRef.current(detail.to, detail.abortSignal, {
           commit: false,
         })
       }
@@ -734,13 +734,13 @@ export function AppRouterProvider({
 
     const resolveNavigatedPayload = async (
       detail: NavigationDetail,
-      parsedPayload: RscPayload,
+      parsedPayload: FlightPayload,
       revalidationMark: number,
-    ): Promise<RscPayload | null> => {
+    ): Promise<FlightPayload | null> => {
       try {
         const merged = await mergeNavigatedFlightPayload(
           parsedPayload,
-          rscPayloadRef.current?.element,
+          flightPayloadRef.current?.element,
           detail.navigationId,
           currentNavigationIdRef.current,
           detail.from,
@@ -777,7 +777,7 @@ export function AppRouterProvider({
 
     const commitSuccessfulNavigation = (
       detail: NavigationDetail,
-      resolvedPayload: RscPayload,
+      resolvedPayload: FlightPayload,
     ): void => {
       const nextLocation = routeLocationFromPendingHistory(detail.pendingHistory, {
         pathname: detail.to,
@@ -801,7 +801,7 @@ export function AppRouterProvider({
         currentNavigationIdRef,
         pendingScrollPayloadRef,
         setRenderKey,
-        setRscPayload,
+        setFlightPayload,
         setRouteLocation,
         setPendingLoadingLeaf,
         clearHmrError: () => {
@@ -822,7 +822,7 @@ export function AppRouterProvider({
     const loadParsedNavigationPayload = async (
       detail: NavigationDetail,
     ): Promise<
-      | { readonly kind: 'payload'; readonly payload: RscPayload | undefined }
+      | { readonly kind: 'payload'; readonly payload: FlightPayload | undefined }
       | { readonly kind: 'error'; readonly error: Error }
       | { readonly kind: 'aborted' }
     > => {
@@ -847,7 +847,7 @@ export function AppRouterProvider({
       const fetchesHere =
         detail.rscResponsePromise == null &&
         detail.rscResponse == null &&
-        (detail.rscFlightProtocol == null || detail.rscFlightProtocol === '')
+        (detail.flightProtocol == null || detail.flightProtocol === '')
       const revalidationMark =
         detail.revalidationMark ?? (fetchesHere ? flightRouteCache.currentRevalidationMark() : 0)
 
@@ -878,11 +878,11 @@ export function AppRouterProvider({
     const refetchForHmr = async (options: {
       readonly expectedRoute: string
       readonly expectedSeq: number
-    }): Promise<RscPayload | undefined> => {
+    }): Promise<FlightPayload | undefined> => {
       let lastError: unknown
       for (let attempt = 0; attempt < HMR_REFETCH_RETRIES; attempt += 1) {
         try {
-          return await refetchRscPayloadRef.current(undefined, undefined, {
+          return await refetchFlightPayloadRef.current(undefined, undefined, {
             commit: true,
             expectedRoute: options.expectedRoute,
             expectedSeq: options.expectedSeq,
@@ -993,7 +993,7 @@ export function AppRouterProvider({
       )
 
       try {
-        const currentPayload = rscPayloadRef.current
+        const currentPayload = flightPayloadRef.current
         const fallbackElement = currentPayload?.element
         const refreshElement = detail.element
 
@@ -1031,12 +1031,12 @@ export function AppRouterProvider({
             if (`${afterMergeLocation.pathname}${afterMergeLocation.search}` !== expectedRoute)
               return
 
-            const nextPayload: RscPayload = {
+            const nextPayload: FlightPayload = {
               element: resolved,
             }
             pendingFormScrollRestoreRef.current = nextPayload
             startTransition(() => {
-              setRscPayload(nextPayload)
+              setFlightPayload(nextPayload)
               setHmrError(null)
             })
             rememberRouteCacheRef.current(resolved)
@@ -1117,7 +1117,7 @@ export function AppRouterProvider({
   useEffect(() => {
     if (typeof window === 'undefined') return
 
-    if (window.location.hash && rscPayload) {
+    if (window.location.hash && flightPayload) {
       const hash = window.location.hash.slice(1)
 
       requestAnimationFrame(() => {
@@ -1127,9 +1127,9 @@ export function AppRouterProvider({
         })
       })
     }
-  }, [rscPayload])
+  }, [flightPayload])
 
-  const rawContent = rscPayload?.element ?? children
+  const rawContent = flightPayload?.element ?? children
   const contentToRender = normalizeFlightContent(rawContent)
   const [committedDocument, setCommittedDocument] = useState<ReactNode | null>(null)
   const fulfilledContent = peekFulfilledFlightContent(contentToRender)

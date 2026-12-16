@@ -7,13 +7,13 @@ import { ClientRouter } from 'virtual:client-router'
 import { createFromFetch, createFromReadableStream } from 'virtual:react-flight-client'
 import { RouterProvider } from '@/router'
 import { RARI_EVENTS } from '@/shared/rari-events'
-import { asError, errorMessage, getCustomEventDetail, isRecord } from '@/shared/utils/type-guards'
+import { asError, errorMessage, isRecord } from '@/shared/utils/type-guards'
 import { showHydrationFailureBanner } from './boundaries/runtime-error-banner'
 import { resolveFlightContent } from './flight/normalize-flight-content'
 import { isDocumentRoot } from './flight/react-helpers'
 import { clientComponentsSettled } from './shared/get-client-component'
 import { clearServerInjectedErrors, hasFizzMarkers, hasServerRenderedDom } from './shared/hydration'
-import { getClientComponents, getRariWindowBag } from './shared/rari-global'
+import { getClientComponents } from './shared/rari-global'
 import { installRouteAnnouncer } from './shared/route-announcer'
 import './shared/types'
 // @ts-expect-error - virtual module resolved by Vite
@@ -115,10 +115,6 @@ function getFlightPushQueue(): ReadonlyArray<0 | string | readonly [2, string]> 
   return queue as ReadonlyArray<0 | string | readonly [2, string]>
 }
 
-function isRscRowDetail(detail: unknown): detail is { rscRow: string } {
-  return isRecord(detail) && typeof detail.rscRow === 'string'
-}
-
 function isBinaryFlightChunk(
   item: 0 | string | readonly [2, string],
 ): item is readonly [2, string] {
@@ -160,16 +156,7 @@ function decodeEmbeddedFlightPayload(): Uint8Array | null {
   return null
 }
 
-async function createElementFromFlightPayload(
-  payloadBytes: Uint8Array,
-  options: Readonly<{ streaming: boolean }>,
-): Promise<ReactNode> {
-  const streaming = getRariWindowBag()!.streaming
-  const hasBufferedRows = !!(streaming?.bufferedRows && streaming.bufferedRows.length > 0)
-  const isStreaming = options.streaming && (streaming?.complete === undefined || hasBufferedRows)
-
-  if (isStreaming) return createFromReadableStream(createStreamedRowStream(payloadBytes))
-
+async function createElementFromFlightPayload(payloadBytes: Uint8Array): Promise<ReactNode> {
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(payloadBytes)
@@ -187,7 +174,7 @@ async function hydrateFromEmbeddedPayload(
   let element: FlightContent | null | undefined
 
   try {
-    element = await createElementFromFlightPayload(embeddedPayload, { streaming: false })
+    element = await createElementFromFlightPayload(embeddedPayload)
   } catch (parseErr) {
     hydrationErrorMessage = errorMessage(parseErr, 'Failed to parse embedded RSC payload.')
 
@@ -232,45 +219,6 @@ async function fetchInitialRscElement(): Promise<FlightContent | null> {
   }
 }
 
-function createStreamedRowStream(initialPayload?: Uint8Array): ReadableStream<Uint8Array> {
-  const encoder = new TextEncoder()
-  const frame = initialPayload ? (row: string) => `\n${row}` : (row: string) => `${row}\n`
-
-  return new ReadableStream<Uint8Array>({
-    start(controller) {
-      let streamClosed = false
-
-      if (initialPayload) controller.enqueue(initialPayload)
-
-      const handleStreamUpdate = (event: Event) => {
-        if (streamClosed) return
-        const detail = getCustomEventDetail(event, isRscRowDetail)
-        if (detail) controller.enqueue(encoder.encode(frame(detail.rscRow)))
-      }
-
-      const handleStreamComplete = () => {
-        if (streamClosed) return
-        streamClosed = true
-        controller.close()
-        window.removeEventListener(RARI_EVENTS.htmlStreamRow, handleStreamUpdate)
-        window.removeEventListener(RARI_EVENTS.streamComplete, handleStreamComplete)
-      }
-
-      window.addEventListener(RARI_EVENTS.htmlStreamRow, handleStreamUpdate)
-      window.addEventListener(RARI_EVENTS.streamComplete, handleStreamComplete)
-
-      const streaming = getRariWindowBag()!.streaming
-      if (streaming?.bufferedRows) {
-        const snapshot = [...streaming.bufferedRows]
-        streaming.bufferedRows = []
-        for (const row of snapshot) controller.enqueue(encoder.encode(frame(row)))
-      }
-
-      if (streaming?.complete) handleStreamComplete()
-    },
-  })
-}
-
 async function fetchCurrentRscResponse(): Promise<Response> {
   return fetch(window.location.pathname + window.location.search, {
     headers: { Accept: 'text/x-component' },
@@ -278,20 +226,11 @@ async function fetchCurrentRscResponse(): Promise<Response> {
   })
 }
 
-async function loadElementFromBufferedRows(): Promise<FlightContent | null> {
-  try {
-    return await createFromReadableStream(createStreamedRowStream())
-  } catch (e) {
-    console.error('[rari] Failed to process streaming RSC payload:', e)
-    return null
-  }
-}
-
-async function loadElementFromEmbeddedStreaming(
+async function loadElementFromEmbeddedPayload(
   embeddedPayload: Uint8Array,
 ): Promise<FlightContent | null> {
   try {
-    return await createElementFromFlightPayload(embeddedPayload, { streaming: true })
+    return await createElementFromFlightPayload(embeddedPayload)
   } catch (e) {
     console.error('[rari] Failed to parse embedded RSC payload:', e)
     console.error('[rari] Error stack:', asError(e)?.stack ?? 'no stack')
@@ -304,8 +243,6 @@ export async function renderApp(): Promise<void> {
   const embeddedPayload = decodeEmbeddedFlightPayload()
   const scanRoot = document.documentElement
   const hasServerRenderedContent = hasServerRenderedDom(document.body) || hasFizzMarkers(scanRoot)
-  const streaming = getRariWindowBag()!.streaming
-  const hasBufferedRows = !!(streaming?.bufferedRows && streaming.bufferedRows.length > 0)
 
   try {
     if (hasServerRenderedContent && hasEmbeddedPayload && embeddedPayload) {
@@ -313,15 +250,13 @@ export async function renderApp(): Promise<void> {
       return
     }
 
-    const needsInitialFetch = !hasEmbeddedPayload && !hasBufferedRows && !hasServerRenderedContent
+    const needsInitialFetch = !hasEmbeddedPayload && !hasServerRenderedContent
     let element: FlightContent | null | undefined
 
     if (needsInitialFetch) {
       element = await fetchInitialRscElement()
     } else if (hasEmbeddedPayload && embeddedPayload) {
-      element = await loadElementFromEmbeddedStreaming(embeddedPayload)
-    } else if (hasBufferedRows) {
-      element = await loadElementFromBufferedRows()
+      element = await loadElementFromEmbeddedPayload(embeddedPayload)
     }
 
     if (element == null) throw new Error('No RSC data available for hydration')
