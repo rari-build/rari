@@ -1,3 +1,11 @@
+## [@rari/use-cache@0.18.2] - 2026-12-16
+
+### ⚙️ Miscellaneous Tasks
+
+- update optional dependencies to version 0.18.2
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/@rari/use-cache@0.18.1...@rari/use-cache@0.18.2
 ## [@rari/use-cache@0.18.1] - 2026-12-14
 
 ### ⚙️ Miscellaneous Tasks
