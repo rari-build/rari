@@ -71,7 +71,7 @@ export class RariDevServer {
   close(): void {
     const { child } = this
     this.markStopped()
-    if (child == null) return
+    if (child?.pid == null) return
 
     const exited = new Promise<void>(resolve => {
       const forceKillTimer = setTimeout(() => {
