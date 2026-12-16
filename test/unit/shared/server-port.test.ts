@@ -20,13 +20,17 @@ async function occupy(port = 0, host = '127.0.0.1'): Promise<number> {
   return address.port
 }
 
-function failBindingTo(failingHost: string, code: string): void {
+function failBindingTo(failingHost: string, code: string, failingPort?: number): void {
   vi.doMock('node:net', () => ({
     createServer: () => {
       const probe = new EventEmitter()
       return Object.assign(probe, {
-        listen: ({ host }: Readonly<{ host: string }>, onListening: () => void) => {
-          if (host === failingHost) probe.emit('error', Object.assign(new Error(code), { code }))
+        listen: (
+          { host, port }: Readonly<{ host: string; port: number }>,
+          onListening: () => void,
+        ) => {
+          const fails = host === failingHost && port === (failingPort ?? port)
+          if (fails) probe.emit('error', Object.assign(new Error(code), { code }))
           else onListening()
         },
         close: (onClosed: () => void) => {
@@ -58,39 +62,45 @@ describe('rari dev server port', () => {
     vi.stubEnv('PORT', '')
     const { claimRariServerPort, getRariServerPort, getRariServerUrl } = await loadServerPort()
 
-    const port = await claimRariServerPort(VITE_PORT)
+    const port = await claimRariServerPort({ port: VITE_PORT })
     expect(port).toBeGreaterThanOrEqual(3000)
     expect(getRariServerPort()).toBe(port)
     expect(getRariServerUrl()).toBe(`http://localhost:${port}`)
 
     await occupy(port)
-    expect(await claimRariServerPort(VITE_PORT)).toBe(port)
+    expect(await claimRariServerPort({ port: VITE_PORT })).toBe(port)
   })
 
   it('moves past a default port that is in use', async () => {
     vi.stubEnv('PORT', '')
-    const first = await (await loadServerPort()).claimRariServerPort(VITE_PORT)
+    const first = await (await loadServerPort()).claimRariServerPort({ port: VITE_PORT })
     await occupy(first)
 
     const { claimRariServerPort } = await loadServerPort()
-    expect(await claimRariServerPort(VITE_PORT)).toBeGreaterThan(first)
+    expect(await claimRariServerPort({ port: VITE_PORT })).toBeGreaterThan(first)
     expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('Port 3000 is not available'))
   })
 
   it.each(['127.0.0.1', '0.0.0.0'])('rejects a PORT already taken on %s', async host => {
     vi.stubEnv('PORT', String(await occupy(0, host)))
     const { claimRariServerPort } = await loadServerPort()
-    await expect(claimRariServerPort(VITE_PORT)).rejects.toThrow('(from PORT) is already in use')
+    await expect(claimRariServerPort({ port: VITE_PORT })).rejects.toThrow(
+      '(from PORT) is already in use',
+    )
   })
 
   it('leaves the port Vite will use alone', async () => {
     vi.stubEnv('PORT', '')
-    const first = await (await loadServerPort()).claimRariServerPort(VITE_PORT)
-    expect(await (await loadServerPort()).claimRariServerPort(first)).toBeGreaterThan(first)
+    const first = await (await loadServerPort()).claimRariServerPort({ port: VITE_PORT })
+    expect(await (await loadServerPort()).claimRariServerPort({ port: first })).toBeGreaterThan(
+      first,
+    )
 
     vi.stubEnv('PORT', String(first))
     const { claimRariServerPort } = await loadServerPort()
-    await expect(claimRariServerPort(first)).rejects.toThrow('also the port Vite will use')
+    await expect(claimRariServerPort({ port: first })).rejects.toThrow(
+      'also the port Vite will use',
+    )
   })
 
   it.each([
@@ -107,6 +117,33 @@ describe('rari dev server port', () => {
     failBindingTo('::1', code)
     const { waitForPortToFree } = await loadServerPort()
     expect(await waitForPortToFree(3000, 0)).toBe(true)
+  })
+
+  it.each([
+    ['another address is taken', '127.0.0.1', { host: '::1' }],
+    ['strictPort keeps Vite on its port', 'localhost', { strictPort: true }],
+    ['Vite reports its own bind error', '0.0.0.0', { host: '0.0.0.0' }, 'EACCES'],
+  ])(
+    'accepts the next port as PORT when %s',
+    async (_label, host, options, code = 'EADDRINUSE') => {
+      failBindingTo(host, code, 4000)
+      vi.stubEnv('PORT', '4001')
+      const { claimRariServerPort } = await loadServerPort()
+      expect(await claimRariServerPort({ port: 4000, ...options })).toBe(4001)
+    },
+  )
+
+  it.each([
+    ['localhost', {}],
+    ['::1', { host: '::1' }],
+    ['0.0.0.0', { host: true }],
+  ])('rejects the next port as PORT when Vite will move off %s', async (host, options) => {
+    failBindingTo(host, 'EADDRINUSE', 4000)
+    vi.stubEnv('PORT', '4001')
+    const { claimRariServerPort } = await loadServerPort()
+    await expect(claimRariServerPort({ port: 4000, ...options })).rejects.toThrow(
+      'also the port Vite will use',
+    )
   })
 
   it('stops waiting when aborted', async () => {
