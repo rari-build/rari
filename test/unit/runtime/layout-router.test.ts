@@ -73,6 +73,38 @@ describe('flightLayoutRouter / FlightDocument', () => {
     expect(flightRouteCache.readLeaf('/blog/b', '')).toBe('b')
   })
 
+  it('reads a page shell chunk that arrived but was not unpacked yet', () => {
+    const payload: { status: string; value: ReactNode } = { status: 'resolved_model', value: null }
+    const lazy = castMock<ReactNode>({
+      $$typeof: Symbol.for('react.lazy'),
+      _payload: payload,
+      _init: () => {
+        payload.value = createElement('main', null, stamp('/', 'home'))
+        payload.status = 'fulfilled'
+        return payload.value
+      },
+    })
+    flightRouteCache.set('/', '', htmlDoc(lazy))
+
+    expect(flightRouteCache.readLeaf('/', '')).toBe('home')
+    expect(flightRouteCache.ingestSegment(reuse('/', 'about'), '/about', '')).toBe(true)
+    expect(flightRouteCache.readLeaf('/about', '')).toBe('about')
+  })
+
+  it('refuses a page it cannot show until the late page shell chunk is settled', () => {
+    const payload: { status: string; value: ReactNode } = { status: 'pending', value: null }
+    const lazy = castMock<ReactNode>({ $$typeof: Symbol.for('react.lazy'), _payload: payload })
+    flightRouteCache.set('/', '', htmlDoc(lazy))
+
+    payload.value = createElement('main', null, stamp('/', 'home'))
+    payload.status = 'fulfilled'
+    expect(flightRouteCache.ingestSegment(reuse('/', 'about'), '/about', '')).toBe(false)
+
+    flightRouteCache.settleLayouts('/', '')
+    expect(flightRouteCache.ingestSegment(reuse('/', 'about'), '/about', '')).toBe(true)
+    expect(flightRouteCache.readLeaf('/about', '')).toBe('about')
+  })
+
   it('parent chrome stays stable while nested leaf is deepest', () => {
     const page = createElement('main', null, 'page-a')
     flightRouteCache.set('/blog/a', '', htmlDoc(stamp('/', stamp('/blog', page))))

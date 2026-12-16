@@ -232,6 +232,14 @@ function findStampOrSlotInNode(node: ReactNode, layoutPath: string): ReactElemen
   return isValidElement(element) ? findStampOrSlot(element, layoutPath) : null
 }
 
+function hasLayoutSlot(node: ReactNode, layoutPath: string): boolean {
+  const found = findStampOrSlotInNode(node, layoutPath)
+  if (found == null) return false
+  if (isLayoutSlot(found)) return true
+  const content = elementChildren(found)
+  return isValidElement(content) && isLayoutSlot(content)
+}
+
 function layoutPathFromSegments(segments: SegmentPath): string {
   return segments.length === 0 ? '/' : `/${segments.join('/')}`
 }
@@ -442,7 +450,23 @@ class FlightRouteCache {
     return true
   }
 
-  settleLayouts(pathname: string, search: string, layoutPath = '/'): void {
+  settleLayouts(pathname: string, search: string): void {
+    this.settleShell(pathname, search)
+    this.settleNestedLayouts(pathname, search, '/')
+  }
+
+  private settleShell(pathname: string, search: string): void {
+    if (this.shell == null) return
+    const { shell, entries } = splitDocumentStamps(this.shell)
+    if (entries.every(({ content }) => isValidElement(content) && isLayoutSlot(content))) return
+
+    this.shell = shell
+    for (const { path, content } of entries) {
+      this.writeStampContent(path, content, pathname, search)
+    }
+  }
+
+  private settleNestedLayouts(pathname: string, search: string, layoutPath: string): void {
     const chrome = this.readChrome(layoutPath)
     if (chrome == null) return
 
@@ -451,7 +475,8 @@ class FlightRouteCache {
       this.writeStampContent(layoutPath, chrome, pathname, search)
     }
     for (const { path } of nested) {
-      if (layoutPathMatchesPathname(path, pathname)) this.settleLayouts(pathname, search, path)
+      if (layoutPathMatchesPathname(path, pathname))
+        this.settleNestedLayouts(pathname, search, path)
     }
   }
 
@@ -476,13 +501,12 @@ class FlightRouteCache {
   }
 
   private isAddressableLayoutPath(layoutPath: string): boolean {
-    if (this.shell != null && findStampOrSlot(this.shell, layoutPath) != null) return true
+    if (hasLayoutSlot(this.shell, layoutPath)) return true
 
     const segments = segmentPathFromLayoutPath(layoutPath)
     for (let length = 0; length < segments.length; length += 1) {
       const ancestor = layoutPathFromSegments(segments.slice(0, length))
-      const chrome = this.readChrome(ancestor)
-      if (chrome != null && findStampOrSlotInNode(chrome, layoutPath) != null) return true
+      if (hasLayoutSlot(this.readChrome(ancestor), layoutPath)) return true
     }
     return false
   }
