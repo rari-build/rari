@@ -364,7 +364,7 @@ fn load_configuration(launch: &LaunchConfig) -> Result<Config, RariError> {
 }
 
 fn validate_configuration(config: &Config) -> Result<(), RariError> {
-    if config.server.port == 0 {
+    if config.server.port == 0 && config.is_production() {
         return Err(RariError::configuration("Server port cannot be 0".to_string()));
     }
 
