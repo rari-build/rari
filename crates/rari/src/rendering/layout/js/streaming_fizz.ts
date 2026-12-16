@@ -4,31 +4,6 @@
 
   const flightStreamPromises = new WeakMap<ReadableStream, Promise<unknown>>()
 
-  function rariFlightRenderOptions(onError: (error: unknown) => void) {
-    return {
-      onError(error: unknown): string | undefined {
-        onError(error)
-        if (error == null || typeof error !== 'object') return undefined
-        const digest: unknown = Reflect.get(error, 'digest')
-        return typeof digest === 'string' ? digest : undefined
-      },
-    }
-  }
-
-  function rariIsNotFoundError(error: unknown): boolean {
-    if (error == null || typeof error !== 'object') return false
-    const digest: unknown = Reflect.get(error, 'digest')
-    if (digest === 'RARI_NOT_FOUND') return true
-    const message: unknown = Reflect.get(error, 'message')
-    return message === 'RARI_NOT_FOUND'
-  }
-
-  function rariCreateNotFoundError(): Error {
-    const error = new Error('RARI_NOT_FOUND')
-    Reflect.set(error, 'digest', 'RARI_NOT_FOUND')
-    return error
-  }
-
   function rariThrowIfCaughtNotFound(caughtErrors: readonly unknown[]): void {
     if (caughtErrors.some(rariIsNotFoundError)) throw rariCreateNotFoundError()
   }
@@ -833,14 +808,12 @@
 
     const bundlerConfig = g['~rari']?.clientReferenceManifest ?? {}
 
-    const flightSource = rariRenderFlightChunks(
-      capturedElement,
-      bundlerConfig,
-      rariFlightRenderOptions((error: unknown) => {
-        console.error('[rari] RSC error:', error)
+    const flightSource = rariRenderFlightChunks(capturedElement, bundlerConfig, {
+      onError: (error: unknown) => {
+        if (!rariIsNotFoundError(error)) console.error('[rari] RSC error:', error)
         caughtErrors.push(error)
-      }),
-    )
+      },
+    })
     rariStreamLog('rsc.stream.ready')
 
     const { flightReadable, liveFlight, ensureSourceComplete } =
@@ -852,7 +825,7 @@
     const { source: fizzSource } = await rariRenderHtmlChunks(
       fullDoc,
       (error: unknown) => {
-        console.error('[rari] Fizz streaming error:', error)
+        if (!rariIsNotFoundError(error)) console.error('[rari] Fizz streaming error:', error)
         caughtErrors.push(error)
       },
       false,
@@ -960,14 +933,12 @@
     const bundlerConfig = g['~rari']?.clientReferenceManifest ?? {}
 
     try {
-      const flightSource = rariRenderFlightChunks(
-        capturedElement,
-        bundlerConfig,
-        rariFlightRenderOptions((error: unknown) => {
+      const flightSource = rariRenderFlightChunks(capturedElement, bundlerConfig, {
+        onError: (error: unknown) => {
           if (!rariIsNotFoundError(error)) console.error('[rari] RSC error:', error)
           caughtErrors.push(error)
-        }),
-      )
+        },
+      })
 
       const { flightReadable, liveFlight, ensureSourceComplete } =
         rariCreatePullFlightFanout(flightSource)
@@ -1029,13 +1000,11 @@
     }
 
     const bundlerConfig = g['~rari']?.clientReferenceManifest ?? {}
-    const stream = rariRenderFlightChunks(
-      element,
-      bundlerConfig,
-      rariFlightRenderOptions((error: unknown) => {
-        console.error('[rari] RSC stream error:', error)
-      }),
-    )
+    const stream = rariRenderFlightChunks(element, bundlerConfig, {
+      onError: (error: unknown) => {
+        if (!rariIsNotFoundError(error)) console.error('[rari] RSC stream error:', error)
+      },
+    })
 
     const reader = stream.getReader()
     const decoder = new TextDecoder()

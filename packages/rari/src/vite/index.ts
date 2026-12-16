@@ -33,7 +33,11 @@ import {
 import { resolveClientOutDir, resolveDistRootFromClientOutDir } from '@/shared/utils/dist-paths'
 import { clearFileResolverCache, resolveImportToFilePath } from '@/shared/utils/file-resolver'
 import { isPathInside, normalizeAssetsDir, pathnameFromUrl, toPosixPath } from '@/shared/utils/path'
-import { getRariServerPort } from '@/shared/utils/server-port'
+import {
+  claimRariServerPort,
+  getRariServerPort,
+  waitForPortToFree,
+} from '@/shared/utils/server-port'
 import {
   aliasEntriesFromRecord,
   errorMessage,
@@ -526,12 +530,12 @@ function loadRuntimeDistVirtual(filename: string): string {
   throw new Error(DIST_NOT_BUILT_ERROR)
 }
 
-function resolveFlightClientPaths(flightBuild: string): {
+function resolveFlightClientPaths(): {
   browserClientPath: string
   edgeClientPath: string
 } {
-  const browserFile = `react-server-dom-webpack-client.browser.${flightBuild}.js`
-  const edgeFile = `react-server-dom-webpack-client.edge.${flightBuild}.js`
+  const browserFile = 'react-server-dom-webpack-client.browser.production.js'
+  const edgeFile = 'react-server-dom-webpack-client.edge.production.js'
   try {
     const packageDir = path.dirname(
       fileURLToPath(import.meta.resolve('react-server-dom-webpack/package.json')),
@@ -564,15 +568,11 @@ function shouldSkipDevProxy(
   )
 }
 
-function buildFlightClientVirtualModule(flightBuild: string): { code: string } {
-  const { browserClientPath, edgeClientPath } = resolveFlightClientPaths(flightBuild)
+function buildFlightClientVirtualModule(): { code: string } {
+  const { browserClientPath, edgeClientPath } = resolveFlightClientPaths()
   const browserSource = fs.readFileSync(browserClientPath, 'utf-8')
   const edgeSource = fs.readFileSync(edgeClientPath, 'utf-8')
   const cjsSource = patchBrowserClientForFormActions(browserSource, edgeSource)
-  const embeddedSource =
-    flightBuild === 'development'
-      ? cjsSource.replace('"production" !== process.env.NODE_ENV &&', 'true &&')
-      : cjsSource
 
   return {
     code: `
@@ -583,7 +583,7 @@ import { callServer as rariCallServer } from 'rari/runtime/call-server';
 const module = { exports: {} };
 const exports = module.exports;
 (function(module, exports, require, __webpack_require__, __webpack_chunk_load__, __webpack_get_script_filename__) {
-${embeddedSource}
+${cjsSource}
 })(module, module.exports, function require(id) {
   if (id === 'react') return React;
   if (id === 'react-dom') return ReactDOM;
@@ -685,7 +685,6 @@ async function loadNamedVirtualModule(
     resolvedAlias: Readonly<Record<string, string>>
     moduleAnalysisCache: ModuleAnalysisCache
     getKnownClientComponentPaths: () => ReadonlySet<string>
-    environmentMode: string
     images?: RariOptions['images']
   },
 ): Promise<string | { code: string } | undefined> {
@@ -722,8 +721,7 @@ async function loadNamedVirtualModule(
   }
 
   if (id === 'virtual:react-flight-client.ts') {
-    const flightBuild = ctx.environmentMode === 'dev' ? 'development' : 'production'
-    return buildFlightClientVirtualModule(flightBuild)
+    return buildFlightClientVirtualModule()
   }
 
   return undefined
@@ -1026,7 +1024,10 @@ async function buildVirtualEntryClientModule(
 
   const externalClientComponents = [
     { path: 'rari/image', exports: ['Image'] },
-    { path: 'virtual:error-boundary-wrapper.tsx', exports: ['ErrorBoundaryWrapper'] },
+    {
+      path: 'virtual:error-boundary-wrapper.tsx',
+      exports: ['NotFoundBoundary', 'ErrorBoundaryWrapper'],
+    },
   ]
 
   const clientComponentsArray = [...allClientComponents].filter(componentPath => {
@@ -1125,6 +1126,8 @@ function applyRariOptimizeDeps(config: UserConfig): void {
   config.optimizeDeps.exclude ??= []
   if (!config.optimizeDeps.exclude.includes('rari')) config.optimizeDeps.exclude.push('rari')
 }
+
+const PORT_RELEASE_TIMEOUT_MS = 6000
 
 function applyRariServerProxy(config: UserConfig): void {
   config.server ??= {}
@@ -1972,7 +1975,9 @@ ${clientTransformedCode}`
   const mainPlugin: Plugin = {
     name: 'rari',
 
-    config(config: UserConfig, { command }) {
+    async config(config: UserConfig, { command, isPreview }) {
+      if (command === 'serve' && isPreview !== true) await claimRariServerPort()
+
       // Layout owns <html>/<body>; client entry is virtual:rari-entry-client (no index.html).
       config.appType = 'custom'
       config.define ??= {}
@@ -2246,7 +2251,7 @@ ${clientTransformedCode}`
         }
       }
 
-      const startRustServer = async () => {
+      const startRustServer = async (vitePort: number) => {
         if (rustServerProcess) return
 
         const { getBinaryPath, getInstallationInstructions } = await import('@/cli/platform')
@@ -2262,9 +2267,12 @@ ${clientTransformedCode}`
         }
 
         const serverPort = getRariServerPort()
+        if (!(await waitForPortToFree(serverPort, PORT_RELEASE_TIMEOUT_MS))) {
+          console.error(`[rari] Port ${serverPort} is already in use, cannot start the rari server`)
+          return
+        }
         const mode = process.env.NODE_ENV === 'production' ? 'production' : 'development'
 
-        const vitePort = server.config.server.port
         const origin = options.origin?.trim().replace(/\/+$/, '')
         const envOrigin = process.env.RARI_ORIGIN?.trim().replace(/\/+$/, '')
         const layoutCssHrefs = collectLayoutCssDevHrefs(projectRoot, resolvedAlias)
@@ -2396,9 +2404,17 @@ ${clientTransformedCode}`
         if (devServerComponentBuilder == null) await discoverAndRegisterComponents()
       }
 
-      startRustServer().catch((error: unknown) => {
-        console.error('[rari] Failed to start Rust server:', error)
-      })
+      const startRustServerForVite = () => {
+        const address = server.httpServer?.address()
+        const vitePort =
+          address != null && typeof address === 'object' ? address.port : server.config.server.port
+        startRustServer(vitePort).catch((error: unknown) => {
+          console.error('[rari] Failed to start Rust server:', error)
+        })
+      }
+
+      if (server.httpServer == null) startRustServerForVite()
+      else server.httpServer.once('listening', startRustServerForVite)
 
       server.middlewares.use((req, res, next) => {
         void (async () => {
@@ -2597,7 +2613,6 @@ ${clientTransformedCode}`
         resolvedAlias,
         moduleAnalysisCache,
         getKnownClientComponentPaths,
-        environmentMode: this.environment.mode,
         images: options.images,
       })
       if (virtual !== undefined) return virtual

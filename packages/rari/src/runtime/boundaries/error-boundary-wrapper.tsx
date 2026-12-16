@@ -2,6 +2,7 @@
 
 import type { ComponentType, ErrorInfo, ReactNode } from 'react'
 import { Component } from 'react'
+import { isNotFoundError } from '../../navigation/not-found'
 import { clearTimer } from '../../shared/utils/timer'
 import { isAbortError, isComponentType, isRecord } from '../../shared/utils/type-guards'
 import { getClientComponents } from '../shared/rari-global'
@@ -131,5 +132,39 @@ export class ErrorBoundaryWrapper extends Component<
     }
 
     return this.props.children
+  }
+}
+
+interface NotFoundBoundaryProps {
+  readonly notFound: ReactNode
+  readonly children: ReactNode
+}
+
+interface NotFoundBoundaryState {
+  readonly isNotFound: boolean
+  readonly renderedChildren: ReactNode
+}
+
+export class NotFoundBoundary extends Component<NotFoundBoundaryProps, NotFoundBoundaryState> {
+  constructor(props: NotFoundBoundaryProps) {
+    super(props)
+    this.state = { isNotFound: false, renderedChildren: props.children }
+  }
+
+  static getDerivedStateFromError(error: unknown): Partial<NotFoundBoundaryState> {
+    if (!isNotFoundError(error)) throw error
+    return { isNotFound: true }
+  }
+
+  static getDerivedStateFromProps(
+    props: NotFoundBoundaryProps,
+    state: NotFoundBoundaryState,
+  ): NotFoundBoundaryState | null {
+    if (props.children === state.renderedChildren) return null
+    return { isNotFound: false, renderedChildren: props.children }
+  }
+
+  render(): ReactNode {
+    return this.state.isNotFound ? this.props.notFound : this.props.children
   }
 }

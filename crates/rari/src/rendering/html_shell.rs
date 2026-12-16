@@ -399,6 +399,9 @@ import 'http://{host}:{vite_port}/@id/virtual:rari-entry-client';
             push_css(&not_found.css);
         } else {
             push_css(&route_match.route.css);
+            if let Some(boundary) = &route_match.not_found_boundary {
+                push_css(&boundary.css);
+            }
         }
 
         css_links
@@ -742,6 +745,7 @@ mod tests {
             }),
             error: None,
             not_found: None,
+            not_found_boundary: None,
             templates: vec![],
             pathname: "/".to_string(),
         }

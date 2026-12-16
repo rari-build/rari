@@ -1,6 +1,7 @@
 use rustc_hash::FxHashMap;
 use serde_json::Value;
 
+use super::utils::normalize_route_component_path;
 use crate::server::routing::app_router::{AppRouter, LayoutEntry};
 
 pub fn pathname_from_router_state_header(state: &str) -> Option<String> {
@@ -42,6 +43,22 @@ pub fn layout_paths_from_segments(segments: &[String]) -> Vec<String> {
     paths
 }
 
+pub fn layout_segment_path(file_path: &str) -> String {
+    let normalized = normalize_route_component_path(file_path);
+    let relative = normalized.strip_prefix("src/app/").unwrap_or(&normalized);
+    let dir = relative.rsplit_once('/').map_or("", |(dir, _)| dir);
+    format!("/{dir}")
+}
+
+fn url_path_without_groups(segment_path: &str) -> String {
+    let segments: Vec<&str> = segment_path
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .filter(|segment| !(segment.starts_with('(') && segment.ends_with(')')))
+        .collect();
+    format!("/{}", segments.join("/"))
+}
+
 pub fn shared_layout_paths(
     from_layouts: &[LayoutEntry],
     to_layouts: &[LayoutEntry],
@@ -51,7 +68,7 @@ pub fn shared_layout_paths(
         if from.file_path != to.file_path || from.path != to.path {
             break;
         }
-        shared.push(from.path.clone());
+        shared.push(layout_segment_path(&from.file_path));
     }
     shared
 }
@@ -75,7 +92,7 @@ pub fn intersect_reuse_with_client_tree(
 
     let mut out = Vec::new();
     for path in file_shared {
-        if !client_set.contains(path.as_str()) {
+        if !client_set.contains(url_path_without_groups(&path).as_str()) {
             break;
         }
         out.push(path);
@@ -172,6 +189,21 @@ mod tests {
         let tree = json!(["", {"children": ["", {}]}]);
         let out = intersect_reuse_with_client_tree(file_shared, Some(&tree), "/blog/a");
         assert_eq!(out, vec!["/"]);
+    }
+
+    #[test]
+    fn route_group_layouts_get_their_own_segment_path() {
+        assert_eq!(layout_segment_path("layout.tsx"), "/");
+        assert_eq!(layout_segment_path("blog/[slug]/layout.tsx"), "/blog/[slug]");
+        assert_eq!(layout_segment_path("(auth)/(flow)/layout.tsx"), "/(auth)/(flow)");
+
+        let login = vec![layout("/", "layout.tsx"), layout("/forgot", "(auth)/layout.tsx")];
+        let mut forgot = login.clone();
+        forgot.push(layout("/forgot", "(auth)/(flow)/layout.tsx"));
+
+        let shared = shared_layout_paths(&login, &forgot);
+        assert_eq!(shared, vec!["/", "/(auth)"]);
+        assert_eq!(intersect_reuse_with_client_tree(shared, None, "/login"), vec!["/", "/(auth)"]);
     }
 
     #[test]

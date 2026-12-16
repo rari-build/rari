@@ -154,6 +154,122 @@ test.describe('Error Handling', () => {
       }
     })
 
+    for (const path of ['/not-found-trigger', '/suspense-no-loading-not-found']) {
+      test(`should render not-found UI on client navigation to ${path}`, async ({ page }) => {
+        await gotoInteractive(page, `/about`)
+        const response = page.waitForResponse(
+          candidate =>
+            candidate.url().includes(path) &&
+            (candidate.headers()['content-type'] ?? '').includes('text/x-component'),
+        )
+        await page.evaluate(href => {
+          const link = document.createElement('a')
+          link.href = href
+          document.body.append(link)
+          link.click()
+        }, path)
+
+        expect((await response).status()).toBe(404)
+        await expect(page.getByTestId('not-found-page')).toBeVisible()
+        await expect(page.getByText('Error loading content')).toHaveCount(0)
+      })
+    }
+
+    test('should render not-found UI when an action removes the current page', async ({ page }) => {
+      await gotoInteractive(page, `/not-found-after-action`)
+      await page.getByTestId('remove-post').click()
+      await expect(page.getByTestId('not-found-page')).toBeVisible()
+      await expect(page.getByText('Error loading content')).toHaveCount(0)
+
+      await page.reload()
+      await expect(page.getByTestId('not-found-page')).toBeVisible()
+    })
+
+    test.describe('behind loading.tsx', () => {
+      for (const slug of ['missing', 'missing-part']) {
+        test(`should render the nearest not-found UI for ${slug}`, async ({ page, request }) => {
+          const html = await (await request.get(`/not-found-loading/${slug}`)).text()
+          expect(html).toContain('<meta name="robots" content="noindex">')
+
+          await page.goto(`/not-found-loading/${slug}`)
+          await expect(page.getByTestId('post-not-found')).toBeVisible()
+          await expect(page.getByTestId('site-nav')).toBeVisible()
+          await expect(page.getByTestId('not-found-loading')).toHaveCount(0)
+          await expect(page.getByText('Error loading content')).toHaveCount(0)
+        })
+      }
+
+      test('should show and leave the not-found UI during client navigation', async ({ page }) => {
+        await gotoInteractive(page, `/not-found-loading/present`)
+        await page.evaluate(() => {
+          Reflect.set(window, 'sameDocument', true)
+        })
+
+        for (let i = 0; i < 2; i++) {
+          await page.getByTestId('to-missing').click()
+          await expect(page.getByTestId('post-not-found')).toBeVisible()
+          await page.getByTestId('to-present').click()
+          await expect(page.getByTestId('post-title')).toHaveText('present')
+          await expect(page.getByTestId('post-not-found')).toHaveCount(0)
+        }
+
+        expect(await page.evaluate(() => Reflect.get(window, 'sameDocument') === true)).toBe(true)
+      })
+
+      test('should leave other errors to the error boundary', async ({ page }) => {
+        await page.goto(`/not-found-loading/broken`)
+        await expect(page.getByText('Error loading content').first()).toBeVisible()
+        await expect(page.getByTestId('post-not-found')).toHaveCount(0)
+      })
+    })
+
+    test.describe("with 'use client' route files", () => {
+      test('should render an interactive not-found component', async ({ page, request }) => {
+        for (const [path, status] of [
+          ['/not-found-loading-client/missing', 200],
+          ['/not-found-loading-client', 404],
+        ] as const) {
+          expect((await request.get(path)).status()).toBe(status)
+          await gotoInteractive(page, path)
+          await page.getByTestId('client-not-found').click()
+          await expect(page.getByTestId('client-not-found')).toHaveText('Not found 1')
+        }
+      })
+
+      test('should render an interactive template', async ({ page, request }) => {
+        expect(await (await request.get(`/client-template`)).text()).toContain(
+          'data-testid="client-template-page"',
+        )
+        await gotoInteractive(page, `/client-template`)
+        await page.getByTestId('client-template-button').click()
+        await expect(page.getByTestId('client-template-button')).toHaveText('Template 1')
+      })
+
+      test('should server-render the loading component', async ({ request }) => {
+        const html = await (await request.get(`/not-found-loading-client/present`)).text()
+        expect(html).toContain('data-testid="client-loading"')
+        expect(html).toContain('data-testid="server-page"')
+      })
+
+      test('should render an interactive page on load and client navigation', async ({
+        page,
+        request,
+      }) => {
+        const path = `/not-found-loading-client/interactive`
+        expect(await (await request.get(`${path}?from=url`)).text()).toContain(
+          'data-testid="client-page"',
+        )
+        await gotoInteractive(page, `${path}?from=url`)
+        await page.getByTestId('client-page').click()
+        await expect(page.getByTestId('client-page')).toHaveText('Page url 1')
+
+        await gotoInteractive(page, `/not-found-loading-client/present`)
+        await page.getByTestId('to-interactive').click()
+        await page.getByTestId('client-page').click()
+        await expect(page.getByTestId('client-page')).toHaveText('Page none 1')
+      })
+    })
+
     test('should show 404 for deeply nested non-existent routes', async ({ page }) => {
       await page.goto(`/a/b/c/d/e/f/non-existent`)
 

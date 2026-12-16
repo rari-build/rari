@@ -61,6 +61,7 @@ export function applySoftNavFlightPatch(options: {
   }
 
   ensureShell(options.previousDocument, options.fromPathname, options.fromSearch)
+  flightRouteCache.settleLayouts(options.fromPathname, options.fromSearch)
 
   if (isDocumentRoot(options.refresh)) {
     if (!flightRouteCache.ingest(options.refresh, options.toPathname, options.search)) {

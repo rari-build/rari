@@ -48,6 +48,13 @@ test.describe('Suspense without loading.tsx', () => {
     expect(html).not.toContain('Error loading content')
   })
 
+  test('notFound after streaming starts shows the nearest not-found UI', async ({ page }) => {
+    await page.goto('/suspense-no-loading-not-found')
+    await expect(page.getByTestId('not-found-page')).toBeVisible()
+    await expect(page.getByTestId('site-nav')).toBeVisible()
+    await expect(page.getByText('Error loading content')).toHaveCount(0)
+  })
+
   test('shows the fallback, then the content, without errors', async ({ page }) => {
     const errors: string[] = []
     page.on('console', msg => {
