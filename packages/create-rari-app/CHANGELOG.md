@@ -1,3 +1,12 @@
+## [create-rari-app@0.7.1] - 2026-12-16
+
+### ⚙️ Miscellaneous Tasks
+
+- update descriptions to clarify rari as a React framework running on Rust + V8 by @skiniks
+- update rari dependency to version 0.18.2
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/create-rari-app@0.7.0...create-rari-app@0.7.1
 ## [create-rari-app@0.7.0] - 2026-12-14
 
 ### 🐛 Bug Fixes
