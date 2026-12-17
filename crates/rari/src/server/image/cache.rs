@@ -97,6 +97,10 @@ impl ImageCache {
         String::from_utf8(self.disk.get(key).await?).ok()
     }
 
+    pub async fn is_source_version_persisted(&self, key: &str, version: &str) -> bool {
+        self.disk.read_from_disk(key).await.is_some_and(|stored| stored == version.as_bytes())
+    }
+
     pub async fn put_source_version(&self, key: &str, version: &str) {
         if let Err(e) = self.disk.insert(key, version.as_bytes().to_vec()).await {
             tracing::error!("Failed to write image source version to cache: {}", e);
