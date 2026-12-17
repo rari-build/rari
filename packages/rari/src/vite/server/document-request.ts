@@ -37,5 +37,9 @@ export function isWildcardDocumentRequest(
   pathname: string,
 ): boolean {
   const accept = acceptHeader?.trim() ?? ''
-  return (accept === '' || accept === '*/*') && isDocumentPath(method, pathname)
+  return (
+    (accept === '' || accept === '*/*') &&
+    !isReservedRoutePrefix(pathname, '/src') &&
+    isDocumentPath(method, pathname)
+  )
 }

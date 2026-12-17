@@ -12,6 +12,10 @@ describe('isDocumentHtmlRequest', () => {
     expect(isDocumentHtmlRequest('GET', '*/*', '/')).toBe(false)
     expect(isDocumentHtmlRequest('GET', undefined, '/')).toBe(false)
   })
+
+  it('matches browser navigations to a /src route', () => {
+    expect(isDocumentHtmlRequest('GET', BROWSER_ACCEPT, '/src')).toBe(true)
+  })
 })
 
 describe('isWildcardDocumentRequest', () => {
@@ -26,6 +30,14 @@ describe('isWildcardDocumentRequest', () => {
       expect(isWildcardDocumentRequest('GET', accept, '/')).toBe(false)
     },
   )
+
+  it.each([undefined, '', '*/*'])('ignores source paths with Accept %j', accept => {
+    for (const method of ['GET', 'HEAD']) {
+      expect(isWildcardDocumentRequest(method, accept, '/src')).toBe(false)
+      expect(isWildcardDocumentRequest(method, accept, '/src/components/Button')).toBe(false)
+    }
+    expect(isWildcardDocumentRequest('GET', accept, '/srcery')).toBe(true)
+  })
 
   it('ignores other methods', () => {
     expect(isWildcardDocumentRequest('POST', '*/*', '/')).toBe(false)
