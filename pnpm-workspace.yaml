@@ -18,6 +18,28 @@ minimumReleaseAgeExclude:
   - rari-win32-arm64@0.18.2
   - rari-win32-x64@0.18.2
   - rari@0.18.3
+  - '@typescript/typescript-aix-ppc64@7.1.2'
+  - '@typescript/typescript-android-arm64@7.1.2'
+  - '@typescript/typescript-darwin-arm64@7.1.2'
+  - '@typescript/typescript-darwin-x64@7.1.2'
+  - '@typescript/typescript-freebsd-arm64@7.1.2'
+  - '@typescript/typescript-freebsd-x64@7.1.2'
+  - '@typescript/typescript-linux-arm64@7.1.2'
+  - '@typescript/typescript-linux-arm@7.1.2'
+  - '@typescript/typescript-linux-loong64@7.1.2'
+  - '@typescript/typescript-linux-mips64el@7.1.2'
+  - '@typescript/typescript-linux-ppc64@7.1.2'
+  - '@typescript/typescript-linux-riscv64@7.1.2'
+  - '@typescript/typescript-linux-s390x@7.1.2'
+  - '@typescript/typescript-linux-x64@7.1.2'
+  - '@typescript/typescript-netbsd-arm64@7.1.2'
+  - '@typescript/typescript-netbsd-x64@7.1.2'
+  - '@typescript/typescript-openbsd-arm64@7.1.2'
+  - '@typescript/typescript-openbsd-x64@7.1.2'
+  - '@typescript/typescript-sunos-x64@7.1.2'
+  - '@typescript/typescript-win32-arm64@7.1.2'
+  - '@typescript/typescript-win32-x64@7.1.2'
+  - typescript@7.1.2
 
 shellEmulator: true
 
@@ -38,17 +60,17 @@ packages:
 
 catalogs:
   analytics:
-    posthog-js: ^1.458.9
+    posthog-js: ^1.464.1
   build:
     '@napi-rs/cli': ^3.12.0
-    oxc-transform-react: ^0.162.0
-    rolldown: ^1.5.0
-    vite: ^8.4.2
-    vite-plus: ^1.10.0
+    oxc-transform-react: ^0.163.0
+    rolldown: ^1.5.1
+    vite: ^8.4.4
+    vite-plus: ^1.11.0
   cli:
     '@clack/prompts': ^1.9.0
   deploy:
-    railway: ^3.22.0
+    railway: ^3.23.1
   font:
     '@capsizecss/metrics': ^4.5.0
     '@capsizecss/unpack': ^4.0.1
@@ -69,7 +91,7 @@ catalogs:
     eslint-plugin-unused-imports: ^4.4.1
     eslint-plugin-yml: ^3.10.1
     jsonc-eslint-parser: ^3.3.2
-    knip: ^6.55.0
+    knip: ^6.56.2
     yaml-eslint-parser: ^2.1.0
   mdx:
     '@mdx-js/mdx': ^3.1.1
@@ -87,7 +109,7 @@ catalogs:
     '@rari/use-cache': ^0.18.2
     rari: ^0.18.3
   react:
-    '@types/react': ^19.3.3
+    '@types/react': ^19.3.4
     '@types/react-dom': ^19.3.0
     react: ^19.3.1
     react-dom: ^19.3.1
@@ -103,9 +125,11 @@ catalogs:
     '@vitest/coverage-v8': 5.1.1
   typescript:
     '@types/node': ^26.6.12
-    # https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/#running-side-by-side-with-typescript-6.0
+    typescript: ^7.1.2
+  typescript6:
+    # eslint-disable-next-line pnpm/yaml-no-duplicate-catalog-item
     typescript: npm:@typescript/typescript6@^6.0.2
-    typescript-7: npm:typescript@^7.0.2
+    typescript-7: npm:typescript@^7.1.2
 
 allowBuilds:
   core-js: true

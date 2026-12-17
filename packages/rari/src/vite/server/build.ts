@@ -431,10 +431,6 @@ export class ServerComponentBuilder {
     return this.getComponentId(path.join(this.projectRoot, 'src', 'app', filePath))
   }
 
-  private getComponentReferenceId(filePath: string): string {
-    return this.getReadableComponentId(this.getProjectRelativePath(filePath))
-  }
-
   private async writeRouteCssEntries(manifest: ServerComponentManifest): Promise<void> {
     const routesPath = path.join(this.options.outDir, this.options.rscDir, 'routes.json')
     if (!fs.existsSync(routesPath)) return
@@ -1227,10 +1223,6 @@ export class ServerComponentBuilder {
 
   private getProjectRelativePath(filePath: string): string {
     return getSharedProjectRelativePath(filePath, this.projectRoot)
-  }
-
-  private getReadableComponentId(projectRelativePath: string): string {
-    return getReadableComponentId(projectRelativePath)
   }
 
   private getComponentId(filePath: string): string {

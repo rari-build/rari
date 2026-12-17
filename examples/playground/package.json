@@ -18,7 +18,7 @@
     "@types/react": "catalog:react",
     "@types/react-dom": "catalog:react",
     "tailwindcss": "catalog:tailwind",
-    "typescript-7": "catalog:typescript",
+    "typescript": "catalog:typescript",
     "vite": "catalog:build"
   }
 }

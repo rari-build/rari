@@ -142,7 +142,6 @@
     "@types/react-dom": "catalog:react",
     "oxc-transform-react": "catalog:build",
     "typescript": "catalog:typescript",
-    "typescript-7": "catalog:typescript",
     "vite-plus": "catalog:build"
   },
   "peerDependencies": {

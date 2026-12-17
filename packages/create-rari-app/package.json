@@ -51,7 +51,6 @@
   "devDependencies": {
     "@types/node": "catalog:typescript",
     "typescript": "catalog:typescript",
-    "typescript-7": "catalog:typescript",
     "vite-plus": "catalog:build"
   },
   "packageManager": "pnpm@12.29.0"
