@@ -1,3 +1,11 @@
+## [rari@0.18.3] - 2026-12-17
+
+### 🐛 Bug Fixes
+
+- show the new page on navigation when React splits the root layout into chunks by @skiniks
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.18.2...rari@0.18.3
 ## [rari@0.18.2] - 2026-12-16
 
 ## Highlights
