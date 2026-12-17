@@ -306,8 +306,8 @@ catalogs:
       specifier: ^0.18.2
       version: 0.18.2
     rari:
-      specifier: ^0.18.2
-      version: 0.18.2
+      specifier: ^0.18.3
+      version: 0.18.3
   react:
     '@types/react':
       specifier: ^19.3.3
@@ -767,7 +767,7 @@ importers:
         version: 1.458.9(@types/react@19.3.3)(react@19.3.1)
       rari:
         specifier: catalog:rari
-        version: 0.18.2(@mdx-js/mdx@3.1.1(supports-color@8.1.1))(@rari/font@0.18.2)(@rari/use-cache@0.18.2(react-server-dom-webpack@19.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35))))(oxc-transform-react@0.162.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35))
+        version: 0.18.3(@mdx-js/mdx@3.1.1(supports-color@8.1.1))(@rari/font@0.18.2)(@rari/use-cache@0.18.2(react-server-dom-webpack@19.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35))))(oxc-transform-react@0.162.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35))
       react:
         specifier: catalog:react
         version: 19.3.1
@@ -4547,8 +4547,8 @@ packages:
     os: [win32]
     hasBin: true
 
-  rari@0.18.2:
-    resolution: {integrity: sha512-Z2BqjHaHVhNYA9Tr/DNI5abOmZ0Werd+U9UQizMUWAos4DZQDM8qkeuTUnAqWq1oCFq41xyX3oPzP6+mJvdS3w==}
+  rari@0.18.3:
+    resolution: {integrity: sha512-kDUTHx1ZYr1Qddjurq0wqlw8KFx43QJw5PuXACQbV8fPbgEO7cxFJfVi5eEMnYA8sALUu10xvx01Nvw6/xJMLQ==}
     engines: {node: ^24.21.0 || >=26.0.0}
     hasBin: true
     peerDependencies:
@@ -8761,7 +8761,7 @@ snapshots:
   rari-win32-x64@0.18.2:
     optional: true
 
-  rari@0.18.2(@mdx-js/mdx@3.1.1(supports-color@8.1.1))(@rari/font@0.18.2)(@rari/use-cache@0.18.2(react-server-dom-webpack@19.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35))))(oxc-transform-react@0.162.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35)):
+  rari@0.18.3(@mdx-js/mdx@3.1.1(supports-color@8.1.1))(@rari/font@0.18.2)(@rari/use-cache@0.18.2(react-server-dom-webpack@19.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35))))(oxc-transform-react@0.162.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35)):
     dependencies:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
