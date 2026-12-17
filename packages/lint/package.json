@@ -59,8 +59,8 @@
   "devDependencies": {
     "@types/node": "catalog:typescript",
     "eslint": "catalog:lint",
-    "typescript": "catalog:typescript",
-    "typescript-7": "catalog:typescript",
+    "typescript": "catalog:typescript6",
+    "typescript-7": "catalog:typescript6",
     "vite-plus": "catalog:build"
   },
   "peerDependencies": {

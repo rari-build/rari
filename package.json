@@ -32,7 +32,6 @@
     "railway": "catalog:deploy",
     "react": "catalog:react",
     "typescript": "catalog:typescript",
-    "typescript-7": "catalog:typescript",
     "vite-plus": "catalog:build"
   },
   "packageManager": "pnpm@12.29.0"
