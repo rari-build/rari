@@ -91,19 +91,15 @@ test('response cache: /about warms then hits', async ({ request }) => {
 // 2) Image cache (GET /_rari/image?... with optimizer)
 // ---------------------------------------------------------------------------
 
-test('image cache: image route hits the handler at least once', async ({ request }) => {
-  const r1 = await request.get('/_rari/image?url=https%3A%2F%2Fexample.com%2Ftest.png&w=100', {
-    failOnStatusCode: false,
-  })
-  expect([200, 400, 403, 404, 500]).toContain(r1.status())
+test('image cache: repeat request for a variant is a hit', async ({ request }) => {
+  const url = '/_rari/image?url=%2Fimages%2Fcache-fixture.png&w=100'
 
-  const sizeBefore = grepLog(/memory cache miss/).length
-  const r2 = await request.get('/_rari/image?url=https%3A%2F%2Fexample.com%2Fother.png&w=200', {
-    failOnStatusCode: false,
-  })
-  expect([200, 400, 403, 404, 500]).toContain(r2.status())
-  const sizeAfter = grepLog(/memory cache miss/).length
-  expect(sizeAfter).toBeGreaterThan(sizeBefore)
+  const r1 = await request.get(url)
+  expect(r1.status()).toBe(200)
+
+  const r2 = await request.get(url)
+  expect(r2.status()).toBe(200)
+  expect(r2.headers()['x-cache']).toBe('HIT')
 })
 
 // ---------------------------------------------------------------------------

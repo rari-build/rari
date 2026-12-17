@@ -4,9 +4,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
 import {
   findImageConfigPath,
-  readBuildOutDir,
   readDefaultPackageTarget,
-  resolveConfiguredBuildOutDir,
   resolveViteBuildPackageRoot,
 } from '../../packages/rari/src/cli/build-target'
 
@@ -29,22 +27,6 @@ describe('cli build target resolution', () => {
     ).toBe('./apps/web')
   })
 
-  it('reads build.outDir from Vite config source', () => {
-    expect(readBuildOutDir(`export default { build: { outDir: 'dist/client' } }`)).toBe(
-      'dist/client',
-    )
-    expect(readBuildOutDir(`export default { outDir: 'custom-dist' }`)).toBe('custom-dist')
-  })
-
-  it('defaults configured build outDir to dist/client', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rari-cli-default-out-'))
-    try {
-      expect(resolveConfiguredBuildOutDir(root)).toBe(path.join(root, 'dist', 'client'))
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true })
-    }
-  })
-
   it('finds image.json beside dist/client under dist/server', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rari-cli-env-out-'))
     const clientOutDir = path.join(root, 'dist', 'client')
@@ -61,7 +43,6 @@ describe('cli build target resolution', () => {
     )
 
     try {
-      expect(resolveConfiguredBuildOutDir(root)).toBe(clientOutDir)
       const imageConfigPath = findImageConfigPath(root)
       expect(imageConfigPath).toBe(path.join(serverDir, 'image.json'))
     } finally {
@@ -92,7 +73,6 @@ describe('cli build target resolution', () => {
     try {
       const packageRoot = resolveViteBuildPackageRoot(root, 'vp')
       expect(packageRoot).toBe(frontend)
-      expect(resolveConfiguredBuildOutDir(packageRoot)).toBe(clientOutDir)
 
       const imageConfigPath = findImageConfigPath(packageRoot)
       expect(imageConfigPath).toBe(path.join(serverDir, 'image.json'))
@@ -103,7 +83,7 @@ describe('cli build target resolution', () => {
     }
   })
 
-  it('resolves outDir against Vite root frontend with nested dist/client', () => {
+  it('finds image.json under a nested Vite root', () => {
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'rari-cli-vite-root-'))
     const frontend = path.join(repo, 'frontend')
     const clientOutDir = path.join(frontend, 'dist', 'client')
@@ -120,35 +100,10 @@ describe('cli build target resolution', () => {
     )
 
     try {
-      expect(resolveConfiguredBuildOutDir(repo)).toBe(clientOutDir)
-
       const imageConfigPath = findImageConfigPath(repo)
       expect(imageConfigPath).toBe(path.join(serverDir, 'image.json'))
     } finally {
       fs.rmSync(repo, { recursive: true, force: true })
-    }
-  })
-
-  it('resolves nested client outDir against package root, not dist parent', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rari-cli-nested-out-'))
-    const clientOutDir = path.join(root, 'output', 'web', 'client')
-    const serverDir = path.join(root, 'output', 'web', 'server')
-    fs.mkdirSync(clientOutDir, { recursive: true })
-    fs.mkdirSync(serverDir, { recursive: true })
-    fs.writeFileSync(
-      path.join(root, 'vite.config.ts'),
-      `export default { build: { outDir: 'output/web/client' } }\n`,
-    )
-    fs.writeFileSync(
-      path.join(serverDir, 'image.json'),
-      JSON.stringify({ assetsDir: 'assets', outDir: 'output/web/client' }),
-    )
-
-    try {
-      const imageConfigPath = findImageConfigPath(root)
-      expect(imageConfigPath).toBe(path.join(serverDir, 'image.json'))
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true })
     }
   })
 })

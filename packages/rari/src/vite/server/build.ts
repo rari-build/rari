@@ -27,7 +27,7 @@ import {
   DEFAULT_DIST_ROOT,
   resolveAbsoluteOutDir,
   resolveClientOutDir,
-  resolveDistRootFromClientOutDir,
+  resolveDistRoot,
 } from '@/shared/utils/dist-paths'
 import { resolveWithExtensionsAndIndex } from '@/shared/utils/file-resolver'
 import { normalizeAssetsDir, toPosixPath } from '@/shared/utils/path'
@@ -1630,8 +1630,8 @@ export function createServerBuildPlugin(options: ServerBuildOptions = {}): Plugi
 
     configResolved(config) {
       projectRoot = config.root
-      resolvedClientOutDir = resolveClientOutDir(config.root, config.build.outDir)
-      resolvedDistRoot = resolveDistRootFromClientOutDir(resolvedClientOutDir)
+      resolvedClientOutDir = resolveClientOutDir(config.root)
+      resolvedDistRoot = resolveDistRoot(config.root)
       serverArtifactsEmitted = false
 
       const alias = readViteAliases(config)

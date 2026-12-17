@@ -14,7 +14,7 @@ use axum::{
 };
 pub use cache::ImageCache;
 pub use config::{ImageConfig, ImageVariant, LocalPattern, RemotePattern};
-pub use optimizer::{ImageOptimizer, PreloadImage};
+pub use optimizer::{ImageOptimizer, PreloadImage, SourceVersion};
 pub use prewarm::{extract_optimize_params_from_html, schedule_image_prewarm};
 pub use scanner::{ImageUsageManifest, ScanError, scan_for_image_usage};
 pub use types::{
@@ -48,10 +48,8 @@ fn cache_control(is_production: bool, is_content_addressed: bool, ttl_secs: u64)
     }
 }
 
-async fn cache_control_for(state: &ImageState, url: &str) -> String {
-    let is_content_addressed =
-        state.is_production && state.optimizer.is_content_addressed(url).await;
-    cache_control(state.is_production, is_content_addressed, state.optimizer.minimum_cache_ttl())
+fn cache_control_for(state: &ImageState, url: &str, source: &SourceVersion) -> String {
+    cache_control(state.is_production, source.is_named_by(url), state.optimizer.minimum_cache_ttl())
 }
 
 fn cacheable_response(
@@ -74,8 +72,8 @@ pub async fn handle_image_request(
     headers: HeaderMap,
 ) -> Result<Response, ImageError> {
     if wants_blur_data_url(params.blur.as_deref()) {
-        let data_url = state.optimizer.ensure_blur_data_url(&params.url).await?;
-        let cache_header = cache_control_for(&state, &params.url).await;
+        let (data_url, source) = state.optimizer.ensure_blur_data_url(&params.url).await?;
+        let cache_header = cache_control_for(&state, &params.url, &source);
         return Ok(cacheable_response(
             &headers,
             "text/plain; charset=utf-8",
@@ -84,8 +82,9 @@ pub async fn handle_image_request(
         ));
     }
 
-    let cache_header = cache_control_for(&state, &params.url).await;
-    let (optimized, cache_hit) = state.optimizer.optimize(params).await?;
+    let url = params.url.clone();
+    let (optimized, cache_hit, source) = state.optimizer.optimize(params).await?;
+    let cache_header = cache_control_for(&state, &url, &source);
 
     let content_type = match optimized.format {
         ImageFormat::Avif => "image/avif",

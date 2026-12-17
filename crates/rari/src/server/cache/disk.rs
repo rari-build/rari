@@ -19,7 +19,8 @@ use crate::server::{
     host::utils::path_validation::{canonicalize_or_create_dir, resolve_under_base},
 };
 
-const BUILD_MANIFEST: &str = "dist/server/manifest.json";
+const BUILD_MANIFEST: &str = "server/manifest.json";
+pub const DEFAULT_DIST_ROOT: &str = "dist";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -291,14 +292,15 @@ fn production_scope(project_path: &Path, scope: ProductionScope) -> String {
     match scope {
         ProductionScope::Project => project,
         ProductionScope::Build => {
-            let build = build_id(project_path).unwrap_or_else(|| "unbuilt".to_string());
+            let build = build_id(&project_path.join(DEFAULT_DIST_ROOT))
+                .unwrap_or_else(|| "unbuilt".to_string());
             format!("{project}-{build}")
         }
     }
 }
 
-pub fn build_id(project_path: &Path) -> Option<String> {
-    let manifest = fs::read(project_path.join(BUILD_MANIFEST)).ok()?;
+pub fn build_id(dist_root: &Path) -> Option<String> {
+    let manifest = fs::read(dist_root.join(BUILD_MANIFEST)).ok()?;
     Some(hex::encode(&Sha256::digest(&manifest)[..8]))
 }
 
@@ -357,9 +359,9 @@ mod tests {
         fs::create_dir_all(a.join("dist/server")).expect("create a");
         fs::create_dir_all(&b).expect("create b");
 
-        fs::write(a.join(BUILD_MANIFEST), "build one").expect("write a");
+        fs::write(a.join("dist").join(BUILD_MANIFEST), "build one").expect("write a");
         let first = resolve_cache_dir(&a, &location, true);
-        fs::write(a.join(BUILD_MANIFEST), "build two").expect("rewrite a");
+        fs::write(a.join("dist").join(BUILD_MANIFEST), "build two").expect("rewrite a");
         assert_eq!(first, resolve_cache_dir(&a, &location, true));
         assert_ne!(first, resolve_cache_dir(&b, &location, true));
 
@@ -374,14 +376,14 @@ mod tests {
         let b = temp_cache_dir("project-b");
         fs::create_dir_all(a.join("dist/server")).expect("create a");
         fs::create_dir_all(b.join("dist/server")).expect("create b");
-        fs::write(a.join(BUILD_MANIFEST), "build one").expect("write a");
-        fs::write(b.join(BUILD_MANIFEST), "build one").expect("write b");
+        fs::write(a.join("dist").join(BUILD_MANIFEST), "build one").expect("write a");
+        fs::write(b.join("dist").join(BUILD_MANIFEST), "build one").expect("write b");
 
         let dir_a = resolve_cache_dir(&a, &location, true);
         let dir_b = resolve_cache_dir(&b, &location, true);
         assert_ne!(dir_a, dir_b, "two projects must not share a cache folder");
 
-        fs::write(a.join(BUILD_MANIFEST), "build two").expect("rewrite a");
+        fs::write(a.join("dist").join(BUILD_MANIFEST), "build two").expect("rewrite a");
         let dir_a_next = resolve_cache_dir(&a, &location, true);
         assert_ne!(dir_a, dir_a_next, "two builds must not share a cache folder");
 
@@ -394,7 +396,7 @@ mod tests {
         let location = location(ProductionScope::Build);
         let project = temp_cache_dir("prewarm");
         fs::create_dir_all(project.join("dist/server")).expect("create project");
-        fs::write(project.join(BUILD_MANIFEST), "build").expect("write manifest");
+        fs::write(project.join("dist").join(BUILD_MANIFEST), "build").expect("write manifest");
 
         let cache =
             DiskBackedCache::new_production(handler(), &project, &location, "t:", "bin", 60);

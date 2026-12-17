@@ -138,8 +138,8 @@ fn schedule_prewarm_from_html(optimizer: Arc<ImageOptimizer>, html: &str) {
             }
 
             match optimizer.optimize(param).await {
-                Ok((_, cache_hit)) if cache_hit => skipped += 1,
-                Ok((_, _)) => warmed += 1,
+                Ok((_, true, _)) => skipped += 1,
+                Ok(_) => warmed += 1,
                 Err(error) => {
                     failed += 1;
                     tracing::debug!(error = %error, "[rari] Image prewarm skipped");

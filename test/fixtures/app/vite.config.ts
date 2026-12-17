@@ -8,6 +8,9 @@ export default defineConfig({
   plugins: [
     stylex.vite(),
     rari({
+      images: {
+        localPatterns: [{ pathname: '/images/**' }],
+      },
       cacheControl: {
         routes: {
           '/bench/small': 'no-store',

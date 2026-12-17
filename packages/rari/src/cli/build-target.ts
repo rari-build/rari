@@ -1,6 +1,6 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import { DEFAULT_CLIENT_OUT_DIR, DEFAULT_DIST_ROOT } from '@/shared/utils/dist-paths'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { resolveDistRoot } from '@/shared/utils/dist-paths'
 
 const VITE_CONFIG_FILES = ['vite.config.ts'] as const
 
@@ -21,12 +21,6 @@ export function readDefaultPackageTarget(
   )
   const target = commandMatch?.[1]
   return target != null && target !== '' ? target : null
-}
-
-export function readBuildOutDir(configSource: string): string | null {
-  const match = /(?:^|[,{\s])outDir\s*:\s*['"]([^'"]+)['"]/.exec(configSource)
-  const outDir = match?.[1]
-  return outDir != null && outDir !== '' ? outDir : null
 }
 
 export function readViteRoot(configSource: string): string | null {
@@ -75,46 +69,12 @@ export function resolveViteBuildPackageRoot(
   return existsSync(packageRoot) ? packageRoot : cwd
 }
 
-export function resolveConfiguredBuildOutDir(packageRoot: string): string {
-  const configSource = readViteConfigSource(packageRoot)
-  const effectiveRoot = resolveEffectiveViteRoot(packageRoot, configSource)
-  const configured = configSource != null ? readBuildOutDir(configSource) : null
-  if (configured == null || configured === '') {
-    return resolve(effectiveRoot, DEFAULT_CLIENT_OUT_DIR)
-  }
-  return resolvePathAgainst(effectiveRoot, configured)
-}
-
-function distRootFromClientOutDir(clientOutDir: string): string {
-  return basename(clientOutDir) === 'client' ? dirname(clientOutDir) : clientOutDir
-}
-
 export function findImageConfigPath(packageRoot: string): string | null {
-  const configuredOutDir = resolveConfiguredBuildOutDir(packageRoot)
-  const candidates = [
-    join(distRootFromClientOutDir(configuredOutDir), 'server', 'image.json'),
-    join(configuredOutDir, 'server', 'image.json'),
-    join(packageRoot, DEFAULT_DIST_ROOT, 'server', 'image.json'),
-  ]
-
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate
-  }
-
-  let names: string[]
-  try {
-    names = readdirSync(packageRoot)
-  } catch {
-    return null
-  }
-
-  for (const name of names) {
-    if (name === 'node_modules' || name === 'dist' || name.startsWith('.')) continue
-    const candidate = join(packageRoot, name, 'server', 'image.json')
-    if (existsSync(candidate)) return candidate
-  }
-
-  return null
+  const viteRoot = resolveEffectiveViteRoot(packageRoot, readViteConfigSource(packageRoot))
+  const candidates = [viteRoot, packageRoot].map(root =>
+    join(resolveDistRoot(root), 'server', 'image.json'),
+  )
+  return candidates.find(candidate => existsSync(candidate)) ?? null
 }
 
 export function serverDirFromImageConfigPath(imageConfigPath: string): string {
