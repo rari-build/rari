@@ -78,7 +78,7 @@ tokio = { workspace = true, features = [
 clap = { workspace = true }
 dotenvy = "0.15.7"
 tracing = { workspace = true }
-tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 
 # === Error Handling ===
 thiserror = { workspace = true }
@@ -109,8 +109,8 @@ image = { version = "0.25.10", default-features = false, features = [
 ] }
 parley = "0.14.0"
 resvg = "0.51.0"
-swash = "0.2.10"
-taffy = "0.16.1"
+swash = "0.2.11"
+taffy = "0.17.0"
 webp = "0.3.1"
 wuff = "0.2.10"
 zeno = "0.3.3"
