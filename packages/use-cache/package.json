@@ -64,12 +64,12 @@
     "react-server-dom-webpack": "catalog:react"
   },
   "optionalDependencies": {
-    "@rari/use-cache-darwin-arm64": "0.18.2",
-    "@rari/use-cache-darwin-x64": "0.18.2",
-    "@rari/use-cache-linux-arm64": "0.18.2",
-    "@rari/use-cache-linux-x64": "0.18.2",
-    "@rari/use-cache-win32-arm64": "0.18.2",
-    "@rari/use-cache-win32-x64": "0.18.2"
+    "@rari/use-cache-darwin-arm64": "0.18.4",
+    "@rari/use-cache-darwin-x64": "0.18.4",
+    "@rari/use-cache-linux-arm64": "0.18.4",
+    "@rari/use-cache-linux-x64": "0.18.4",
+    "@rari/use-cache-win32-arm64": "0.18.4",
+    "@rari/use-cache-win32-x64": "0.18.4"
   },
   "engines": {
     "node": "^24.21.0 || >=26.0.0"
