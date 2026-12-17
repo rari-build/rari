@@ -835,9 +835,39 @@ impl ImageOptimizer {
             return;
         }
         let key = self.remote_version_key(url);
-        if !self.cache.is_source_version_persisted(&key, hash).await {
-            self.cache.put_source_version(&key, hash).await;
+        let remembered = self.cache.get_source_version(&key).await;
+        if remembered.as_deref() == Some(hash)
+            && self.cache.is_source_version_persisted(&key, hash).await
+        {
+            return;
         }
+        if let Some(previous) = remembered.filter(|previous| previous != hash) {
+            self.cache.put_source_version(&self.previous_version_key(url), &previous).await;
+        }
+        self.cache.put_source_version(&key, hash).await;
+    }
+
+    async fn previous_remote_version(&self, url: &str) -> Option<SourceVersion> {
+        if url.starts_with('/') {
+            return None;
+        }
+        let hash = self.cache.get_source_version(&self.previous_version_key(url)).await?;
+        Some(SourceVersion { hash, is_build_output: false })
+    }
+
+    async fn last_good_variant(
+        &self,
+        params: &OptimizeParams,
+    ) -> Option<(OptimizedImage, bool, SourceVersion)> {
+        let version = self.previous_remote_version(&params.url).await?;
+        let image = self.cached_version(params, &version).await?;
+        Some((image, true, version))
+    }
+
+    async fn last_good_blur(&self, url: &str) -> Option<(String, SourceVersion)> {
+        let version = self.previous_remote_version(url).await?;
+        let data_url = self.cached_blur(url, &version.hash).await?;
+        Some((data_url, version))
     }
 
     async fn known_source_version(
@@ -885,6 +915,10 @@ impl ImageOptimizer {
 
     fn remote_version_key(&self, url: &str) -> String {
         format!("source:{}:{}", self.remote_scope, content_version(url.as_bytes()))
+    }
+
+    fn previous_version_key(&self, url: &str) -> String {
+        format!("previous:{}:{}", self.remote_scope, content_version(url.as_bytes()))
     }
 
     async fn cached_version(
@@ -964,11 +998,15 @@ impl ImageOptimizer {
             return Ok((cached, true, version));
         }
 
-        let Source { bytes, version } = match prepared {
+        let fetched = match prepared {
             Some(source) => {
-                source.loaded.get_or_try_init(|| self.fetch_source(&params.url)).await?.clone()
+                source.loaded.get_or_try_init(|| self.fetch_source(&params.url)).await.cloned()
             }
-            None => self.fetch_source(&params.url).await?,
+            None => self.fetch_source(&params.url).await,
+        };
+        let Source { bytes, version } = match fetched {
+            Ok(source) => source,
+            Err(error) => return self.last_good_variant(&params).await.ok_or(error),
         };
         if let Some(cached) = self.cached_version(&params, &version).await {
             self.publish_remote_version(&params.url, &version.hash).await;
@@ -1021,7 +1059,10 @@ impl ImageOptimizer {
             return Ok(existing);
         }
 
-        let Source { bytes, version } = self.fetch_source(url).await?;
+        let Source { bytes, version } = match self.fetch_source(url).await {
+            Ok(source) => source,
+            Err(error) => return self.last_good_blur(url).await.ok_or(error),
+        };
         let data_url = self.cache_blur_data_url_from_source(url, &version.hash, bytes).await?;
         Ok((data_url, version))
     }
@@ -2251,6 +2292,49 @@ mod tests {
         optimizer.publish_remote_version(url, "version").await;
         let restarted = ImageOptimizer::new(public_config(), &project);
         assert_eq!(restarted.cache.get_source_version(&key).await.as_deref(), Some("version"));
+
+        let _ = fs::remove_dir_all(&project);
+    }
+
+    #[tokio::test]
+    async fn a_marker_written_by_another_process_replaces_the_one_in_memory() {
+        let project = test_project("other-process");
+        fs::create_dir_all(&project).expect("project");
+        let server = ImageOptimizer::new(public_config(), &project);
+        let url = "https://cdn.invalid/hero.png";
+        let key = server.remote_version_key(url);
+        server.publish_remote_version(url, "old").await;
+
+        ImageOptimizer::new(public_config(), &project).publish_remote_version(url, "new").await;
+        assert!(server.cache.is_source_version_persisted(&key, "new").await);
+        assert_eq!(server.cache.get_source_version(&key).await.as_deref(), Some("old"));
+
+        server.publish_remote_version(url, "new").await;
+        assert_eq!(server.cache.get_source_version(&key).await.as_deref(), Some("new"));
+        let _ = fs::remove_dir_all(&project);
+    }
+
+    #[tokio::test]
+    async fn cached_sizes_of_the_previous_version_survive_an_unreachable_origin() {
+        let project = test_project("last-good");
+        let optimizer = ImageOptimizer::new(public_config(), &project);
+        let url = "https://cdn.invalid/hero.png";
+        let params = ImageOptimizer::variant_params(url, 16, ImageFormat::Png, 75);
+        let old = SourceVersion::of(&tiny_png(), false);
+        let image = OptimizedImage { data: vec![1], width: 1, height: 1, format: ImageFormat::Png };
+        optimizer.cache.put(ImageOptimizer::generate_cache_key(&params, &old.hash), &image).await;
+        optimizer
+            .cache_blur_data_url_from_source(url, &old.hash, Bytes::from(tiny_png()))
+            .await
+            .expect("blur");
+
+        optimizer.publish_remote_version(url, "new").await;
+        assert!(!optimizer.is_cached(&params).await);
+
+        let (served, cache_hit, version) = optimizer.optimize(params).await.expect("last good");
+        assert_eq!((served.data, cache_hit, version), (vec![1], true, old.clone()));
+        let (_, blur_version) = optimizer.ensure_blur_data_url(url).await.expect("last good blur");
+        assert_eq!(blur_version, old);
 
         let _ = fs::remove_dir_all(&project);
     }
