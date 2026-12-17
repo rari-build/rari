@@ -32,7 +32,11 @@ use crate::{
     runtime::JsExecutionRuntime,
     server::{
         actions::{handle_page_server_action, handle_server_action},
-        cache::{disk::build_id, handler::CacheHandlerRegistry, response, warmup},
+        cache::{
+            disk::{DEFAULT_DIST_ROOT, build_id},
+            handler::CacheHandlerRegistry,
+            response, warmup,
+        },
         config::{
             CACHE_LAYER_FETCH, CACHE_LAYER_IMAGE, CACHE_LAYER_LAYOUT, CACHE_LAYER_MODULE,
             CACHE_LAYER_OG, CACHE_LAYER_RESPONSE, Config,
@@ -213,7 +217,10 @@ impl Server {
         let og_generator = {
             let runtime = Arc::clone(&js_runtime);
             let og_cache = OgImageCache::with_handler(og_handler, &project_root);
-            let version = config.is_production().then(|| build_id(&project_root)).flatten();
+            let version = config
+                .is_production()
+                .then(|| build_id(&project_root.join(DEFAULT_DIST_ROOT)))
+                .flatten();
             let generator = Arc::new(
                 OgImageGenerator::with_capacity_and_cache(runtime, project_root.clone(), og_cache)
                     .with_version(version),

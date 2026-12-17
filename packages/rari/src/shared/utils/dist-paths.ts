@@ -7,12 +7,17 @@ export function resolveAbsoluteOutDir(projectRoot: string, outDir: string): stri
   return path.isAbsolute(outDir) ? outDir : path.resolve(projectRoot, outDir)
 }
 
-export function resolveDistRootFromClientOutDir(clientOutDir: string): string {
-  return path.basename(clientOutDir) === 'client' ? path.dirname(clientOutDir) : clientOutDir
+export function resolveDistRoot(projectRoot: string): string {
+  return path.resolve(projectRoot, DEFAULT_DIST_ROOT)
 }
 
-export function resolveClientOutDir(projectRoot: string, configuredOutDir?: string | null): string {
-  const raw =
-    configuredOutDir != null && configuredOutDir !== '' ? configuredOutDir : DEFAULT_CLIENT_OUT_DIR
-  return resolveAbsoluteOutDir(projectRoot, raw)
+export function resolveClientOutDir(projectRoot: string): string {
+  return path.resolve(projectRoot, DEFAULT_CLIENT_OUT_DIR)
+}
+
+export function assertSupportedOutDir(projectRoot: string, outDir: string): void {
+  if (path.resolve(projectRoot, outDir) === resolveClientOutDir(projectRoot)) return
+  throw new Error(
+    `[rari] \`build.outDir\` must be '${DEFAULT_CLIENT_OUT_DIR}', but it is set to '${outDir}'. The rari server loads its files from '${DEFAULT_DIST_ROOT}/', so remove \`build.outDir\` from your Vite config.`,
+  )
 }

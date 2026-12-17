@@ -628,10 +628,8 @@ export {
 }
 export {
   findImageConfigPath,
-  readBuildOutDir,
   readDefaultPackageTarget,
   readViteRoot,
-  resolveConfiguredBuildOutDir,
   resolveEffectiveViteRoot,
   resolveViteBuildPackageRoot,
 } from './build-target'

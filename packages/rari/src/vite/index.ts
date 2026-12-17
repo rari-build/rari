@@ -36,7 +36,11 @@ import {
   EXTENSION_REGEX,
   TSX_EXT_REGEX,
 } from '@/shared/regex-constants'
-import { resolveClientOutDir, resolveDistRootFromClientOutDir } from '@/shared/utils/dist-paths'
+import {
+  assertSupportedOutDir,
+  resolveClientOutDir,
+  resolveDistRoot,
+} from '@/shared/utils/dist-paths'
 import { clearFileResolverCache, resolveImportToFilePath } from '@/shared/utils/file-resolver'
 import { isPathInside, normalizeAssetsDir, pathnameFromUrl, toPosixPath } from '@/shared/utils/path'
 import { getRariServerPort, getRequestedServerPort } from '@/shared/utils/server-port'
@@ -187,7 +191,7 @@ export interface RouterPluginOptions {
 
 export interface RariOptions {
   readonly projectRoot?: string
-  readonly serverBuild?: ServerBuildOptions
+  readonly serverBuild?: Omit<ServerBuildOptions, 'outDir' | 'clientOutDir'>
   readonly serverHandler?: boolean
   readonly proxy?: ProxyPluginOptions | false
   readonly router?: RouterPluginOptions | false
@@ -404,8 +408,8 @@ async function writeImageConfig(
   projectRoot: string,
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types
   options: RariOptions,
-  assetsDir = 'assets',
-  outDir?: string,
+  assetsDir: string,
+  clientOutDir: string,
 ): Promise<void> {
   const srcDir = path.join(projectRoot, 'src')
   const { getBinaryPath } = await import('@/cli/platform')
@@ -447,24 +451,11 @@ async function writeImageConfig(
   }
 
   const normalizedAssetsDir = normalizeAssetsDir(assetsDir)
-  const resolvedClientOutDir = (() => {
-    const candidate = outDir ?? options.serverBuild?.clientOutDir ?? options.serverBuild?.outDir
-    if (candidate != null && candidate !== '') {
-      return path.isAbsolute(candidate) ? candidate : path.resolve(projectRoot, candidate)
-    }
-    return path.join(projectRoot, 'dist', 'client')
-  })()
-  const resolvedDistRoot =
-    path.basename(resolvedClientOutDir) === 'client'
-      ? path.dirname(resolvedClientOutDir)
-      : resolvedClientOutDir
-  const relativeClientOutDir =
-    toPosixPath(path.relative(projectRoot, resolvedClientOutDir)) || 'dist/client'
   const imageConfig = {
     ...DEFAULT_IMAGE_CONFIG,
     ...options.images,
     assetsDir: normalizedAssetsDir,
-    outDir: relativeClientOutDir,
+    outDir: toPosixPath(path.relative(projectRoot, clientOutDir)),
     localPatterns: mergeLocalPatterns(
       options.images?.localPatterns,
       normalizedAssetsDir,
@@ -473,7 +464,7 @@ async function writeImageConfig(
     preoptimizeManifest: imageManifest.images,
   }
 
-  const serverDir = path.join(resolvedDistRoot, 'server')
+  const serverDir = path.join(path.dirname(clientOutDir), 'server')
   if (!fs.existsSync(serverDir)) fs.mkdirSync(serverDir, { recursive: true })
 
   const configPath = path.join(serverDir, 'image.json')
@@ -2007,8 +1998,10 @@ ${clientTransformedCode}`
     configResolved(config) {
       const paths = resolvePluginPaths(config)
       resolvedAssetsDir = paths.assetsDir
-      resolvedClientOutDir = resolveClientOutDir(paths.projectRoot, config.build.outDir)
-      resolvedDistRoot = resolveDistRootFromClientOutDir(resolvedClientOutDir)
+      if (config.command === 'build')
+        assertSupportedOutDir(paths.projectRoot, config.environments.client.build.outDir)
+      resolvedClientOutDir = resolveClientOutDir(paths.projectRoot)
+      resolvedDistRoot = resolveDistRoot(paths.projectRoot)
       Object.assign(resolvedAlias, readViteAliases(config))
     },
 

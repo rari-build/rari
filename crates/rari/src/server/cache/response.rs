@@ -474,13 +474,29 @@ impl ResponseCache {
     }
 
     pub fn matches_etag(headers: &HeaderMap, etag: &str) -> bool {
-        headers
+        let values: Vec<&str> = headers
             .get_all(header::IF_NONE_MATCH)
             .iter()
             .filter_map(|value| value.to_str().ok())
-            .flat_map(|value| value.split(','))
             .map(str::trim)
-            .any(|candidate| candidate == "*" || candidate == etag)
+            .collect();
+        if values.as_slice() == ["*"] {
+            return true;
+        }
+
+        let opaque_tag = |tag: &str| tag.strip_prefix("W/").unwrap_or(tag).to_string();
+        let wanted = opaque_tag(etag);
+        values.into_iter().flat_map(Self::split_etag_list).any(|tag| opaque_tag(tag) == wanted)
+    }
+
+    fn split_etag_list(value: &str) -> impl Iterator<Item = &str> {
+        let mut is_quoted = false;
+        value
+            .split(move |c| {
+                is_quoted ^= c == '"';
+                c == ',' && !is_quoted
+            })
+            .map(str::trim)
     }
 
     pub fn generate_etag(content: &[u8]) -> String {
@@ -782,13 +798,22 @@ mod tests {
     }
 
     #[test]
-    fn matches_any_listed_etag() {
-        let mut headers = HeaderMap::new();
-        assert!(!ResponseCache::matches_etag(&headers, "W/\"1\""));
-        headers
-            .insert(header::IF_NONE_MATCH, "W/\"0\", W/\"1\"".parse().expect("valid header value"));
-        assert!(ResponseCache::matches_etag(&headers, "W/\"1\""));
-        assert!(!ResponseCache::matches_etag(&headers, "W/\"2\""));
+    fn if_none_match_uses_weak_comparison_on_whole_tags() {
+        let matches = |value: &str, etag: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::IF_NONE_MATCH, value.parse().expect("valid header value"));
+            ResponseCache::matches_etag(&headers, etag)
+        };
+
+        assert!(!ResponseCache::matches_etag(&HeaderMap::new(), r#"W/"1""#));
+        assert!(matches(r#"W/"0", W/"1""#, r#"W/"1""#));
+        assert!(matches(r#""1""#, r#"W/"1""#));
+        assert!(matches(r#"W/"1""#, r#""1""#));
+        assert!(!matches(r#"W/"0", W/"1""#, r#"W/"2""#));
+        assert!(matches(r#""a,b", "c""#, r#"W/"a,b""#));
+        assert!(!matches(r#""a, "1", b""#, r#""b""#));
+        assert!(matches(" * ", r#"W/"1""#));
+        assert!(!matches(r#""0", *"#, r#"W/"1""#));
     }
 
     #[test]
