@@ -1,6 +1,6 @@
 {
   "name": "@rari/use-cache",
-  "version": "0.18.2",
+  "version": "0.18.4",
   "description": "Native 'use cache' directive transform addon for rari",
   "keywords": [
     "napi",

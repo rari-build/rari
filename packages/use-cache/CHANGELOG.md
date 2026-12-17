@@ -1,3 +1,15 @@
+## [@rari/use-cache@0.18.4] - 2026-12-17
+
+### 🐛 Bug Fixes
+
+- update optional dependencies to version 0.18.4
+
+### ⚙️ Miscellaneous Tasks
+
+- update TypeScript and related dependencies to version 7.1.2 by @skiniks
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/@rari/use-cache@0.18.2...@rari/use-cache@0.18.4
 ## [@rari/use-cache@0.18.2] - 2026-12-16
 
 ### ⚙️ Miscellaneous Tasks
