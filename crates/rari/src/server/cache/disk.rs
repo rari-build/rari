@@ -117,19 +117,21 @@ impl DiskBackedCache {
             return Some(bytes);
         }
 
-        let leaf = self.leaf_for_key(key);
-        let (cache_root, extension) = (self.cache_dir.clone(), self.extension);
-        let data = task::spawn_blocking(move || {
-            fs::read(resolve_disk_path(&cache_root, &leaf, extension)?)
-        })
-        .await
-        .ok()?
-        .ok()?;
+        let data = self.read_from_disk(key).await?;
 
         if let Err(e) = self.handler.set(&self.ns(key), data.clone(), self.ttl_secs).await {
             tracing::debug!("Disk cache write-through to handler failed: {e}");
         }
         Some(data)
+    }
+
+    pub async fn read_from_disk(&self, key: &str) -> Option<Vec<u8>> {
+        let leaf = self.leaf_for_key(key);
+        let (cache_root, extension) = (self.cache_dir.clone(), self.extension);
+        task::spawn_blocking(move || fs::read(resolve_disk_path(&cache_root, &leaf, extension)?))
+            .await
+            .ok()?
+            .ok()
     }
 
     pub async fn insert(&self, key: &str, data: Vec<u8>) -> io::Result<()> {

@@ -835,7 +835,7 @@ impl ImageOptimizer {
             return;
         }
         let key = self.remote_version_key(url);
-        if self.cache.get_source_version(&key).await.as_deref() != Some(hash) {
+        if !self.cache.is_source_version_persisted(&key, hash).await {
             self.cache.put_source_version(&key, hash).await;
         }
     }
@@ -2228,6 +2228,29 @@ mod tests {
         let counts = optimizer.optimize_source(good, variants, &has_started).await;
         assert_eq!(counts, BatchCounts { optimized: 0, cached: 1, failed: 0 });
         assert!(optimizer.is_cached(&cached).await);
+
+        let _ = fs::remove_dir_all(&project);
+    }
+
+    #[tokio::test]
+    async fn a_remote_version_missing_from_disk_is_written_again() {
+        let project = test_project("republish");
+        fs::create_dir_all(&project).expect("project");
+        let optimizer = ImageOptimizer::new(public_config(), &project);
+        let url = "https://cdn.invalid/hero.png";
+        let key = optimizer.remote_version_key(url);
+        let cache_dir = optimizer.cache.cache_dir();
+
+        fs::create_dir_all(cache_dir.parent().expect("parent")).expect("cache parent");
+        fs::write(cache_dir, "blocks the cache folder").expect("block");
+        optimizer.publish_remote_version(url, "version").await;
+        assert_eq!(optimizer.cache.get_source_version(&key).await.as_deref(), Some("version"));
+        assert!(!optimizer.cache.is_source_version_persisted(&key, "version").await);
+
+        fs::remove_file(cache_dir).expect("unblock");
+        optimizer.publish_remote_version(url, "version").await;
+        let restarted = ImageOptimizer::new(public_config(), &project);
+        assert_eq!(restarted.cache.get_source_version(&key).await.as_deref(), Some("version"));
 
         let _ = fs::remove_dir_all(&project);
     }
