@@ -762,6 +762,37 @@ export async function action() { return {} }`)
       expect(fsSync.promises.unlink).toHaveBeenCalled()
     })
 
+    it('should change the use cache build id only when the built code changes', async () => {
+      const filePath = '/test/project/src/Cached.tsx'
+      const source = `export default function Cached() { return <div>Test</div> }`
+      vi.mocked(fsSync.readFileSync).mockReturnValue(source)
+
+      const buildIdFor = async (code: string, chunk: string) => {
+        vi.mocked(buildRscEntriesWithViteEnvironment).mockImplementationOnce(async options => {
+          await Promise.resolve()
+          return {
+            outputs: new Map(
+              options.entries.map(entry => [entry.componentId, { code, cssAssetSources: [] }]),
+            ),
+            extraFiles: [{ fileName: 'chunks/shared.js', code: chunk }],
+          }
+        })
+        const cachedBuilder = new ServerComponentBuilder(mockProjectRoot, {
+          ...mockOptions,
+          experimental: { useCache: true },
+        })
+        cachedBuilder.setViteBuilder(castMock<ViteBuilder>({ environments: {} }))
+        cachedBuilder.addServerComponent(filePath)
+        return (await cachedBuilder.buildServerComponents()).useCacheBuildId
+      }
+
+      const first = await buildIdFor('entry one', 'chunk one')
+      expect(first).toMatch(/^[0-9a-f]{16}$/)
+      expect(await buildIdFor('entry one', 'chunk one')).toBe(first)
+      expect(await buildIdFor('entry two', 'chunk one')).not.toBe(first)
+      expect(await buildIdFor('entry one', 'chunk two')).not.toBe(first)
+    })
+
     it('should fail fast on malformed routes.json', async () => {
       const filePath = '/test/project/src/MalformedTest.tsx'
       const code = `export default function MalformedTest() { return <div>Test</div> }`

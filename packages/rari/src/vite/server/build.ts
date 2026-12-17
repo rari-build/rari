@@ -757,7 +757,7 @@ export class ServerComponentBuilder {
     await this.writeViteBuiltRscEntries(manifest, viteBuilt)
 
     if (useCacheEnabled) {
-      this.useCacheBuildId = contentHash(JSON.stringify(manifest.components), 16)
+      this.useCacheBuildId = this.hashRscOutput(manifest, viteBuilt)
       manifest.useCacheBuildId = this.useCacheBuildId
     }
 
@@ -821,6 +821,26 @@ export class ServerComponentBuilder {
       return
     }
     await fs.promises.writeFile(serverConfigPath, JSON.stringify(serverConfig), 'utf-8')
+  }
+
+  private hashRscOutput(
+    manifest: ServerComponentManifest,
+    viteBuilt: {
+      readonly entries: ReadonlyMap<string, { readonly code: string }>
+      readonly extraFiles: ReadonlyArray<{
+        readonly fileName: string
+        readonly code: string | Uint8Array
+      }>
+    },
+  ): string {
+    const entries = [...viteBuilt.entries].map(([filePath, { code }]) => {
+      const id = this.getComponentId(filePath)
+      return JSON.stringify([id, contentHash(code, 64), manifest.components[id]?.css ?? []])
+    })
+    const extraFiles = viteBuilt.extraFiles.map(({ fileName, code }) =>
+      JSON.stringify([fileName, contentHash(code, 64)]),
+    )
+    return contentHash(JSON.stringify([entries.sort(), extraFiles.sort()]), 16)
   }
 
   private async writeViteBuiltRscEntries(

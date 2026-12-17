@@ -21,10 +21,18 @@ use crate::server::{
 
 const BUILD_MANIFEST: &str = "dist/server/manifest.json";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ProductionScope {
+    Project,
+    Build,
+}
+
 #[non_exhaustive]
 pub struct DiskCacheLocation {
     pub dev_folder: &'static str,
     pub production_folder: &'static str,
+    pub production_scope: ProductionScope,
 }
 
 pub struct DiskBackedCache {
@@ -261,7 +269,10 @@ fn resolve_cache_dir(
     let base = validated_project_base(project_path);
     if is_production {
         let root = env::temp_dir().join(location.production_folder);
-        return root.join(production_scope(base.as_deref().unwrap_or(project_path)));
+        return root.join(production_scope(
+            base.as_deref().unwrap_or(project_path),
+            location.production_scope,
+        ));
     }
 
     let fallback = env::temp_dir().join(location.production_folder).join(format!(
@@ -275,16 +286,20 @@ fn resolve_cache_dir(
     if cache_dir.starts_with(&base) { cache_dir } else { fallback }
 }
 
-fn production_scope(project_path: &Path) -> String {
-    let project = Sha256::digest(project_path.to_string_lossy().as_bytes());
-    format!("{}-{}", hex::encode(&project[..6]), build_id(project_path))
+fn production_scope(project_path: &Path, scope: ProductionScope) -> String {
+    let project = hex::encode(&Sha256::digest(project_path.to_string_lossy().as_bytes())[..6]);
+    match scope {
+        ProductionScope::Project => project,
+        ProductionScope::Build => {
+            let build = build_id(project_path).unwrap_or_else(|| "unbuilt".to_string());
+            format!("{project}-{build}")
+        }
+    }
 }
 
-fn build_id(project_path: &Path) -> String {
-    match fs::read(project_path.join(BUILD_MANIFEST)) {
-        Ok(manifest) => hex::encode(&Sha256::digest(&manifest)[..8]),
-        Err(_) => "unbuilt".to_string(),
-    }
+pub fn build_id(project_path: &Path) -> Option<String> {
+    let manifest = fs::read(project_path.join(BUILD_MANIFEST)).ok()?;
+    Some(hex::encode(&Sha256::digest(&manifest)[..8]))
 }
 
 fn validated_project_base(project_path: &Path) -> Option<PathBuf> {
@@ -326,10 +341,35 @@ mod tests {
         assert!(!cache.is_safe_leaf("abcd.webp"));
     }
 
+    fn location(production_scope: ProductionScope) -> DiskCacheLocation {
+        DiskCacheLocation {
+            dev_folder: "rari-test",
+            production_folder: "rari-test-cache",
+            production_scope,
+        }
+    }
+
+    #[test]
+    fn project_scoped_production_folders_survive_a_rebuild() {
+        let location = location(ProductionScope::Project);
+        let a = temp_cache_dir("stable-a");
+        let b = temp_cache_dir("stable-b");
+        fs::create_dir_all(a.join("dist/server")).expect("create a");
+        fs::create_dir_all(&b).expect("create b");
+
+        fs::write(a.join(BUILD_MANIFEST), "build one").expect("write a");
+        let first = resolve_cache_dir(&a, &location, true);
+        fs::write(a.join(BUILD_MANIFEST), "build two").expect("rewrite a");
+        assert_eq!(first, resolve_cache_dir(&a, &location, true));
+        assert_ne!(first, resolve_cache_dir(&b, &location, true));
+
+        let _ = fs::remove_dir_all(&a);
+        let _ = fs::remove_dir_all(&b);
+    }
+
     #[test]
     fn production_folders_differ_by_project_and_build() {
-        let location =
-            DiskCacheLocation { dev_folder: "rari-test", production_folder: "rari-test-cache" };
+        let location = location(ProductionScope::Build);
         let a = temp_cache_dir("project-a");
         let b = temp_cache_dir("project-b");
         fs::create_dir_all(a.join("dist/server")).expect("create a");
@@ -351,8 +391,7 @@ mod tests {
 
     #[test]
     fn the_production_constructor_matches_the_production_server_folder() {
-        let location =
-            DiskCacheLocation { dev_folder: "rari-test", production_folder: "rari-test-cache" };
+        let location = location(ProductionScope::Build);
         let project = temp_cache_dir("prewarm");
         fs::create_dir_all(project.join("dist/server")).expect("create project");
         fs::write(project.join(BUILD_MANIFEST), "build").expect("write manifest");
@@ -367,8 +406,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_project_folder_with_dots_in_its_name_falls_back_to_a_usable_folder() {
-        let location =
-            DiskCacheLocation { dev_folder: "rari-test", production_folder: "rari-test-cache" };
+        let location = location(ProductionScope::Build);
         let project = temp_cache_dir("my..app");
         fs::create_dir_all(&project).expect("create project");
 

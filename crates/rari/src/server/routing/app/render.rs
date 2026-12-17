@@ -207,7 +207,7 @@ async fn inject_og_image_into_metadata(
     if let Some(og_generator) = &state.og_generator
         && let Some(og_entry) = og_generator.find_og_image_for_route(route_path).await
     {
-        let og_image_url = format!("{base_url}/_rari/og{route_path}");
+        let og_image_url = og_generator.image_url(&base_url, route_path);
 
         let og_image = if og_entry.width.is_some() || og_entry.height.is_some() {
             OpenGraphImage::Detailed(OpenGraphImageDescriptor {

@@ -43,6 +43,7 @@ pub struct OgImageGenerator {
     manifest: Arc<RwLock<FxHashMap<String, OgImageEntry>>>,
     project_path: PathBuf,
     server_manifest: Arc<RwLock<FxHashMap<String, String>>>,
+    version: Option<String>,
 }
 
 impl OgImageGenerator {
@@ -53,6 +54,7 @@ impl OgImageGenerator {
             manifest: Arc::new(RwLock::new(FxHashMap::default())),
             project_path,
             server_manifest: Arc::new(RwLock::new(FxHashMap::default())),
+            version: None,
         }
     }
 
@@ -67,6 +69,7 @@ impl OgImageGenerator {
             manifest: Arc::new(RwLock::new(FxHashMap::default())),
             project_path,
             server_manifest: Arc::new(RwLock::new(FxHashMap::default())),
+            version: None,
         }
     }
 
@@ -81,6 +84,24 @@ impl OgImageGenerator {
             manifest: Arc::new(RwLock::new(FxHashMap::default())),
             project_path,
             server_manifest: Arc::new(RwLock::new(FxHashMap::default())),
+            version: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_version(mut self, version: Option<String>) -> Self {
+        self.version = version;
+        self
+    }
+
+    pub fn version(&self) -> Option<&str> {
+        self.version.as_deref()
+    }
+
+    pub fn image_url(&self, base_url: &str, route_path: &str) -> String {
+        match self.version() {
+            Some(version) => format!("{base_url}/_rari/og{route_path}?v={version}"),
+            None => format!("{base_url}/_rari/og{route_path}"),
         }
     }
 
@@ -438,6 +459,24 @@ mod tests {
             )))],
         );
         assert!(OgImageGenerator::text_needs_cjk_font(&nested));
+    }
+
+    #[test]
+    fn image_urls_carry_the_version_when_there_is_one() {
+        let runtime = Arc::new(JsExecutionRuntime::new(None));
+        let generator =
+            OgImageGenerator::new(runtime, env::temp_dir().join("rari-test-og-version"));
+        assert_eq!(
+            generator.image_url("https://a.dev", "/blog/post"),
+            "https://a.dev/_rari/og/blog/post"
+        );
+
+        let generator = generator.with_version(Some("abc123".to_string()));
+        assert_eq!(
+            generator.image_url("https://a.dev", "/blog/post"),
+            "https://a.dev/_rari/og/blog/post?v=abc123"
+        );
+        assert_eq!(generator.image_url("https://a.dev", "/"), "https://a.dev/_rari/og/?v=abc123");
     }
 
     #[tokio::test]
