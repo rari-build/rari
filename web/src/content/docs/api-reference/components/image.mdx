@@ -73,6 +73,7 @@ The `localPatterns` array defines which paths should be optimized (usually under
 - `imageSizes` - Widths generated for `fill` images (default: `[16, 32, 48, 64, 96, 128, 256, 384]`)
 - `formats` - Output formats to generate (default: `['avif', 'webp']`)
 - `qualityAllowlist` - Allowed quality values that can be requested (default: `[25, 50, 75, 100]`). Build-time preprocessing uses quality 75 when present in the allowlist, otherwise the first value. Runtime requests default to quality 75 unless specified. For example, with `qualityAllowlist: [25, 50, 75, 100]`, both build-time preprocessing and runtime default to quality 75.
+- `minimumCacheTTL` - Seconds browsers and CDNs may keep an optimized image in production before checking for a newer one (default: `60`). Applies to images whose URL stays the same when they change, such as files in `public/` and remote images. Statically imported images have a content hash in their URL, so they're cached for a year
 
 ## Basic Usage
 

@@ -4,15 +4,18 @@ use crate::{
     error::RariError,
     server::cache::{
         MemoryConfig,
-        disk::{DiskBackedCache, DiskCacheLocation},
+        disk::{DiskBackedCache, DiskCacheLocation, ProductionScope},
         handler::{CacheError, CacheHandler, MemoryCacheHandler},
     },
 };
 
 const OG_TTL_SECS: u64 = 60 * 60 * 24 * 365 * 10;
 const KEY_PREFIX: &str = "og:";
-const LOCATION: DiskCacheLocation =
-    DiskCacheLocation { dev_folder: "rari-og", production_folder: "rari-og-cache" };
+const LOCATION: DiskCacheLocation = DiskCacheLocation {
+    dev_folder: "rari-og",
+    production_folder: "rari-og-cache",
+    production_scope: ProductionScope::Build,
+};
 
 pub struct OgImageCache {
     disk: DiskBackedCache,

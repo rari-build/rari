@@ -5,15 +5,18 @@ use rkyv::rancor;
 use super::types::OptimizedImage;
 use crate::server::cache::{
     MemoryConfig,
-    disk::{DiskBackedCache, DiskCacheLocation},
+    disk::{DiskBackedCache, DiskCacheLocation, ProductionScope},
     handler::{CacheHandler, MemoryCacheHandler},
 };
 
 const IMG_TTL_SECS: u64 = 60 * 60 * 24 * 365 * 10;
 const KEY_PREFIX: &str = "image:";
 const DEFAULT_MAX_BYTES: usize = 100 * 1024 * 1024;
-const LOCATION: DiskCacheLocation =
-    DiskCacheLocation { dev_folder: "rari-images", production_folder: "rari-image-cache" };
+const LOCATION: DiskCacheLocation = DiskCacheLocation {
+    dev_folder: "rari-images",
+    production_folder: "rari-image-cache",
+    production_scope: ProductionScope::Project,
+};
 
 fn default_handler() -> Arc<dyn CacheHandler> {
     #[expect(clippy::expect_used, reason = "Value is clamped to >= 20, guaranteed non-zero")]
@@ -61,6 +64,10 @@ impl ImageCache {
         }
     }
 
+    pub fn cache_dir(&self) -> &Path {
+        self.disk.cache_dir()
+    }
+
     pub async fn get(&self, key: &str) -> Option<OptimizedImage> {
         let bytes = self.disk.get(key).await?;
         match rkyv::from_bytes::<OptimizedImage, rancor::Error>(&bytes) {
@@ -83,6 +90,16 @@ impl ImageCache {
         };
         if let Err(e) = self.disk.insert(&key, serialized).await {
             tracing::error!("Failed to write image to cache: {}", e);
+        }
+    }
+
+    pub async fn get_source_version(&self, key: &str) -> Option<String> {
+        String::from_utf8(self.disk.get(key).await?).ok()
+    }
+
+    pub async fn put_source_version(&self, key: &str, version: &str) {
+        if let Err(e) = self.disk.insert(key, version.as_bytes().to_vec()).await {
+            tracing::error!("Failed to write image source version to cache: {}", e);
         }
     }
 }

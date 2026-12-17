@@ -7,13 +7,15 @@ use std::{
         Arc, PoisonError, RwLock,
         atomic::{AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use cow_utils::CowUtils;
 use futures::stream::{self, StreamExt};
 use image::{DynamicImage, imageops::FilterType};
 use reqwest::{Client, header::LOCATION, redirect::Policy};
+use rustc_hash::FxHashMap;
+use sha2::{Digest, Sha256};
 use tokio::{fs, io::AsyncReadExt, sync::Semaphore, task};
 use url::Url;
 
@@ -26,7 +28,13 @@ use super::{
         OptimizeParams, OptimizedImage,
     },
 };
-use crate::{error::RariError, server::host::utils::path_validation::validate_safe_path, utils};
+use crate::{
+    error::RariError,
+    server::{
+        cache::disk::build_id, config::Config, host::utils::path_validation::validate_safe_path,
+    },
+    utils,
+};
 
 const MAX_SOURCE_IMAGE_SIZE: usize = 10 * 1024 * 1024;
 const MAX_STATIC_IMAGE_SOURCE_MAP_SIZE: usize = 10 * 1024 * 1024;
@@ -34,6 +42,20 @@ const MAX_OUTPUT_WIDTH: u32 = 3840;
 const MAX_OUTPUT_HEIGHT: u32 = 2160;
 const AVIF_ENCODING_SPEED: u8 = 6;
 const DEFAULT_CONCURRENCY: usize = 4;
+const ASSET_HASH_LEN: usize = 8;
+const ENCODER_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+type Variant = (String, u32, ImageFormat, u8);
+
+struct LocalFingerprint {
+    len: u64,
+    modified: Option<SystemTime>,
+    version: String,
+}
+
+fn content_version(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
 
 fn encode_url_path_segments(path: &str) -> String {
     let had_leading_slash = path.starts_with('/');
@@ -80,6 +102,8 @@ pub struct ImageOptimizer {
     processing_semaphore: Arc<Semaphore>,
     concurrency: usize,
     preload_images: Arc<RwLock<Vec<PreloadImage>>>,
+    local_fingerprints: RwLock<FxHashMap<PathBuf, LocalFingerprint>>,
+    remote_scope: String,
 }
 
 impl ImageOptimizer {
@@ -90,10 +114,23 @@ impl ImageOptimizer {
 
     pub fn for_production(config: ImageConfig, project_path: &Path) -> Self {
         let cache = Arc::new(ImageCache::for_production(project_path));
-        Self::with_cache(config, project_path, cache)
+        Self::build(config, project_path, cache, true)
     }
 
     pub fn with_cache(config: ImageConfig, project_path: &Path, cache: Arc<ImageCache>) -> Self {
+        let is_production = Config::get().is_some_and(Config::is_production);
+        Self::build(config, project_path, cache, is_production)
+    }
+
+    fn build(
+        config: ImageConfig,
+        project_path: &Path,
+        cache: Arc<ImageCache>,
+        is_production: bool,
+    ) -> Self {
+        let remote_scope =
+            is_production.then(|| build_id(project_path)).flatten().unwrap_or_default();
+
         #[expect(clippy::expect_used, reason = "Infallible operation with valid inputs")]
         let http_client = Client::builder()
             .redirect(Policy::none())
@@ -117,6 +154,8 @@ impl ImageOptimizer {
             processing_semaphore,
             concurrency,
             preload_images: Arc::new(RwLock::new(Vec::new())),
+            local_fingerprints: RwLock::new(FxHashMap::default()),
+            remote_scope,
         }
     }
 
@@ -507,20 +546,7 @@ impl ImageOptimizer {
             return Ok(tasks.len());
         }
 
-        let mut needs_optimization = 0;
-        for (url, width, format, q) in &tasks {
-            let params = OptimizeParams {
-                url: url.clone(),
-                w: Some(*width),
-                q: *q,
-                f: Some(format.extension().to_string()),
-                blur: None,
-            };
-            let cache_key = Self::generate_cache_key(&params);
-            if self.cache.get(&cache_key).await.is_none() {
-                needs_optimization += 1;
-            }
-        }
+        let needs_optimization = self.count_uncached(&tasks).await;
 
         if needs_optimization == 0 {
             tracing::debug!("All {} image variants are already cached", tasks.len());
@@ -555,22 +581,11 @@ impl ImageOptimizer {
                 let optimized_count = Arc::clone(&optimized_count);
 
                 async move {
-                    let params = OptimizeParams {
-                        url: url.clone(),
-                        w: Some(width),
-                        q,
-                        f: Some(format.extension().to_string()),
-                        blur: None,
-                    };
-
-                    let cache_key = Self::generate_cache_key(&params);
-
-                    if self.cache.get(&cache_key).await.is_some() {
-                        return Ok::<_, ImageError>(false);
-                    }
+                    let params = Self::variant_params(&url, width, format, q);
 
                     match self.optimize(params).await {
-                        Ok(_) => {
+                        Ok((_, true)) => Ok::<_, ImageError>(false),
+                        Ok((_, false)) => {
                             optimized_count.fetch_add(1, Ordering::Relaxed);
                             Ok(true)
                         }
@@ -651,20 +666,7 @@ impl ImageOptimizer {
             return Ok(tasks.len());
         }
 
-        let mut needs_optimization = 0;
-        for (url, width, format, q) in &tasks {
-            let params = OptimizeParams {
-                url: url.clone(),
-                w: Some(*width),
-                q: *q,
-                f: Some(format.extension().to_string()),
-                blur: None,
-            };
-            let cache_key = Self::generate_cache_key(&params);
-            if self.cache.get(&cache_key).await.is_none() {
-                needs_optimization += 1;
-            }
-        }
+        let needs_optimization = self.count_uncached(&tasks).await;
 
         if needs_optimization == 0 {
             tracing::debug!("All {} image variants are already cached", tasks.len());
@@ -688,22 +690,11 @@ impl ImageOptimizer {
                 let optimized_count = Arc::clone(&optimized_count);
 
                 async move {
-                    let params = OptimizeParams {
-                        url: url.clone(),
-                        w: Some(width),
-                        q,
-                        f: Some(format.extension().to_string()),
-                        blur: None,
-                    };
-
-                    let cache_key = Self::generate_cache_key(&params);
-
-                    if self.cache.get(&cache_key).await.is_some() {
-                        return Ok::<_, ImageError>(false);
-                    }
+                    let params = Self::variant_params(&url, width, format, q);
 
                     match self.optimize(params).await {
-                        Ok(_) => {
+                        Ok((_, true)) => Ok::<_, ImageError>(false),
+                        Ok((_, false)) => {
                             optimized_count.fetch_add(1, Ordering::Relaxed);
                             Ok(true)
                         }
@@ -737,6 +728,113 @@ impl ImageOptimizer {
             tracing::info!("Pre-optimized {} image variants", final_count);
         }
         Ok(final_count)
+    }
+
+    fn variant_params(url: &str, width: u32, format: ImageFormat, quality: u8) -> OptimizeParams {
+        OptimizeParams {
+            url: url.to_string(),
+            w: Some(width),
+            q: quality,
+            f: Some(format.extension().to_string()),
+            blur: None,
+        }
+    }
+
+    async fn count_uncached(&self, variants: &[Variant]) -> usize {
+        let urls: HashSet<&str> = variants.iter().map(|(url, ..)| url.as_str()).collect();
+        stream::iter(urls)
+            .for_each_concurrent(self.concurrency, |url| self.record_remote_version(url))
+            .await;
+
+        let mut uncached = 0;
+        for (url, width, format, quality) in variants {
+            if !self.is_cached(&Self::variant_params(url, *width, *format, *quality)).await {
+                uncached += 1;
+            }
+        }
+        uncached
+    }
+
+    async fn record_remote_version(&self, url: &str) {
+        if url.starts_with('/') || self.known_source_version(url).await.is_some() {
+            return;
+        }
+        if let Err(error) = self.fetch_source(url).await {
+            tracing::debug!(error = %error, "[rari] Could not check a remote image for changes");
+        }
+    }
+
+    async fn fetch_source(&self, url: &str) -> Result<(Vec<u8>, String), ImageError> {
+        self.validate_url(url)?;
+        let source = self.fetch_image(url).await?;
+        let version = content_version(&source);
+        if !url.starts_with('/') {
+            self.cache.put_source_version(&self.remote_version_key(url), &version).await;
+        }
+        Ok((source, version))
+    }
+
+    async fn known_source_version(&self, url: &str) -> Option<String> {
+        if url.starts_with('/') {
+            self.validate_url(url).ok()?;
+            let path = self.resolve_local_image(url).await.ok()?;
+            self.local_source_version(&path).await
+        } else {
+            self.cache.get_source_version(&self.remote_version_key(url)).await
+        }
+    }
+
+    pub fn minimum_cache_ttl(&self) -> u64 {
+        self.config.minimum_cache_ttl
+    }
+
+    pub async fn is_content_addressed(&self, url: &str) -> bool {
+        if !url.starts_with('/') {
+            return false;
+        }
+        let pathname = url.split_once('?').map_or(url, |(path, _)| path);
+        let Some(stem) = Path::new(pathname).file_stem().and_then(|stem| stem.to_str()) else {
+            return false;
+        };
+        let Some((_, hash)) = stem.rsplit_once('-') else {
+            return false;
+        };
+        hash.len() == ASSET_HASH_LEN
+            && self.known_source_version(url).await.is_some_and(|version| version.starts_with(hash))
+    }
+
+    async fn local_source_version(&self, path: &Path) -> Option<String> {
+        let metadata = fs::metadata(path).await.ok()?;
+        let len = metadata.len();
+        let modified = metadata.modified().ok();
+
+        {
+            let known = self.local_fingerprints.read().unwrap_or_else(PoisonError::into_inner);
+            if let Some(entry) = known.get(path)
+                && modified.is_some()
+                && entry.len == len
+                && entry.modified == modified
+            {
+                return Some(entry.version.clone());
+            }
+        }
+
+        let bytes = Self::read_image_bytes_capped(path, "local file").await.ok()?;
+        let version = content_version(&bytes);
+        self.local_fingerprints.write().unwrap_or_else(PoisonError::into_inner).insert(
+            path.to_path_buf(),
+            LocalFingerprint { len, modified, version: version.clone() },
+        );
+        Some(version)
+    }
+
+    fn remote_version_key(&self, url: &str) -> String {
+        format!("source:{}:{url}", self.remote_scope)
+    }
+
+    async fn cached_variant(&self, params: &OptimizeParams) -> Option<OptimizedImage> {
+        let version = self.known_source_version(&params.url).await?;
+        self.cache.get(&Self::generate_cache_key(params, &version)).await
     }
 
     fn matches_local_patterns(&self, path: &str) -> bool {
@@ -775,9 +873,7 @@ impl ImageOptimizer {
             )));
         }
 
-        let cache_key = Self::generate_cache_key(&params);
-
-        if let Some(cached) = self.cache.get(&cache_key).await {
+        if let Some(cached) = self.cached_variant(&params).await {
             return Ok((cached, true));
         }
 
@@ -785,13 +881,15 @@ impl ImageOptimizer {
             ImageError::ProcessingError(format!("Failed to acquire processing permit: {e}"))
         })?;
 
-        if let Some(cached) = self.cache.get(&cache_key).await {
+        if let Some(cached) = self.cached_variant(&params).await {
             return Ok((cached, true));
         }
 
-        self.validate_url(&params.url)?;
-
-        let source = self.fetch_image(&params.url).await?;
+        let (source, version) = self.fetch_source(&params.url).await?;
+        let cache_key = Self::generate_cache_key(&params, &version);
+        if let Some(cached) = self.cache.get(&cache_key).await {
+            return Ok((cached, true));
+        }
 
         let params_clone = params.clone();
         let config_clone = self.config.clone();
@@ -807,11 +905,16 @@ impl ImageOptimizer {
     }
 
     pub async fn is_cached(&self, params: &OptimizeParams) -> bool {
-        self.cache.get(&Self::generate_cache_key(params)).await.is_some()
+        self.cached_variant(params).await.is_some()
     }
 
     pub async fn get_blur_data_url(&self, url: &str) -> Option<String> {
-        let cached = self.cache.get(&Self::blur_cache_key(url)).await?;
+        let version = self.known_source_version(url).await?;
+        self.cached_blur(url, &version).await
+    }
+
+    async fn cached_blur(&self, url: &str, version: &str) -> Option<String> {
+        let cached = self.cache.get(&Self::blur_cache_key(url, version)).await?;
         String::from_utf8(cached.data).ok()
     }
 
@@ -828,9 +931,8 @@ impl ImageOptimizer {
             return Ok(existing);
         }
 
-        self.validate_url(url)?;
-        let source = self.fetch_image(url).await?;
-        self.cache_blur_data_url_from_source(url, &source).await
+        let (source, version) = self.fetch_source(url).await?;
+        self.cache_blur_data_url_from_source(url, &version, source).await
     }
 
     pub fn blur_placeholder_params(url: impl Into<String>) -> OptimizeParams {
@@ -849,24 +951,24 @@ impl ImageOptimizer {
             && params.f.as_deref() == Some("jpeg")
     }
 
-    fn blur_cache_key(url: &str) -> String {
-        use sha2::{Digest, Sha256};
+    fn blur_cache_key(url: &str, version: &str) -> String {
         let mut hasher = Sha256::new();
         hasher.update(b"blur:");
         hasher.update(url.as_bytes());
+        Self::hash_version(&mut hasher, version);
         format!("blur-{}", hex::encode(hasher.finalize()))
     }
 
     async fn cache_blur_data_url_from_source(
         &self,
         url: &str,
-        source: &[u8],
+        version: &str,
+        source: Vec<u8>,
     ) -> Result<String, ImageError> {
-        if let Some(existing) = self.get_blur_data_url(url).await {
+        if let Some(existing) = self.cached_blur(url, version).await {
             return Ok(existing);
         }
 
-        let source = source.to_vec();
         let data_url =
             task::spawn_blocking(move || Self::generate_blur_data_url(&source)).await.map_err(
                 |e| ImageError::ProcessingError(format!("Blur generation task failed: {e}")),
@@ -874,7 +976,7 @@ impl ImageOptimizer {
 
         self.cache
             .put(
-                Self::blur_cache_key(url),
+                Self::blur_cache_key(url, version),
                 &OptimizedImage {
                     data: data_url.as_bytes().to_vec(),
                     width: BLUR_PLACEHOLDER_WIDTH,
@@ -912,9 +1014,14 @@ impl ImageOptimizer {
         Ok(format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg)))
     }
 
-    fn generate_cache_key(params: &OptimizeParams) -> String {
-        use sha2::{Digest, Sha256};
+    fn hash_version(hasher: &mut Sha256, version: &str) {
+        for part in [ENCODER_VERSION, version] {
+            hasher.update(b"\0");
+            hasher.update(part.as_bytes());
+        }
+    }
 
+    fn generate_cache_key(params: &OptimizeParams, version: &str) -> String {
         let mut hasher = Sha256::new();
         hasher.update(params.url.as_bytes());
         hasher.update(params.w.unwrap_or(0).to_le_bytes());
@@ -922,6 +1029,7 @@ impl ImageOptimizer {
 
         let format_str = params.f.as_deref().unwrap_or("avif");
         hasher.update(format_str.as_bytes());
+        Self::hash_version(&mut hasher, version);
 
         hex::encode(hasher.finalize())
     }
@@ -1316,32 +1424,25 @@ impl ImageOptimizer {
         Ok(urls)
     }
 
-    async fn read_local_image_under_root(
-        &self,
+    async fn resolve_local_image_under_root(
         url: &str,
         root: &Path,
         root_label: &str,
-    ) -> Result<Option<Vec<u8>>, ImageError> {
-        let canonical_file = match validate_safe_path(root, url).await {
-            Ok(path) => path,
-            Err(RariError::NotFound(_, _)) => return Ok(None),
-            Err(RariError::BadRequest(message, _)) => {
-                return Err(ImageError::InvalidUrl(format!(
-                    "Path traversal detected for {root_label}: {message}"
-                )));
-            }
-            Err(e) => {
-                return Err(ImageError::FetchError(format!(
-                    "Failed to resolve local image under {root_label}: {}",
-                    e.message()
-                )));
-            }
-        };
-
-        Ok(Some(Self::read_image_bytes_capped(&canonical_file, "local file").await?))
+    ) -> Result<Option<PathBuf>, ImageError> {
+        match validate_safe_path(root, url).await {
+            Ok(path) => Ok(Some(path)),
+            Err(RariError::NotFound(_, _)) => Ok(None),
+            Err(RariError::BadRequest(message, _)) => Err(ImageError::InvalidUrl(format!(
+                "Path traversal detected for {root_label}: {message}"
+            ))),
+            Err(e) => Err(ImageError::FetchError(format!(
+                "Failed to resolve local image under {root_label}: {}",
+                e.message()
+            ))),
+        }
     }
 
-    async fn read_static_image_source_map(&self, url: &str) -> Result<Option<Vec<u8>>, ImageError> {
+    async fn resolve_mapped_static_image(&self, url: &str) -> Result<Option<PathBuf>, ImageError> {
         let Some(map) = self.load_static_image_source_map().await? else {
             return Ok(None);
         };
@@ -1380,67 +1481,64 @@ impl ImageOptimizer {
         };
         let relative = relative.to_string_lossy();
 
-        let canonical_file = match validate_safe_path(&self.project_path, relative.as_ref()).await {
-            Ok(path) => path,
-            Err(RariError::NotFound(_, _)) => return Ok(None),
-            Err(RariError::BadRequest(message, _)) => {
-                return Err(ImageError::InvalidUrl(format!(
-                    "Path traversal detected: mapped static image escapes project directory ({message})"
-                )));
-            }
-            Err(e) => {
-                return Err(ImageError::FetchError(format!(
-                    "Failed to resolve mapped static image: {}",
-                    e.message()
-                )));
-            }
-        };
+        match validate_safe_path(&self.project_path, relative.as_ref()).await {
+            Ok(path) => Ok(Some(path)),
+            Err(RariError::NotFound(_, _)) => Ok(None),
+            Err(RariError::BadRequest(message, _)) => Err(ImageError::InvalidUrl(format!(
+                "Path traversal detected: mapped static image escapes project directory ({message})"
+            ))),
+            Err(e) => Err(ImageError::FetchError(format!(
+                "Failed to resolve mapped static image: {}",
+                e.message()
+            ))),
+        }
+    }
 
-        Ok(Some(Self::read_image_bytes_capped(&canonical_file, "mapped static image").await?))
+    async fn resolve_local_image(&self, url: &str) -> Result<PathBuf, ImageError> {
+        let pathname = url.split_once('?').map_or(url, |(path, _)| path);
+        let fs_pathname = decode_url_path_segments(pathname);
+
+        let public_root = self.project_path.join("public");
+        if let Some(path) =
+            Self::resolve_local_image_under_root(&fs_pathname, &public_root, "public").await?
+        {
+            return Ok(path);
+        }
+
+        let assets_dir = self.config.assets_dir.trim_matches('/');
+        let assets_prefix = format!("/{assets_dir}");
+        if (fs_pathname == assets_prefix || fs_pathname.starts_with(&format!("{assets_prefix}/")))
+            && let Some(path) =
+                Self::resolve_local_image_under_root(&fs_pathname, &self.out_dir_path(), "dist")
+                    .await?
+        {
+            return Ok(path);
+        }
+
+        if let Some(relative) = fs_pathname.strip_prefix("/src/")
+            && let Some(path) = Self::resolve_local_image_under_root(
+                relative,
+                &self.project_path.join("src"),
+                "src",
+            )
+            .await?
+        {
+            return Ok(path);
+        }
+
+        if let Some(path) = self.resolve_mapped_static_image(pathname).await? {
+            return Ok(path);
+        }
+
+        Err(ImageError::FetchError(format!(
+            "Local image not found for {url}. Checked public/, dist/, src/, and static import source map."
+        )))
     }
 
     async fn fetch_image(&self, url: &str) -> Result<Vec<u8>, ImageError> {
         if url.starts_with('/') {
-            let pathname = url.split_once('?').map_or(url, |(path, _)| path);
-            let fs_pathname = decode_url_path_segments(pathname);
-
-            if let Some(bytes) = self
-                .read_local_image_under_root(
-                    &fs_pathname,
-                    &self.project_path.join("public"),
-                    "public",
-                )
-                .await?
-            {
-                return Ok(bytes);
-            }
-
-            let assets_dir = self.config.assets_dir.trim_matches('/');
-            let assets_prefix = format!("/{assets_dir}");
-            if (fs_pathname == assets_prefix
-                || fs_pathname.starts_with(&format!("{assets_prefix}/")))
-                && let Some(bytes) = self
-                    .read_local_image_under_root(&fs_pathname, &self.out_dir_path(), "dist")
-                    .await?
-            {
-                return Ok(bytes);
-            }
-
-            if let Some(relative) = fs_pathname.strip_prefix("/src/")
-                && let Some(bytes) = self
-                    .read_local_image_under_root(relative, &self.project_path.join("src"), "src")
-                    .await?
-            {
-                return Ok(bytes);
-            }
-
-            if let Some(bytes) = self.read_static_image_source_map(pathname).await? {
-                return Ok(bytes);
-            }
-
-            return Err(ImageError::FetchError(format!(
-                "Local image not found for {url}. Checked public/, dist/, src/, and static import source map."
-            )));
+            let path = self.resolve_local_image(url).await?;
+            return Self::read_image_bytes_capped(&path, "local file").await;
         }
 
         let mut current_url = url.to_string();
@@ -1668,8 +1766,8 @@ mod tests {
 
     fn test_project(name: &str) -> PathBuf {
         let id = TEST_ID.fetch_add(1, Ordering::Relaxed);
-        let dir = env::temp_dir().join(format!("rari-image-optimizer-{name}-{id}"));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = env::temp_dir()
+            .join(format!("rari-image-optimizer-{name}-{id}-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).expect("create test project");
         dir
     }
@@ -1839,6 +1937,117 @@ mod tests {
             &project,
         );
         assert_eq!(relative.out_dir_path(), project.join("build-output"));
+    }
+
+    fn public_config() -> ImageConfig {
+        ImageConfig {
+            local_patterns: vec![LocalPattern { pathname: "/**".to_string(), search: None }],
+            formats: vec![ImageFormat::Png],
+            quality_allowlist: vec![75],
+            ..ImageConfig::default()
+        }
+    }
+
+    fn write_build(project: &Path, build_time: &str) {
+        let server = project.join("dist/server");
+        fs::create_dir_all(&server).expect("server dir");
+        fs::write(server.join("manifest.json"), build_time).expect("write manifest");
+    }
+
+    fn png_of_width(width: u32) -> Vec<u8> {
+        ImageOptimizer::encode_png(&DynamicImage::new_rgb8(width, 1)).expect("encode png")
+    }
+
+    #[tokio::test]
+    async fn a_rebuild_reuses_variants_until_the_image_changes() {
+        let project = test_project("rebuild");
+        fs::create_dir_all(project.join("public")).expect("public");
+        let image = project.join("public/hero.png");
+        fs::write(&image, png_of_width(2)).expect("write image");
+        let variants = expected_scan_variant_count(&public_config(), 1);
+
+        write_build(&project, "build one");
+        let first = ImageOptimizer::for_production(public_config(), &project);
+        assert_eq!(first.preoptimize_local_images().await.expect("first build"), variants);
+
+        write_build(&project, "build two");
+        let second = ImageOptimizer::for_production(public_config(), &project);
+        assert_eq!(second.preoptimize_local_images().await.expect("second build"), 0);
+
+        fs::write(&image, png_of_width(3)).expect("edit image");
+        write_build(&project, "build three");
+        let third = ImageOptimizer::for_production(public_config(), &project);
+        assert_eq!(third.preoptimize_local_images().await.expect("third build"), variants);
+
+        let _ = fs::remove_dir_all(third.cache.cache_dir());
+        let _ = fs::remove_dir_all(&project);
+    }
+
+    #[tokio::test]
+    async fn only_urls_naming_their_content_hash_are_content_addressed() {
+        let project = test_project("content-addressed");
+        let public = project.join("public");
+        let assets = project.join("dist/client/assets");
+        fs::create_dir_all(&public).expect("public");
+        fs::create_dir_all(&assets).expect("assets");
+        let hashed = format!("my photo-{}.png", &content_version(&tiny_png())[..ASSET_HASH_LEN]);
+        fs::write(assets.join(&hashed), tiny_png()).expect("write hashed");
+        fs::write(assets.join("photo-deadbeef.png"), tiny_png()).expect("write mismatched");
+        fs::write(public.join("hero.png"), tiny_png()).expect("write public");
+
+        let optimizer = ImageOptimizer::new(public_config(), &project);
+        let hashed_url = encode_url_path_segments(&format!("/assets/{hashed}"));
+        assert!(optimizer.is_content_addressed(&hashed_url).await);
+        assert!(!optimizer.is_content_addressed("/assets/photo-deadbeef.png").await);
+        assert!(!optimizer.is_content_addressed("/hero.png").await);
+        assert!(!optimizer.is_content_addressed("https://cdn.example/a-deadbeef.png").await);
+
+        let _ = fs::remove_dir_all(&project);
+    }
+
+    #[tokio::test]
+    async fn an_edited_local_image_is_served_fresh_by_a_running_server() {
+        let project = test_project("dev-edit");
+        fs::create_dir_all(project.join("public")).expect("public");
+        let image = project.join("public/hero.png");
+        fs::write(&image, png_of_width(2)).expect("write image");
+
+        let optimizer = ImageOptimizer::new(public_config(), &project);
+        let params = ImageOptimizer::variant_params("/hero.png", 640, ImageFormat::Png, 75);
+        let (before, _) = optimizer.optimize(params.clone()).await.expect("optimize");
+        let blur_before = optimizer.ensure_blur_data_url("/hero.png").await.expect("blur");
+        assert!(optimizer.optimize(params.clone()).await.expect("cached").1);
+
+        fs::write(&image, png_of_width(8)).expect("edit image");
+        let (after, cache_hit) = optimizer.optimize(params).await.expect("optimize edit");
+        assert!(!cache_hit);
+        assert_eq!((before.width, after.width), (2, 8));
+        let blur_after = optimizer.ensure_blur_data_url("/hero.png").await.expect("blur edit");
+        assert_ne!(blur_before, blur_after);
+    }
+
+    #[tokio::test]
+    async fn remote_versions_are_rechecked_per_build_but_variants_are_shared() {
+        let project = test_project("remote");
+        let url = "https://cdn.example/hero.png";
+        let params = ImageOptimizer::variant_params(url, 640, ImageFormat::Png, 75);
+        let version = content_version(&tiny_png());
+
+        write_build(&project, "build one");
+        let first = ImageOptimizer::for_production(public_config(), &project);
+        first.cache.put_source_version(&first.remote_version_key(url), &version).await;
+        let image = OptimizedImage { data: vec![1], width: 1, height: 1, format: ImageFormat::Png };
+        first.cache.put(ImageOptimizer::generate_cache_key(&params, &version), &image).await;
+        assert!(first.is_cached(&params).await);
+
+        write_build(&project, "build two");
+        let second = ImageOptimizer::for_production(public_config(), &project);
+        assert!(!second.is_cached(&params).await);
+        second.cache.put_source_version(&second.remote_version_key(url), &version).await;
+        assert!(second.is_cached(&params).await);
+
+        let _ = fs::remove_dir_all(second.cache.cache_dir());
+        let _ = fs::remove_dir_all(&project);
     }
 
     #[tokio::test]

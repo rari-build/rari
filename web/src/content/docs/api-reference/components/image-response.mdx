@@ -529,7 +529,7 @@ Generated images are automatically cached with the following strategy:
 
 - **In-memory cache**: Stores up to 20 recently generated images
 - **Disk cache**: Persists images to `.cache/og/` during development (`/tmp/rari-og-cache` in production) for faster subsequent loads
-- **HTTP caching**: Serves images with `Cache-Control: public, max-age=31536000, immutable`
+- **HTTP caching**: The `og:image` URLs rari adds to your pages end in `?v=<build>` and are served with `Cache-Control: public, max-age=31536000, immutable`. Requests without the current version get `public, max-age=0, must-revalidate` and an `ETag`, so caches check for a newer image
 - **Cache headers**: Includes `X-Cache: HIT` or `X-Cache: MISS` to indicate cache status
 
 ### Optimization
@@ -546,6 +546,8 @@ The cache is automatically cleared when:
 - The development server restarts
 - The application is rebuilt
 - The route manifest changes
+
+In production, an image is generated once per build. If it renders data that changes between builds, the new data appears after the next build.
 
 ## Best Practices
 

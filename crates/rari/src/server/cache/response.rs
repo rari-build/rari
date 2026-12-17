@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, header};
 use bytes::Bytes;
 use dashmap::DashMap;
 use parking_lot::Mutex;
@@ -473,6 +473,16 @@ impl ResponseCache {
             || cache_key.starts_with(&format!("{route}#"))
     }
 
+    pub fn matches_etag(headers: &HeaderMap, etag: &str) -> bool {
+        headers
+            .get_all(header::IF_NONE_MATCH)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split(','))
+            .map(str::trim)
+            .any(|candidate| candidate == "*" || candidate == etag)
+    }
+
     pub fn generate_etag(content: &[u8]) -> String {
         use std::hash::Hasher;
 
@@ -769,6 +779,16 @@ mod tests {
         let key2 = ResponseCache::generate_cache_key("/test", Some(&params2));
 
         assert_eq!(key1, key2);
+    }
+
+    #[test]
+    fn matches_any_listed_etag() {
+        let mut headers = HeaderMap::new();
+        assert!(!ResponseCache::matches_etag(&headers, "W/\"1\""));
+        headers
+            .insert(header::IF_NONE_MATCH, "W/\"0\", W/\"1\"".parse().expect("valid header value"));
+        assert!(ResponseCache::matches_etag(&headers, "W/\"1\""));
+        assert!(!ResponseCache::matches_etag(&headers, "W/\"2\""));
     }
 
     #[test]

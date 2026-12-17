@@ -92,13 +92,13 @@ test('response cache: /about warms then hits', async ({ request }) => {
 // ---------------------------------------------------------------------------
 
 test('image cache: image route hits the handler at least once', async ({ request }) => {
-  const r1 = await request.get('/_rari/image?url=%2Ftest.png&w=100', {
+  const r1 = await request.get('/_rari/image?url=https%3A%2F%2Fexample.com%2Ftest.png&w=100', {
     failOnStatusCode: false,
   })
   expect([200, 400, 403, 404, 500]).toContain(r1.status())
 
   const sizeBefore = grepLog(/memory cache miss/).length
-  const r2 = await request.get('/_rari/image?url=%2Fother.png&w=200', {
+  const r2 = await request.get('/_rari/image?url=https%3A%2F%2Fexample.com%2Fother.png&w=200', {
     failOnStatusCode: false,
   })
   expect([200, 400, 403, 404, 500]).toContain(r2.status())
