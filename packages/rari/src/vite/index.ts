@@ -1,5 +1,12 @@
 import type { IncomingMessage } from 'node:http'
-import type { CSSModulesOptions, Plugin, ProxyOptions, UserConfig, ViteDevServer } from 'vite-plus'
+import type {
+  Connect,
+  CSSModulesOptions,
+  Plugin,
+  ProxyOptions,
+  UserConfig,
+  ViteDevServer,
+} from 'vite-plus'
 import type { ExportBinding, ModuleAnalysis } from './analysis/directives'
 import type { MdxPluginOptions } from './mdx/registry'
 import type { RariPlugin } from './plugin/types'
@@ -86,6 +93,11 @@ import {
   scanDirectory,
   ServerComponentBuilder,
 } from './server/build'
+import {
+  isDocumentHtmlRequest,
+  isReservedRoutePrefix,
+  isWildcardDocumentRequest,
+} from './server/document-request'
 import { RariDevServer, setRariDevServer } from './server/rari-dev-server'
 import { clearViteEmitBuilder, getOrCreateViteEmitBuilder } from './server/rsc-vite-build'
 import { emitTransformed } from './sourcemap'
@@ -106,8 +118,6 @@ const DIST_NOT_BUILT_ERROR =
   '[rari] Runtime dist not built. Run `pnpm build` in the rari package first.'
 
 const PROXY_BODY_MAX_BYTES = 10 * 1024 * 1024
-const DOCUMENT_ASSET_EXT_RE =
-  /\.(?:js|mjs|cjs|ts|tsx|jsx|css|map|json|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|eot|txt|xml|html|wasm)$/i
 
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types
 async function readRequestBodyAsBlob(req: IncomingMessage, maxBytes: number): Promise<Blob> {
@@ -131,15 +141,6 @@ async function readRequestBodyAsBlob(req: IncomingMessage, maxBytes: number): Pr
     offset += chunk.byteLength
   }
   return new Blob([body])
-}
-
-function isLikelyStaticAssetPath(pathname: string): boolean {
-  const basename = pathname.slice(pathname.lastIndexOf('/') + 1)
-  return DOCUMENT_ASSET_EXT_RE.test(basename)
-}
-
-function isReservedRoutePrefix(pathname: string, segment: string): boolean {
-  return pathname === segment || pathname.startsWith(`${segment}/`)
 }
 
 const IMPORT_TYPE_SPECIFIER_REGEX =
@@ -765,24 +766,6 @@ function vendorChunkNameForModule(
   if (moduleId.includes('node_modules/react-dom')) return 'react-dom'
   if (moduleId.includes('node_modules/react')) return 'react'
   return 'vendor'
-}
-
-function isDocumentHtmlRequest(
-  method: string,
-  acceptHeader: string | undefined,
-  pathname: string,
-): boolean {
-  return (
-    (method === 'GET' || method === 'HEAD') &&
-    (acceptHeader?.includes('text/html') ?? false) &&
-    !pathname.startsWith('/@') &&
-    !isReservedRoutePrefix(pathname, '/node_modules') &&
-    !isReservedRoutePrefix(pathname, '/api') &&
-    !isReservedRoutePrefix(pathname, '/_rari') &&
-    !isReservedRoutePrefix(pathname, '/assets') &&
-    !isReservedRoutePrefix(pathname, '/vite-server') &&
-    !isLikelyStaticAssetPath(pathname)
-  )
 }
 
 function copyProxyRequestHeaders(
@@ -2372,54 +2355,60 @@ ${clientTransformedCode}`
       if (server.httpServer == null) startRustServerForVite()
       else server.httpServer.once('listening', startRustServerForVite)
 
-      server.middlewares.use((req, res, next) => {
-        void (async () => {
-          const acceptHeader = req.headers.accept
-          const method = req.method ?? 'GET'
-          const url = req.url ?? ''
-          const pathname = pathnameFromUrl(url)
-          const isRscRequest =
-            acceptHeader != null && acceptHeader !== '' && acceptHeader.includes('text/x-component')
-          const isDocumentRequest = isDocumentHtmlRequest(method, acceptHeader, pathname)
+      const createDevProxyMiddleware =
+        (isDocumentRequestFor: typeof isDocumentHtmlRequest): Connect.NextHandleFunction =>
+        (req, res, next) => {
+          void (async () => {
+            const acceptHeader = req.headers.accept
+            const method = req.method ?? 'GET'
+            const url = req.url ?? ''
+            const pathname = pathnameFromUrl(url)
+            const isRscRequest =
+              acceptHeader != null &&
+              acceptHeader !== '' &&
+              acceptHeader.includes('text/x-component')
+            const isDocumentRequest = isDocumentRequestFor(method, acceptHeader, pathname)
 
-          if (shouldSkipDevProxy(isRscRequest, isDocumentRequest, url, pathname)) {
-            next()
-            return
-          }
-
-          const serverUrl = await rariServer.waitForUrl(SERVER_START_TIMEOUT_MS)
-          if (serverUrl == null) {
-            console.error(
-              `[rari] Rust server not ready, cannot proxy ${isRscRequest ? 'RSC' : 'HTML'} request`,
-            )
-            if (!res.headersSent) {
-              res.statusCode = 503
-              res.end('Server not ready')
+            if (shouldSkipDevProxy(isRscRequest, isDocumentRequest, url, pathname)) {
+              next()
+              return
             }
-            return
-          }
 
-          try {
-            const headers = copyProxyRequestHeaders(req.headers, new URL(serverUrl).port)
-            const hasBody = method !== 'GET' && method !== 'HEAD'
-            const body = hasBody
-              ? await readRequestBodyAsBlob(req, PROXY_BODY_MAX_BYTES)
-              : undefined
-            const response = await fetch(`${serverUrl}${url}`, {
-              method,
-              headers,
-              ...(body != null ? { body } : {}),
-            })
-            res.statusCode = response.status
-            response.headers.forEach((value, key) => {
-              if (key.toLowerCase() !== 'content-encoding') res.setHeader(key, value)
-            })
-            await streamProxyResponseBody(response, res, method)
-          } catch (error) {
-            handleDevProxyError(error, res, isRscRequest)
-          }
-        })()
-      })
+            const serverUrl = await rariServer.waitForUrl(SERVER_START_TIMEOUT_MS)
+            if (serverUrl == null) {
+              console.error(
+                `[rari] Rust server not ready, cannot proxy ${isRscRequest ? 'RSC' : 'HTML'} request`,
+              )
+              if (!res.headersSent) {
+                res.statusCode = 503
+                res.end('Server not ready')
+              }
+              return
+            }
+
+            try {
+              const headers = copyProxyRequestHeaders(req.headers, new URL(serverUrl).port)
+              const hasBody = method !== 'GET' && method !== 'HEAD'
+              const body = hasBody
+                ? await readRequestBodyAsBlob(req, PROXY_BODY_MAX_BYTES)
+                : undefined
+              const response = await fetch(`${serverUrl}${url}`, {
+                method,
+                headers,
+                ...(body != null ? { body } : {}),
+              })
+              res.statusCode = response.status
+              response.headers.forEach((value, key) => {
+                if (key.toLowerCase() !== 'content-encoding') res.setHeader(key, value)
+              })
+              await streamProxyResponseBody(response, res, method)
+            } catch (error) {
+              handleDevProxyError(error, res, isRscRequest)
+            }
+          })()
+        }
+
+      server.middlewares.use(createDevProxyMiddleware(isDocumentHtmlRequest))
 
       server.watcher.on('change', filePath => {
         void (async () => {
@@ -2505,6 +2494,10 @@ ${clientTransformedCode}`
           hmrCoordinator = null
         }
       })
+
+      return () => {
+        server.middlewares.use(createDevProxyMiddleware(isWildcardDocumentRequest))
+      }
     },
 
     resolveId(id, importer) {
