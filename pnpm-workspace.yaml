@@ -10,12 +10,12 @@ minimumReleaseAgeExclude:
   - '@rari/use-cache-win32-arm64@0.18.4'
   - '@rari/use-cache-win32-x64@0.18.4'
   - '@rari/use-cache@0.18.4'
-  - rari-darwin-arm64@0.18.2
-  - rari-darwin-x64@0.18.2
-  - rari-linux-arm64@0.18.2
-  - rari-linux-x64@0.18.2
-  - rari-win32-arm64@0.18.2
-  - rari-win32-x64@0.18.2
+  - rari-darwin-arm64@0.18.2 || 0.18.4
+  - rari-darwin-x64@0.18.2 || 0.18.4
+  - rari-linux-arm64@0.18.2 || 0.18.4
+  - rari-linux-x64@0.18.2 || 0.18.4
+  - rari-win32-arm64@0.18.2 || 0.18.4
+  - rari-win32-x64@0.18.2 || 0.18.4
   - rari@0.18.3
   - '@typescript/typescript-aix-ppc64@7.1.2'
   - '@typescript/typescript-android-arm64@7.1.2'

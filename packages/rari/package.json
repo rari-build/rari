@@ -167,12 +167,12 @@
     }
   },
   "optionalDependencies": {
-    "rari-darwin-arm64": "0.18.2",
-    "rari-darwin-x64": "0.18.2",
-    "rari-linux-arm64": "0.18.2",
-    "rari-linux-x64": "0.18.2",
-    "rari-win32-arm64": "0.18.2",
-    "rari-win32-x64": "0.18.2"
+    "rari-darwin-arm64": "0.18.4",
+    "rari-darwin-x64": "0.18.4",
+    "rari-linux-arm64": "0.18.4",
+    "rari-linux-x64": "0.18.4",
+    "rari-win32-arm64": "0.18.4",
+    "rari-win32-x64": "0.18.4"
   },
   "engines": {
     "node": "^24.21.0 || >=26.0.0"
