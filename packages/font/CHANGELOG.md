@@ -1,3 +1,12 @@
+## [@rari/font@0.18.4] - 2026-12-18
+
+### ⚙️ Miscellaneous Tasks
+
+- update rari to 0.18.3 by @skiniks
+- update TypeScript and related dependencies to version 7.1.2 by @skiniks
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/@rari/font@0.18.2...@rari/font@0.18.4
 ## [@rari/font@0.18.1] - 2026-12-14
 
 ### 🐛 Bug Fixes
