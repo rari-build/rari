@@ -208,8 +208,8 @@ catalogs:
       version: 1.9.0
   deploy:
     railway:
-      specifier: ^3.23.1
-      version: 3.23.1
+      specifier: ^3.26.0
+      version: 3.26.0
   font:
     '@capsizecss/metrics':
       specifier: ^4.5.0
@@ -306,8 +306,8 @@ catalogs:
       specifier: ^0.18.4
       version: 0.18.4
     rari:
-      specifier: ^0.18.3
-      version: 0.18.3
+      specifier: ^0.18.4
+      version: 0.18.4
   react:
     '@types/react':
       specifier: ^19.3.4
@@ -390,7 +390,7 @@ importers:
         version: 6.56.2(@clack/prompts@1.9.0)
       railway:
         specifier: catalog:deploy
-        version: 3.23.1
+        version: 3.26.0
       react:
         specifier: catalog:react
         version: 19.3.1
@@ -750,7 +750,7 @@ importers:
         version: 1.464.1(@types/react@19.3.4)(react@19.3.1)
       rari:
         specifier: catalog:rari
-        version: 0.18.3(@mdx-js/mdx@3.1.1(supports-color@8.1.1))(@rari/font@0.18.4)(@rari/use-cache@0.18.4(react-server-dom-webpack@19.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35))))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35))
+        version: 0.18.4(@mdx-js/mdx@3.1.1(supports-color@8.1.1))(@rari/font@0.18.4)(@rari/use-cache@0.18.4(react-server-dom-webpack@19.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35))))(oxc-transform-react@0.163.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35))
       react:
         specifier: catalog:react
         version: 19.3.1
@@ -4394,26 +4394,19 @@ packages:
     resolution: {integrity: sha512-+Owyggi9IxT1ePKGafcI87ubSmxol6smwJ+RAHDQlx9+9cPwFWDiKFFCPuWhr9ignlGpZ9vDQLw67N4dcTVFEA==}
     engines: {node: '>=20'}
 
-  railway@3.23.1:
-    resolution: {integrity: sha512-KTmPd/BskI0j5N71bUQvTqRqJ14aXyADDV4S0tDEu+nfODM4MncJWTJ/W+XxCpYFePzKOBb9kuUhB14HW3oWYw==}
+  railway@3.26.0:
+    resolution: {integrity: sha512-LWDtwNAtTUtIy8yvMi7TS4bufppUvJ5fD3TTbxRd/mYjCNBfkeIKo9d9EYWwMq+IRIqR+TPCgnGKMBJ0rYAiLA==}
     engines: {node: '>=22'}
     hasBin: true
-
-  rari-darwin-arm64@0.18.2:
-    resolution: {integrity: sha512-Yg1EjPN0604vftMT/jLiXlyFxG99IoiBx5qeAyJzY6uVfeUcZwmZpfKd3nxwggEI1o7NRiMIhFyFzphcBciojg==}
-    cpu: [arm64]
-    os: [darwin]
-    hasBin: true
+    peerDependencies:
+      '@opentelemetry/api': ^1.9.0
+    peerDependenciesMeta:
+      '@opentelemetry/api':
+        optional: true
 
   rari-darwin-arm64@0.18.4:
     resolution: {integrity: sha512-ufbEZ+G1dTq2D9xoOQVx+q20LKOG15MEQ/gHM7YlrZHw76jpGabAssze/T5iJYOGVZ813fnwKPDWfA52NGdZXw==}
     cpu: [arm64]
-    os: [darwin]
-    hasBin: true
-
-  rari-darwin-x64@0.18.2:
-    resolution: {integrity: sha512-aCC8gSldbr69YvjvWReaX6xUwSmUV/EouvCSPdTcx0k4oaoYRxAz4bCkMz3ktvBtRgdr1aoW+klxSt0INXpIyg==}
-    cpu: [x64]
     os: [darwin]
     hasBin: true
 
@@ -4423,21 +4416,9 @@ packages:
     os: [darwin]
     hasBin: true
 
-  rari-linux-arm64@0.18.2:
-    resolution: {integrity: sha512-rxgsa/VFROJSF/+jEcri3d3DdeFLoostcVX9yKTwYf39NonxuMRrG56mUIni33w9YQSkY2i/hD2ghvZ8wWHViQ==}
-    cpu: [arm64]
-    os: [linux]
-    hasBin: true
-
   rari-linux-arm64@0.18.4:
     resolution: {integrity: sha512-/sdvHFf1fEh2WX/jhDxZyu1Fwo6LBosJ0/iUMYHB3+jmEETphGXKc3w/H6q8LabHc8LL2M4tv+5u79CWGfvz6g==}
     cpu: [arm64]
-    os: [linux]
-    hasBin: true
-
-  rari-linux-x64@0.18.2:
-    resolution: {integrity: sha512-LF3Trjxri+NsInGwA53YSvtXRthOhKQwYTYmEqqFkaxn3o4HZlThmOC39mBMwtX/FMyCphkQCnjOrQuYk4qTpw==}
-    cpu: [x64]
     os: [linux]
     hasBin: true
 
@@ -4447,21 +4428,9 @@ packages:
     os: [linux]
     hasBin: true
 
-  rari-win32-arm64@0.18.2:
-    resolution: {integrity: sha512-LMeImccnyqiDQtrytBo85e82BtTFKIw0Id4mYa/vqYm0olOwcn30rHi1KinLO3Lk/ccygg6xO88OMGgsUJ5x5Q==}
-    cpu: [arm64]
-    os: [win32]
-    hasBin: true
-
   rari-win32-arm64@0.18.4:
     resolution: {integrity: sha512-nYPFARYLme6cQWzl5V6cAGF65k7h5pzS2XnfDLx6PK9TTT+KBl2qkUR77fuMSl/BV4gMMCR3TyphIVC+H8FILA==}
     cpu: [arm64]
-    os: [win32]
-    hasBin: true
-
-  rari-win32-x64@0.18.2:
-    resolution: {integrity: sha512-63/5ZxdZJLE6I3i/ckfMZ2XiwWHXGIk7HI7CTy0dNJOmgc1R7Kaw2kuwwuulWJW6O8J2OMiPvOUMEpIEw9yZqw==}
-    cpu: [x64]
     os: [win32]
     hasBin: true
 
@@ -4471,15 +4440,15 @@ packages:
     os: [win32]
     hasBin: true
 
-  rari@0.18.3:
-    resolution: {integrity: sha512-kDUTHx1ZYr1Qddjurq0wqlw8KFx43QJw5PuXACQbV8fPbgEO7cxFJfVi5eEMnYA8sALUu10xvx01Nvw6/xJMLQ==}
+  rari@0.18.4:
+    resolution: {integrity: sha512-au271AVRGjgXiCtVgJbMqCYzh/VwQYAHOwkfqnJrqieB27zs7U+zCWnF0wBJncsA0KKZ5vnB21YKICveLHDBUA==}
     engines: {node: ^24.21.0 || >=26.0.0}
     hasBin: true
     peerDependencies:
       '@mdx-js/mdx': ^3.1.1
-      '@rari/font': ^0.18.2
-      '@rari/use-cache': ^0.18.2
-      oxc-transform-react: ^0.162.0
+      '@rari/font': ^0.18.4
+      '@rari/use-cache': ^0.18.4
+      oxc-transform-react: ^0.163.0
       react: ^19.3.1
       react-dom: ^19.3.1
     peerDependenciesMeta:
@@ -8569,48 +8538,30 @@ snapshots:
     dependencies:
       hookified: 2.2.0
 
-  railway@3.23.1:
+  railway@3.26.0:
     dependencies:
       '@graphql-typed-document-node/core': 3.3.0(graphql@16.15.0)
       graphql: 16.15.0
 
-  rari-darwin-arm64@0.18.2:
-    optional: true
-
   rari-darwin-arm64@0.18.4:
-    optional: true
-
-  rari-darwin-x64@0.18.2:
     optional: true
 
   rari-darwin-x64@0.18.4:
     optional: true
 
-  rari-linux-arm64@0.18.2:
-    optional: true
-
   rari-linux-arm64@0.18.4:
-    optional: true
-
-  rari-linux-x64@0.18.2:
     optional: true
 
   rari-linux-x64@0.18.4:
     optional: true
 
-  rari-win32-arm64@0.18.2:
-    optional: true
-
   rari-win32-arm64@0.18.4:
-    optional: true
-
-  rari-win32-x64@0.18.2:
     optional: true
 
   rari-win32-x64@0.18.4:
     optional: true
 
-  rari@0.18.3(@mdx-js/mdx@3.1.1(supports-color@8.1.1))(@rari/font@0.18.4)(@rari/use-cache@0.18.4(react-server-dom-webpack@19.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35))))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35)):
+  rari@0.18.4(@mdx-js/mdx@3.1.1(supports-color@8.1.1))(@rari/font@0.18.4)(@rari/use-cache@0.18.4(react-server-dom-webpack@19.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35))))(oxc-transform-react@0.163.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35)):
     dependencies:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
@@ -8619,12 +8570,13 @@ snapshots:
       '@mdx-js/mdx': 3.1.1(supports-color@8.1.1)
       '@rari/font': 0.18.4
       '@rari/use-cache': 0.18.4(react-server-dom-webpack@19.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.113.0(lightningcss@1.33.0)(postcss@8.5.35)))
-      rari-darwin-arm64: 0.18.2
-      rari-darwin-x64: 0.18.2
-      rari-linux-arm64: 0.18.2
-      rari-linux-x64: 0.18.2
-      rari-win32-arm64: 0.18.2
-      rari-win32-x64: 0.18.2
+      oxc-transform-react: 0.163.0
+      rari-darwin-arm64: 0.18.4
+      rari-darwin-x64: 0.18.4
+      rari-linux-arm64: 0.18.4
+      rari-linux-x64: 0.18.4
+      rari-win32-arm64: 0.18.4
+      rari-win32-x64: 0.18.4
     transitivePeerDependencies:
       - webpack
 
