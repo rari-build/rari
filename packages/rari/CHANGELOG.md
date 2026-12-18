@@ -1,3 +1,23 @@
+## [rari@0.18.4] - 2026-12-18
+
+### 🐛 Bug Fixes
+
+- document request handling functions and tests for HTML and wildcard requests by @skiniks
+- enhance wildcard document request handling to ignore source paths by @skiniks
+- reuse optimized images across builds and stop stale immutable caching by @skiniks
+- require dist/client output and tighten image caching by @skiniks
+- enhance image optimizer to publish remote versions conditionally and track emitted assets by @skiniks
+- refactor disk cache read logic and add source version persistence check by @skiniks
+- enhance source version handling and improve caching logic in ImageOptimizer by @skiniks
+- update rust crates by @skiniks
+
+### ⚙️ Miscellaneous Tasks
+
+- update TypeScript and related dependencies to version 7.1.2 by @skiniks
+- update optional dependencies to version 0.18.4
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.18.3...rari@0.18.4
 ## [rari@0.18.3] - 2026-12-17
 
 ### 🐛 Bug Fixes
