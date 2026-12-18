@@ -1,3 +1,15 @@
+## [create-rari-app@0.7.2] - 2026-12-18
+
+### 🐛 Bug Fixes
+
+- update rari dependency version to 0.18.4
+
+### ⚙️ Miscellaneous Tasks
+
+- update TypeScript and related dependencies to version 7.1.2 by @skiniks
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/create-rari-app@0.7.1...create-rari-app@0.7.2
 ## [create-rari-app@0.7.1] - 2026-12-16
 
 ### ⚙️ Miscellaneous Tasks
