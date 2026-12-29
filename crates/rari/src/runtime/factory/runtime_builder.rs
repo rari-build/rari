@@ -5,7 +5,7 @@ use std::{
 };
 
 use cow_utils::CowUtils;
-use deno_core::{Extension, JsRuntime, RuntimeOptions};
+use deno_core::{Extension, JsRuntime, RuntimeOptions, SharedArrayBufferStore};
 use rari_runtime::BootstrapOptions;
 use rustc_hash::FxHashMap;
 
@@ -89,6 +89,7 @@ pub fn build_js_runtime(
         residual_lazy_esm_sources: residual_lazy_esm_sources(),
         residual_lazy_js_sources: RESIDUAL_LAZY_JS_SOURCES,
         create_params: Some(runtime_create_params()),
+        shared_array_buffer_store: Some(SharedArrayBufferStore::default()),
         ..Default::default()
     };
 

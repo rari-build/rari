@@ -513,6 +513,8 @@ impl RariRuntime {
                         );
                     }
 
+                    rari_napi::finalize_all(&mut js_runtime);
+
                     if !continue_processing {
                         break;
                     }

@@ -509,8 +509,8 @@ impl Drop for NapiState {
         }
 
         // Note: remaining ref tracker entries are not finalized here because
-        // V8 is no longer alive. MainWorker::run_napi_ref_finalizers() handles
-        // this by calling finalizers directly while V8 is still alive.
+        // V8 is no longer alive. `finalize_all` runs them before the runtime is
+        // dropped.
 
         // Call instance data finalize callbacks for all registered EnvShared instances.
         // Each entry should be unique since each op_napi_open creates a fresh EnvShared.
@@ -790,7 +790,32 @@ fn drain_gc_finalizers(scope: &mut v8::PinScope, tracker: &RefCell<RefTracker>) 
     // `napi_delete_reference` (re-borrowing the tracker) or defer more
     // finalizers (which then schedule their own task).
     let ready = tracker.borrow_mut().take_gc_ready();
-    for f in ready {
+    run_finalizers(scope, ready);
+}
+
+/// Runs every finalizer still owed, newest first like Node.js, for a runtime that
+/// is about to be dropped. Must run while V8 is alive, so `NapiState` cannot do it.
+pub fn finalize_all(runtime: &mut deno_core::JsRuntime) {
+    let owed = {
+        let op_state = runtime.op_state();
+        let op_state = op_state.borrow();
+        let Some(napi_state) = op_state.try_borrow::<NapiState>() else {
+            return;
+        };
+        napi_state.ref_tracker.borrow_mut().take_pending()
+    };
+    if owed.is_empty() {
+        return;
+    }
+    deno_core::scope!(scope, runtime);
+    run_finalizers(scope, owed.into_iter().rev());
+}
+
+fn run_finalizers(
+    scope: &mut v8::PinScope,
+    finalizers: impl IntoIterator<Item = PendingNapiFinalizer>,
+) {
+    for f in finalizers {
         // Backstop `TryCatch`: each napi entry point already traps its callback's
         // exceptions into `env.last_exception`, but keep one here so a finalizer
         // that still lets a throw escape cannot corrupt the shared event-loop
@@ -1094,7 +1119,7 @@ mod tests {
     // https://github.com/denoland/deno/issues/36499.
     //
     // A napi_wrap finalizer can be reached by two independent paths: env teardown
-    // (`run_napi_ref_finalizers` -> `take_pending`) and the GC weak callback
+    // (`finalize_all` -> `take_pending`) and the GC weak callback
     // (`Reference::reset` -> `remove_ref_finalizer` -> `remove`). The tracker is
     // the single arbiter — whichever path removes the entry first runs the
     // finalizer, and the other must observe that the entry is gone and skip it.
