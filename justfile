@@ -448,7 +448,7 @@ check-proofs:
 
 ci-lint-test: ci-build-packages
     pnpm lint
-    pnpm test:unit:run
+    pnpm test:unit:coverage
 
 ci-verify-dist:
     #!/usr/bin/env bash

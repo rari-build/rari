@@ -85,6 +85,7 @@ export default defineConfig({
       traceTimeline: true,
     },
     coverage: {
+      reporter: ['text-summary', 'html', 'lcov'],
       include: ['packages/*/src/**/*.{ts,tsx}'],
       exclude: ['node_modules', 'test', '**/*.config.ts', '**/dist'],
     },
