@@ -312,7 +312,9 @@ mod tests {
         time::{Duration, Instant},
     };
 
+    use cow_utils::CowUtils;
     use rustc_hash::FxHashMap;
+    use serde_json::Value;
     use tokio::sync::mpsc;
     use uuid::Uuid;
 
@@ -844,6 +846,163 @@ mod tests {
 
         assert_eq!(v0.as_i64(), Some(1));
         assert_eq!(v1.as_i64(), Some(1));
+    }
+
+    async fn received_after_release(release_chunks: &str) -> Value {
+        let script = r#"(async () => {
+            const net = await import("node:net");
+            const SIZE = 8 * 1024 * 1024;
+            const ORIGINAL = 0x41;
+            const REUSED = 0x42;
+            const received = { bytes: 0, foreign: 0 };
+            let accepted;
+            const peer = new Promise((resolve) => (accepted = resolve));
+            const server = net.createServer({ pauseOnConnect: true }, accepted);
+            await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+            const socket = net.connect(server.address().port, "127.0.0.1");
+            await new Promise((resolve) => socket.once("connect", resolve));
+            const errors = [];
+            socket.on("error", (e) => errors.push(e.code ?? e.message));
+
+            const send = async (options, release, count) => {
+                const stores = Array.from({ length: count }, () => new ArrayBuffer(SIZE, options));
+                const chunks = stores.map((store) => new Uint8Array(store).fill(ORIGINAL));
+                socket.cork();
+                for (const chunk of chunks) socket.write(chunk);
+                socket.uncork();
+                stores.forEach(release);
+                return Array.from({ length: 4 }, () => new Uint8Array(SIZE).fill(REUSED));
+            };
+            const reused = await (RELEASE_CHUNKS)(send);
+
+            const other = await peer;
+            const done = new Promise((resolve) => other.on("close", resolve));
+            other.on("error", (e) => errors.push(e.code ?? e.message));
+            other.on("data", (data) => {
+                received.bytes += data.length;
+                for (const byte of data) if (byte !== ORIGINAL) received.foreign++;
+            });
+            other.resume();
+            socket.end();
+            await done;
+            server.close();
+            return { ...received, errors, reused: reused.length };
+        })()"#
+            .cow_replace("RELEASE_CHUNKS", release_chunks)
+            .into_owned();
+        JsExecutionRuntime::with_pool_size(None, 1)
+            .execute_script("socket_write".into(), script)
+            .await
+            .expect("socket script should run")
+    }
+
+    fn all_original(chunks: u64) -> Value {
+        serde_json::json!({
+            "bytes": chunks * 8 * 1024 * 1024, "foreign": 0, "errors": [], "reused": 4,
+        })
+    }
+
+    #[tokio::test]
+    async fn a_socket_write_survives_its_buffer_being_transferred() {
+        let result =
+            received_after_release("(send) => send(undefined, (store) => store.transfer(0), 1)");
+        assert_eq!(result.await, all_original(1));
+    }
+
+    #[tokio::test]
+    async fn a_batched_socket_write_survives_its_buffers_being_transferred() {
+        let result =
+            received_after_release("(send) => send(undefined, (store) => store.transfer(0), 3)");
+        assert_eq!(result.await, all_original(3));
+    }
+
+    #[tokio::test]
+    async fn a_socket_write_survives_its_buffer_shrinking() {
+        for chunks in [1, 3] {
+            let release = format!(
+                "(send) => send({{ maxByteLength: SIZE }}, (store) => store.resize(0), {chunks})"
+            );
+            assert_eq!(received_after_release(&release).await, all_original(chunks));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_socket_read_never_lands_in_a_released_buffer() {
+        for (options, release) in
+            [("undefined", "store.transfer(0)"), ("{ maxByteLength: SIZE }", "store.resize(0)")]
+        {
+            let script = r#"(async () => {
+                const net = await import("node:net");
+                const SIZE = 1024 * 1024;
+                const server = net.createServer((peer) => {
+                    peer.on("error", () => {});
+                    peer.once("data", () => peer.end(new Uint8Array(SIZE).fill(0x41)));
+                });
+                await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+                const store = new ArrayBuffer(SIZE, OPTIONS);
+                let bytes = 0;
+                const socket = net.connect({
+                    port: server.address().port,
+                    host: "127.0.0.1",
+                    onread: {
+                        buffer: new Uint8Array(store),
+                        callback: (length) => {
+                            bytes += length;
+                            return true;
+                        },
+                    },
+                });
+                const errors = [];
+                socket.on("error", (e) => errors.push(e.code ?? e.message));
+                await new Promise((resolve) => socket.once("connect", resolve));
+                RELEASE;
+                const reused = Array.from({ length: 16 }, () => new Uint8Array(SIZE).fill(0x42));
+                socket.write("go");
+                await new Promise((resolve) => socket.once("close", resolve));
+                server.close();
+                const overwritten = reused.some((bytes) => bytes.some((byte) => byte !== 0x42));
+                return { bytes, errors, overwritten };
+            })()"#
+                .cow_replace("OPTIONS", options)
+                .cow_replace("RELEASE", release)
+                .into_owned();
+            let result = JsExecutionRuntime::with_pool_size(None, 1)
+                .execute_script("socket_onread".into(), script)
+                .await
+                .expect("socket script should run");
+            assert_eq!(
+                result,
+                serde_json::json!({ "bytes": 1024 * 1024, "errors": [], "overwritten": false }),
+                "{release}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_removed_http_parser_stops_calling_back() {
+        let result = JsExecutionRuntime::with_pool_size(None, 1)
+            .execute_script(
+                "http_parser_removed".into(),
+                r#"(async () => {
+                    const { HTTPParser } = await import("node:_http_common");
+                    const calls = [];
+                    const parser = new HTTPParser();
+                    parser.initialize(HTTPParser.REQUEST, {});
+                    parser[HTTPParser.kOnHeadersComplete | 0] = () => {
+                        calls.push("headers");
+                        parser.remove();
+                    };
+                    parser[HTTPParser.kOnBody | 0] = () => calls.push("body");
+                    parser[HTTPParser.kOnMessageComplete | 0] = () => calls.push("complete");
+                    const request = "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\nhi";
+                    parser.execute(Buffer.from(request));
+                    return calls;
+                })()"#
+                    .into(),
+            )
+            .await
+            .expect("parser script should run");
+        assert_eq!(result, serde_json::json!(["headers"]));
     }
 
     #[tokio::test]
