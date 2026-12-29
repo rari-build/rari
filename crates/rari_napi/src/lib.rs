@@ -445,9 +445,11 @@ impl RefTracker {
     }
 }
 
+type CleanupHooks = Vec<(napi_cleanup_hook, *mut c_void)>;
+
 pub struct NapiState {
     // Thread safe functions.
-    pub env_cleanup_hooks: Rc<RefCell<Vec<(napi_cleanup_hook, *mut c_void)>>>,
+    pub env_cleanup_hooks: Rc<RefCell<CleanupHooks>>,
     pub ref_tracker: Rc<RefCell<RefTracker>>,
     pub env_shared_ptrs: Vec<*mut EnvShared>,
     /// Raw Env pointers for teardown of external string finalizers.
@@ -476,35 +478,7 @@ impl Drop for NapiState {
             crate::js_native_api::detach_external_string_env(*env_ptr);
         }
 
-        let hooks = {
-            let h = self.env_cleanup_hooks.borrow_mut();
-            h.clone()
-        };
-
-        // Hooks are supposed to be run in LIFO order
-        let hooks_to_run = hooks.into_iter().rev();
-
-        for hook in hooks_to_run {
-            // This hook might have been removed by a previous hook, in such case skip it here.
-            if !self
-                .env_cleanup_hooks
-                .borrow()
-                .iter()
-                .any(|pair| std::ptr::fn_addr_eq(pair.0, hook.0) && pair.1 == hook.1)
-            {
-                continue;
-            }
-
-            unsafe {
-                (hook.0)(hook.1);
-            }
-
-            {
-                self.env_cleanup_hooks
-                    .borrow_mut()
-                    .retain(|pair| !(std::ptr::fn_addr_eq(pair.0, hook.0) && pair.1 == hook.1));
-            }
-        }
+        run_cleanup_hooks(&self.env_cleanup_hooks);
 
         // Note: remaining ref tracker entries are not finalized here because
         // V8 is no longer alive. `finalize_all` runs them before the runtime is
@@ -583,7 +557,7 @@ pub struct Env {
     /// touched on the isolate thread; like the `Rc` fields below it relies on the
     /// `unsafe impl Send for Env` never actually exercising these off-thread.
     gc_finalizer_spawner: V8TaskSpawner,
-    cleanup_hooks: Rc<RefCell<Vec<(napi_cleanup_hook, *mut c_void)>>>,
+    cleanup_hooks: Rc<RefCell<CleanupHooks>>,
     ref_tracker: Rc<RefCell<RefTracker>>,
     external_ops_tracker: ExternalOpsTracker,
     pub last_error: napi_extended_error_info,
@@ -615,7 +589,7 @@ impl Env {
         async_hooks_destroy: v8::Global<v8::Function>,
         sender: V8CrossThreadTaskSpawner,
         gc_finalizer_spawner: V8TaskSpawner,
-        cleanup_hooks: Rc<RefCell<Vec<(napi_cleanup_hook, *mut c_void)>>>,
+        cleanup_hooks: Rc<RefCell<CleanupHooks>>,
         ref_tracker: Rc<RefCell<RefTracker>>,
         external_ops_tracker: ExternalOpsTracker,
     ) -> Self {
@@ -700,6 +674,11 @@ impl Env {
             }
             None => panic!("Cannot remove cleanup hook which was not registered"),
         }
+    }
+
+    /// Like [`Env::remove_cleanup_hook`], for a hook that may already have run.
+    pub fn forget_cleanup_hook(&self, hook: napi_cleanup_hook, data: *mut c_void) {
+        forget_cleanup_hook(&self.cleanup_hooks, hook, data);
     }
 
     pub fn add_ref_finalizer(
@@ -791,19 +770,41 @@ fn drain_gc_finalizers(scope: &mut v8::PinScope, tracker: &RefCell<RefTracker>) 
     run_finalizers(scope, ready);
 }
 
-/// Runs every finalizer still owed, newest first like Node.js, for a runtime that
-/// is about to be dropped. Must run while V8 is alive, so `NapiState` cannot do it.
+/// Runs the cleanup hooks and then every finalizer still owed, both newest first
+/// like Node.js, for a runtime that is about to be dropped. Finalizers must run
+/// while V8 is alive, and hooks may use data that finalizers free.
 pub fn finalize_all(runtime: &mut deno_core::JsRuntime) {
-    let tracker = {
+    let (hooks, tracker) = {
         let op_state = runtime.op_state();
         let op_state = op_state.borrow();
         let Some(napi_state) = op_state.try_borrow::<NapiState>() else {
             return;
         };
-        Rc::clone(&napi_state.ref_tracker)
+        (Rc::clone(&napi_state.env_cleanup_hooks), Rc::clone(&napi_state.ref_tracker))
     };
     deno_core::scope!(scope, runtime);
+    run_cleanup_hooks(&hooks);
     run_finalizers(scope, std::iter::from_fn(|| tracker.borrow_mut().take_next_owed()));
+}
+
+/// Each hook stays registered while it runs, so that it can remove itself.
+fn run_cleanup_hooks(hooks: &RefCell<CleanupHooks>) {
+    loop {
+        let newest = hooks.borrow().last().copied();
+        let Some((hook, data)) = newest else {
+            return;
+        };
+        // SAFETY: the addon registered `hook` to be called with `data`, and addons
+        // are never unloaded.
+        unsafe {
+            hook(data);
+        }
+        forget_cleanup_hook(hooks, hook, data);
+    }
+}
+
+fn forget_cleanup_hook(hooks: &RefCell<CleanupHooks>, hook: napi_cleanup_hook, data: *mut c_void) {
+    hooks.borrow_mut().retain(|pair| !(std::ptr::fn_addr_eq(pair.0, hook) && pair.1 == data));
 }
 
 fn run_finalizers(

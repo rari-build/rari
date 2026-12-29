@@ -1308,6 +1308,26 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn cleanup_hooks_run_once_before_finalizers() {
+            let wrap = r#"addon.hook(log, "hook");
+                addon.wrap(wrapped[0], log, "first");"#;
+            assert_eq!(finalized_when_stopped(wrap).await, "hook\nfirst 0\n");
+        }
+
+        #[tokio::test]
+        async fn a_cleanup_hook_can_add_another() {
+            let wrap = r#"addon.hookThenHook(log, "hook");"#;
+            assert_eq!(finalized_when_stopped(wrap).await, "hook\nanother\n");
+        }
+
+        #[tokio::test]
+        async fn an_async_cleanup_hook_can_remove_itself() {
+            let wrap = r#"addon.hook(log, "last");
+                addon.hookAsync(log, "async");"#;
+            assert_eq!(finalized_when_stopped(wrap).await, "async\nlast\n");
+        }
+
+        #[tokio::test]
         async fn a_native_typed_array_whose_size_overflows_is_rejected() {
             let addon = NativeAddon::build();
             let overflow = r"try {
