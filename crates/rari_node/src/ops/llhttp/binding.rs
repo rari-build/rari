@@ -471,6 +471,10 @@ unsafe extern "C" fn on_headers_complete(parser: *mut sys::llhttp_t) -> c_int {
         {
             let _ = on_hdr_fn.call(scope, cb_obj.into(), &[flush_headers.into(), flush_url.into()]);
         }
+        let inner = unsafe { &mut *inner_ptr };
+        if inner.is_being_freed {
+            return 0;
+        }
         inner.header_fields.clear();
         inner.header_values.clear();
         inner.url.clear();
@@ -606,7 +610,8 @@ unsafe extern "C" fn on_body(
 
 unsafe extern "C" fn on_message_complete(parser: *mut sys::llhttp_t) -> c_int {
     let ctx = unsafe { get_ctx(parser) };
-    let inner = unsafe { &mut *ctx.inner };
+    let inner_ptr = ctx.inner;
+    let inner = unsafe { &mut *inner_ptr };
     if inner.is_being_freed {
         return 0;
     }
@@ -623,6 +628,10 @@ unsafe extern "C" fn on_message_complete(parser: *mut sys::llhttp_t) -> c_int {
             && let Ok(func) = v8::Local::<v8::Function>::try_from(cb)
         {
             let _ = func.call(scope, cb_obj.into(), &[headers.into(), url.into()]);
+        }
+        let inner = unsafe { &mut *inner_ptr };
+        if inner.is_being_freed {
+            return 0;
         }
         inner.header_fields.clear();
         inner.header_values.clear();

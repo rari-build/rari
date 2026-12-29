@@ -329,19 +329,13 @@ unsafe fn do_emit_read_through_user_buffer(
             (*inner_ptr).user_buffer.as_ref().and_then(crate::ops::stream_wrap::UserBuffer::current)
         };
         let Some((ptr, len)) = user_buf else {
-            // User buffer was cleared mid-emit — fall back to the
-            // ArrayBuffer-allocating path for the remaining bytes so they
-            // still reach the consumer.
-            let remaining = &data[offset..];
+            // JS can no longer read the buffer it registered. Fail the read, as
+            // libuv does for plain sockets, instead of losing the bytes.
             unsafe {
-                do_emit_read(ctx, onread, state, remaining.len() as isize, Some(remaining));
+                do_emit_read(ctx, onread, state, uv_compat::UV_ENOBUFS as isize, None);
             }
             return;
         };
-        if len == 0 {
-            // Zero-length buffer can't make progress; stop to avoid spinning.
-            return;
-        }
         let chunk_len = std::cmp::min(data.len() - offset, len);
         // SAFETY: `ptr` references at least `len >= chunk_len` writable
         // bytes (the registered user buffer's backing store, pinned by its
