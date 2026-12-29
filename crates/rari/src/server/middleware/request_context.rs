@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use crate::{
     error::RariError,
+    runtime::shared_use_cache,
     server::{
         host::utils::{client::get_http_client, http},
         middleware::request::X_RARI_CSP_NONCE,
@@ -264,6 +265,7 @@ pub struct RequestContext {
     in_flight_fetches: InFlightFetches,
     request_id: String,
     start_time: Instant,
+    revalidations_at_start: u64,
     route_path: String,
     pub cookie_header: Option<String>,
     pub request_headers: FxHashMap<String, String>,
@@ -286,6 +288,7 @@ impl RequestContext {
             in_flight_fetches: global_in_flight_fetches(),
             request_id: Uuid::new_v4().to_string(),
             start_time: Instant::now(),
+            revalidations_at_start: shared_use_cache::revalidations(),
             route_path,
             cookie_header: None,
             request_headers: FxHashMap::default(),
@@ -378,6 +381,10 @@ impl RequestContext {
 
     pub fn rendered_static(&self) -> bool {
         self.render_cache_info.lock().as_ref().is_some_and(|info| !info.is_dynamic)
+    }
+
+    pub(crate) fn revalidations_at_start(&self) -> u64 {
+        self.revalidations_at_start
     }
 
     pub fn request_id(&self) -> &str {

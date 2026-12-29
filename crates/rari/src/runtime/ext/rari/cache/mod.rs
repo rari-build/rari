@@ -5,11 +5,25 @@ use crate::server::config::CacheLayerConfig;
 pub mod redb_cache;
 pub mod redis_cache;
 
+const MAX_REVALIDATED_TAGS: usize = 50_000;
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct RemoteHit {
+    pub value: String,
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct RemoteRead {
+    pub version: String,
+    pub hit: Option<RemoteHit>,
+}
+
 fn remote_layer_has_url(layer: &CacheLayerConfig) -> bool {
     layer.url.as_deref().map(str::trim).is_some_and(|url| !url.is_empty())
 }
 
-fn configured_remote_handler(layer: &CacheLayerConfig) -> Option<&'static str> {
+pub fn configured_remote_handler(layer: &CacheLayerConfig) -> Option<&'static str> {
     match layer.handler.as_str() {
         "test" => Some("test"),
         "redis" if remote_layer_has_url(layer) => Some("redis"),

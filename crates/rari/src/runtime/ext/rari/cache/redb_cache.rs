@@ -4,33 +4,52 @@ use std::{
     fmt::Display,
     fs::create_dir_all,
     io::Error,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process,
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, LazyLock, Weak},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use deno_core::{Extension, OpState, extension, op2};
 use deno_error::JsErrorBox;
-use redb::{ReadableDatabase, ReadableTable};
+use redb::{ReadableDatabase, ReadableTable, ReadableTableMetadata};
+use rustc_hash::FxHashMap;
 use tokio::task::{JoinError, spawn_blocking};
 
+use super::{MAX_REVALIDATED_TAGS, RemoteHit, RemoteRead};
 use crate::{runtime::ext::ExtensionTrait, server::config::Config};
 
 const DEFAULT_TTL_SECS: u64 = 60;
 const EXPIRY_NEVER: u64 = 0;
-const TABLE_NAME: &str = "use_cache_remote_entries";
+const ENTRIES_TABLE: &str = "use_cache_remote_entries_v2";
+const TAGS_TABLE: &str = "use_cache_revalidated_tags";
+const COUNTERS_TABLE: &str = "use_cache_revalidation_counters";
+const REVALIDATIONS: &str = "revalidations";
+const FORGOTTEN_TAGS_REVALIDATED_AT: &str = "forgotten_tags_revalidated_at";
 
 fn test_redb_path() -> PathBuf {
     env::temp_dir().join(format!("rari-use-cache-redb-test-{}.redb", process::id()))
 }
 
-const TABLE_DEFINITION: redb::TableDefinition<&str, &[u8]> = redb::TableDefinition::new(TABLE_NAME);
+const TABLE_DEFINITION: redb::TableDefinition<&str, &[u8]> =
+    redb::TableDefinition::new(ENTRIES_TABLE);
+const TAGS: redb::TableDefinition<&str, u64> = redb::TableDefinition::new(TAGS_TABLE);
+const COUNTERS: redb::TableDefinition<&str, u64> = redb::TableDefinition::new(COUNTERS_TABLE);
+
+/// redb lets a process open a file once, so its isolates share the handle.
+static OPEN_DATABASES: LazyLock<parking_lot::Mutex<FxHashMap<PathBuf, Weak<redb::Database>>>> =
+    LazyLock::new(parking_lot::Mutex::default);
 
 extension!(
     rari_redb_cache,
-    ops = [op_redb_cache_get, op_redb_cache_set, op_redb_cache_delete],
+    ops = [
+        op_redb_cache_read,
+        op_redb_cache_write,
+        op_redb_cache_delete,
+        op_redb_cache_version,
+        op_redb_cache_revalidate_tag
+    ],
     options = {},
     state = |state, _options| {
         state.put(Arc::new(RedbCacheState::from_config()));
@@ -83,11 +102,30 @@ impl RedbCacheState {
             create_dir_all(parent)?;
         }
 
-        let db = redb::Database::create(path).map_err(redb::Error::from)?;
-        let arc = Arc::new(db);
-        *guard = Some(Arc::clone(&arc));
-        Ok(arc)
+        let db = shared_database(path)?;
+        *guard = Some(Arc::clone(&db));
+        Ok(db)
     }
+}
+
+fn shared_database(path: &Path) -> Result<Arc<redb::Database>, RedbCacheError> {
+    let mut databases = OPEN_DATABASES.lock();
+    if let Some(db) = databases.get(path).and_then(Weak::upgrade) {
+        return Ok(db);
+    }
+    let db = open_database(path)?;
+    databases.insert(path.to_path_buf(), Arc::downgrade(&db));
+    Ok(db)
+}
+
+fn open_database(path: &Path) -> Result<Arc<redb::Database>, RedbCacheError> {
+    let db = redb::Database::create(path)?;
+    let tx = db.begin_write()?;
+    tx.open_table(TABLE_DEFINITION)?;
+    tx.open_table(TAGS)?;
+    tx.open_table(COUNTERS)?;
+    tx.commit()?;
+    Ok(Arc::new(db))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -111,6 +149,10 @@ pub enum RedbCacheError {
     Database(#[from] redb::DatabaseError),
     #[error("redb io: {0}")]
     Io(#[from] Error),
+    #[error("redb cache entry tags: {0}")]
+    Tags(#[from] serde_json::Error),
+    #[error("invalid redb cache version")]
+    InvalidVersion,
     #[error("redb join: {0}")]
     Join(#[from] JoinError),
 }
@@ -237,6 +279,97 @@ fn remove_expired_if_matches(
     Ok(())
 }
 
+fn encode_stamped(value: &str, tags: &[String], since: u64) -> Result<Vec<u8>, RedbCacheError> {
+    let tags = serde_json::to_string(tags)?;
+    Ok(format!("{since}\n{tags}\n{value}").into_bytes())
+}
+
+fn decode_stamped(stamped: &str) -> Option<(u64, RemoteHit)> {
+    let mut parts = stamped.splitn(3, '\n');
+    let since = parts.next()?.parse().ok()?;
+    let tags = serde_json::from_str(parts.next()?).ok()?;
+    Some((since, RemoteHit { value: parts.next()?.to_string(), tags }))
+}
+
+fn counter(
+    counters: &impl ReadableTable<&'static str, u64>,
+    name: &'static str,
+) -> Result<u64, RedbCacheError> {
+    Ok(counters.get(name)?.map_or(0, |count| count.value()))
+}
+
+fn revalidations(database: &redb::Database) -> Result<u64, RedbCacheError> {
+    let tx = database.begin_read()?;
+    counter(&tx.open_table(COUNTERS)?, REVALIDATIONS)
+}
+
+fn tags_unchanged_since(
+    database: &redb::Database,
+    tags: &[String],
+    since: u64,
+) -> Result<bool, RedbCacheError> {
+    let tx = database.begin_read()?;
+    let revalidated_tags = tx.open_table(TAGS)?;
+    let forgotten = counter(&tx.open_table(COUNTERS)?, FORGOTTEN_TAGS_REVALIDATED_AT)?;
+    for tag in tags {
+        let revalidated_at = revalidated_tags.get(tag.as_str())?.map_or(forgotten, |at| at.value());
+        if revalidated_at > since {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn revalidate_tag(
+    database: &redb::Database,
+    tag: &str,
+    max_tags: usize,
+) -> Result<(), RedbCacheError> {
+    let tx = database.begin_write()?;
+    {
+        let mut counters = tx.open_table(COUNTERS)?;
+        let mut tags = tx.open_table(TAGS)?;
+        let revalidations = counter(&counters, REVALIDATIONS)?;
+        if tags.get(tag)?.is_none() && tags.len()? >= u64::try_from(max_tags).unwrap_or(u64::MAX) {
+            tags.retain(|_, _| false)?;
+            counters.insert(FORGOTTEN_TAGS_REVALIDATED_AT, revalidations)?;
+        }
+        counters.insert(REVALIDATIONS, revalidations + 1)?;
+        tags.insert(tag, revalidations + 1)?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// The version is read before the entry and the tags after it, so a revalidation
+/// that finished before this call always rejects the entries it covers.
+fn read_stamped(
+    database: &Arc<redb::Database>,
+    key: &str,
+) -> Result<(u64, Option<RemoteHit>), RedbCacheError> {
+    let version = revalidations(database)?;
+    let stored = read_from_database(database, key)?;
+    let Some((since, hit)) = stored.as_deref().and_then(decode_stamped) else {
+        return Ok((version, None));
+    };
+    let is_current = tags_unchanged_since(database, &hit.tags, since)?;
+    Ok((version, is_current.then_some(hit)))
+}
+
+fn write_stamped(
+    database: &Arc<redb::Database>,
+    key: &str,
+    value: &str,
+    tags: &[String],
+    since: u64,
+    expires_at_ms: u64,
+) -> Result<(), RedbCacheError> {
+    if !tags_unchanged_since(database, tags, since)? {
+        return Ok(());
+    }
+    write_to_database(database, key, &encode_stamped(value, tags, since)?, expires_at_ms)
+}
+
 fn get_redb_state(state: &Rc<RefCell<OpState>>) -> Result<Arc<RedbCacheState>, RedbCacheError> {
     state.borrow().try_borrow::<Arc<RedbCacheState>>().cloned().ok_or(RedbCacheError::StateMissing)
 }
@@ -250,38 +383,54 @@ where
 }
 
 #[op2]
-#[string]
-pub async fn op_redb_cache_get(
+#[serde]
+pub async fn op_redb_cache_read(
     state: Rc<RefCell<OpState>>,
     #[string] key: String,
-) -> Result<Option<String>, JsErrorBox> {
+) -> Result<RemoteRead, JsErrorBox> {
     let redb_state = get_redb_state(&state).map_err(|e| js_error(&e))?;
 
     run_redb(move || {
-        let database = redb_state.database()?;
-        read_from_database(&database, &key)
+        let (version, hit) = read_stamped(&redb_state.database()?, &key)?;
+        Ok(RemoteRead { version: version.to_string(), hit })
     })
     .await
 }
 
 #[op2]
-pub async fn op_redb_cache_set(
+pub async fn op_redb_cache_write(
     state: Rc<RefCell<OpState>>,
     #[string] key: String,
     #[string] value: String,
     #[smi] ttl_ms: u32,
+    #[serde] tags: Vec<String>,
+    #[string] since: String,
 ) -> Result<(), JsErrorBox> {
     let redb_state = get_redb_state(&state).map_err(|e| js_error(&e))?;
-    let default_ttl_secs = redb_state.default_ttl_secs;
-    let payload = value.into_bytes();
+    let since: u64 = since.parse().map_err(|_| js_error(&RedbCacheError::InvalidVersion))?;
     let expires_at_ms =
-        expires_at_ms_from_ttl(ttl_ms, default_ttl_secs).map_err(|e| js_error(&e))?;
+        expires_at_ms_from_ttl(ttl_ms, redb_state.default_ttl_secs).map_err(|e| js_error(&e))?;
 
     run_redb(move || {
-        let database = redb_state.database()?;
-        write_to_database(&database, &key, &payload, expires_at_ms)
+        write_stamped(&redb_state.database()?, &key, &value, &tags, since, expires_at_ms)
     })
     .await
+}
+
+#[op2]
+#[string]
+pub async fn op_redb_cache_version(state: Rc<RefCell<OpState>>) -> Result<String, JsErrorBox> {
+    let redb_state = get_redb_state(&state).map_err(|e| js_error(&e))?;
+    run_redb(move || Ok(revalidations(&*redb_state.database()?)?.to_string())).await
+}
+
+#[op2]
+pub async fn op_redb_cache_revalidate_tag(
+    state: Rc<RefCell<OpState>>,
+    #[string] tag: String,
+) -> Result<(), JsErrorBox> {
+    let redb_state = get_redb_state(&state).map_err(|e| js_error(&e))?;
+    run_redb(move || revalidate_tag(&*redb_state.database()?, &tag, MAX_REVALIDATED_TAGS)).await
 }
 
 #[op2]
@@ -321,7 +470,7 @@ mod tests {
         if path.exists() {
             let _ = fs::remove_file(&path);
         }
-        Arc::new(redb::Database::create(&path).expect("create db"))
+        open_database(&path).expect("create db")
     }
 
     fn cleanup_expired_all(database: &Arc<redb::Database>) -> Result<usize, RedbCacheError> {
@@ -356,6 +505,73 @@ mod tests {
         }
         tx.commit()?;
         Ok(removed)
+    }
+
+    #[test]
+    fn every_isolate_in_a_process_can_open_the_same_file() {
+        let path = test_db_path("two-isolates");
+        let _ = fs::remove_file(&path);
+        let isolate = || RedbCacheState {
+            path: Some(path.clone()),
+            default_ttl_secs: 60,
+            database: parking_lot::Mutex::new(None),
+        };
+        let (first, second) = (isolate(), isolate());
+
+        assert!(first.database().is_ok());
+        assert!(second.database().is_ok());
+    }
+
+    fn stored(db: &Arc<redb::Database>, key: &str) -> Option<String> {
+        read_stamped(db, key).expect("read").1.map(|hit| hit.value)
+    }
+
+    fn write_tagged(db: &Arc<redb::Database>, key: &str, tag: &str, since: u64) {
+        write_stamped(db, key, "\"a\\nb\"", &[tag.to_string()], since, EXPIRY_NEVER)
+            .expect("write");
+    }
+
+    #[test]
+    fn a_revalidated_tag_rejects_entries_computed_before_it() {
+        let db = open_temp_db("tag-revalidation");
+        let since = revalidations(&db).expect("version");
+        write_tagged(&db, "k", "posts", since);
+        assert_eq!(stored(&db, "k").as_deref(), Some("\"a\\nb\""));
+
+        revalidate_tag(&db, "posts", MAX_REVALIDATED_TAGS).expect("revalidate");
+        assert_eq!(stored(&db, "k"), None);
+        write_tagged(&db, "k", "posts", since);
+        assert_eq!(stored(&db, "k"), None);
+
+        write_tagged(&db, "k", "posts", revalidations(&db).expect("version"));
+        revalidate_tag(&db, "users", MAX_REVALIDATED_TAGS).expect("revalidate");
+        assert!(stored(&db, "k").is_some());
+    }
+
+    #[test]
+    fn revalidated_tags_survive_a_restart() {
+        let db = open_temp_db("tags-restart");
+        write_tagged(&db, "k", "posts", 0);
+        revalidate_tag(&db, "posts", MAX_REVALIDATED_TAGS).expect("revalidate");
+        drop(db);
+
+        let db = open_database(&test_db_path("tags-restart")).expect("reopen");
+        assert_eq!(revalidations(&db).expect("version"), 1);
+        write_tagged(&db, "k", "posts", 0);
+        assert_eq!(stored(&db, "k"), None);
+    }
+
+    #[test]
+    fn a_full_tag_record_rejects_entries_older_than_what_it_forgot() {
+        let db = open_temp_db("tags-overflow");
+        write_tagged(&db, "older", "posts", 0);
+        revalidate_tag(&db, "forgotten", 1).expect("revalidate");
+        write_tagged(&db, "newer", "posts", 1);
+        assert!(stored(&db, "older").is_some());
+
+        revalidate_tag(&db, "overflow", 1).expect("revalidate");
+        assert_eq!(stored(&db, "older"), None);
+        assert!(stored(&db, "newer").is_some());
     }
 
     #[test]

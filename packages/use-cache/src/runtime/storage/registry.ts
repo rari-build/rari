@@ -40,7 +40,7 @@ const backends = {
   },
 }
 
-function remoteStorageFromConfiguredHandler(): CacheStorage | undefined {
+export function getConfiguredRemoteStorage(): CacheStorage | undefined {
   const handler = getConfiguredRemoteHandler()
   if (handler === 'test') return getTestStorageBackend() !== undefined ? backends.test() : undefined
   if (handler === 'redb' && hasRedbOps()) return backends.redb()
@@ -53,7 +53,7 @@ export function getStorage(kind: string): CacheStorage {
   if (kind === 'private') return backends.private()
 
   if (kind === 'remote') {
-    const configured = remoteStorageFromConfiguredHandler()
+    const configured = getConfiguredRemoteStorage()
     if (configured) return configured
   }
 

@@ -4,6 +4,20 @@ import { getSharedUseCacheOp, hasSharedUseCacheOps } from '@/runtime/shared/deno
 const tagToKeys = new Map<string, Set<string>>()
 const keyToTags = new Map<string, Set<string>>()
 
+const MAX_REVALIDATED_TAGS = 50_000
+const tagRevalidatedAt = new Map<string, number>()
+let revalidations = 0
+let forgottenTagsRevalidatedAt = 0
+
+function recordTagRevalidation(tag: string): void {
+  if (tagRevalidatedAt.size >= MAX_REVALIDATED_TAGS) {
+    tagRevalidatedAt.clear()
+    forgottenTagsRevalidatedAt = revalidations
+  }
+  revalidations += 1
+  tagRevalidatedAt.set(tag, revalidations)
+}
+
 function addKeyTags(key: string, tags: readonly string[]): void {
   if (tags.length === 0) return
 
@@ -43,6 +57,17 @@ function stringArray(value: unknown): string[] {
     : []
 }
 
+export function countTagRevalidations(): number {
+  if (!hasSharedUseCacheOps()) return revalidations
+  return Number(getSharedUseCacheOp('revalidations')?.())
+}
+
+export function areTagsUnchangedSince(tags: readonly string[], since: number): boolean {
+  if (tags.length === 0) return true
+  if (hasSharedUseCacheOps()) return getSharedUseCacheOp('tagsUnchanged')?.(tags, since) === true
+  return tags.every(tag => (tagRevalidatedAt.get(tag) ?? forgottenTagsRevalidatedAt) <= since)
+}
+
 export function registerUseCacheEntryTags(key: string, tags: readonly string[]): void {
   if (hasSharedUseCacheOps()) {
     getSharedUseCacheOp('registerTags')?.(key, [...new Set(tags)])
@@ -57,6 +82,7 @@ export async function invalidateUseCacheTag(
   deleteKey: (key: string) => Promise<void>,
 ): Promise<number> {
   if (hasSharedUseCacheOps()) {
+    getSharedUseCacheOp('revalidateTag')?.(tag)
     let invalidated = 0
     for (const key of stringArray(getSharedUseCacheOp('tagKeys')?.(tag))) {
       try {
@@ -70,6 +96,7 @@ export async function invalidateUseCacheTag(
     return invalidated
   }
 
+  recordTagRevalidation(tag)
   const keys = tagToKeys.get(tag)
   if (!keys || keys.size === 0) return 0
 

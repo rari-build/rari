@@ -29,7 +29,10 @@ use crate::{
     RenderEngine,
     error::RariError,
     rendering::layout::LayoutRenderer,
-    runtime::JsExecutionRuntime,
+    runtime::{
+        JsExecutionRuntime,
+        ext::{deliver_remote_revalidations, follow_remote_revalidations},
+    },
     server::{
         actions::{handle_page_server_action, handle_server_action},
         cache::{
@@ -270,6 +273,8 @@ impl Server {
             image_handler,
         };
 
+        follow_remote_revalidations().await;
+
         if config.is_production() {
             let warmup_state = state.clone();
             tokio::spawn(async move {
@@ -437,6 +442,7 @@ impl Server {
             .await
             .map_err(|e| RariError::network(format!("Server error: {e}")))?;
 
+        deliver_remote_revalidations().await;
         Ok(())
     }
 

@@ -21,6 +21,19 @@ export function getCacheContext(): CacheScopeContext {
   return ctx
 }
 
+export function currentCacheContext(): CacheScopeContext | undefined {
+  return storage.getStore()
+}
+
+export function passTagsToCaller(
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types the caller's tags are extended in place
+  caller: CacheScopeContext | undefined,
+  tags: readonly string[],
+): void {
+  if (caller) caller.tags = [...new Set([...caller.tags, ...tags])]
+  registerPageCacheTags(...tags)
+}
+
 export function setCacheLife(profile: Parameters<typeof normalizeCacheLife>[0]): void {
   const ctx = storage.getStore()
   if (!ctx) {

@@ -25,6 +25,7 @@ use crate::error::RariError;
 
 mod broadcast;
 mod handle;
+mod heal_policy;
 mod interface;
 mod lease;
 mod strategy;
@@ -32,9 +33,11 @@ mod strategy;
 mod tests;
 
 pub use handle::PooledRuntime;
+pub use heal_policy::HEAL_DISABLED;
 pub use lease::LeasedRequestRuntime;
 pub use strategy::{PickStrategy, RoundRobinStrategy};
 
+use self::heal_policy::may_heal;
 use super::interface::{JsRuntimeInterface, RequestStream};
 use crate::server::middleware::request_context::RequestContext;
 
@@ -48,9 +51,6 @@ pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 
 /// After this many ms, `pick` may re-admit slots marked unhealthy.
 pub const DEFAULT_HEAL_AFTER_MS: u64 = 30_000;
-
-/// Disable automatic healing (tests / explicit recovery only).
-pub const HEAL_DISABLED: u64 = u64::MAX;
 
 const REQUEST_SCRIPT_TIMEOUT_GRACE: Duration = Duration::from_secs(1);
 
@@ -289,29 +289,18 @@ impl JsRuntimePool {
     }
 
     fn heal_eligible(&self, idx: usize) -> bool {
-        if self.heal_after_ms == HEAL_DISABLED {
-            return false;
-        }
-        if self.is_healthy(idx) {
-            return false;
-        }
-        let since =
+        let unhealthy_since_ms =
             self.unhealthy_since_ms.get(idx).map(|s| s.load(Ordering::Acquire)).unwrap_or(0);
-        if since == 0 {
-            return false;
-        }
-        let now = unix_now_ms();
-        let quarantine_elapsed = now.saturating_sub(since) >= self.heal_after_ms;
-        if quarantine_elapsed {
-            return true;
-        }
-        // Never leave the pool with zero healthy slots waiting on the heal delay --
-        // allow one immediate attempt per outage, then enforce quarantine.
-        if self.healthy_count() == 0 {
-            let attempted = self.heal_attempted.get(idx).is_some_and(|f| f.load(Ordering::Acquire));
-            return !attempted;
-        }
-        false
+        let already_attempted =
+            self.heal_attempted.get(idx).is_some_and(|f| f.load(Ordering::Acquire));
+        may_heal(
+            self.is_healthy(idx),
+            unhealthy_since_ms,
+            unix_now_ms(),
+            self.heal_after_ms,
+            self.healthy_count() > 0,
+            already_attempted,
+        )
     }
 
     fn slot_admissible_for_execute(

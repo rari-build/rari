@@ -34,6 +34,8 @@ jobs:
       rust: ${{ steps.filter.outputs.rust }}
       snapshot: ${{ steps.filter.outputs.snapshot }}
       use_cache_crate: ${{ steps.filter.outputs.use_cache_crate }}
+      models: ${{ steps.filter.outputs.models }}
+      proofs: ${{ steps.filter.outputs.proofs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: runner.os == 'Windows'
@@ -83,6 +85,18 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'rust-toolchain.toml'
+            models:
+              - '.github/workflows/ci.yml'
+              - 'justfile'
+              - 'test/models/**'
+              - 'packages/use-cache/src/runtime/**'
+              - 'crates/rari/src/runtime/shared_use_cache.rs'
+              - 'crates/rari/src/runtime/ext/rari/cache/**'
+            proofs:
+              - '.github/workflows/ci.yml'
+              - 'justfile'
+              - 'proofs/**'
+              - 'crates/rari/src/runtime/factory/pool/heal_policy.rs'
 
   build-snapshot:
     name: Build V8 snapshot
@@ -186,8 +200,12 @@ jobs:
         if: needs.build-snapshot.result != 'success'
         run: just ci-generate-snapshot
 
+      - uses: ./.github/actions/setup-redis
+
       - name: Rust check
         run: just ci-rust-check
+        env:
+          RARI_TEST_REDIS_URL: redis://localhost:6379
 
       - uses: ./.github/actions/cancel-merge-group-on-failure
         if: always()
@@ -451,6 +469,55 @@ jobs:
       - uses: ./.github/actions/cancel-merge-group-on-failure
         if: always()
 
+  check-models:
+    needs: changes
+    if: needs.changes.outputs.models == 'true'
+    runs-on: namespace-profile-rari-linux-amd64
+    timeout-minutes: 20
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: namespacelabs/nscloud-checkout-action@c79409f8642d7fca9c1169a97f84d7ada5de1f9e # v9.0.2
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+
+      - name: Check protocol models
+        run: just check-models
+
+      - uses: ./.github/actions/cancel-merge-group-on-failure
+        if: always()
+
+  check-proofs:
+    needs: changes
+    if: needs.changes.outputs.proofs == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Allow the proof sandbox
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap zstd
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+
+      - name: Check proofs
+        run: just check-proofs
+
+      - uses: ./.github/actions/cancel-merge-group-on-failure
+        if: always()
+
   lint-and-test:
     needs: [changes, build-use-cache-addon-linux]
     if: |
@@ -596,6 +663,8 @@ jobs:
 
       - name: Test (e2e)
         run: pnpm test:e2e
+        env:
+          RARI_TEST_REDIS_URL: redis://localhost:6379
 
       - name: Upload Playwright report
         if: always()
@@ -623,6 +692,8 @@ jobs:
       - build-use-cache-addon-linux
       - build-use-cache-addon-windows
       - lint-and-test
+      - check-models
+      - check-proofs
       - test-e2e
     steps:
       - name: Check required jobs
@@ -636,6 +707,8 @@ jobs:
             "${{ needs.build-use-cache-addon-linux.result }}"
             "${{ needs.build-use-cache-addon-windows.result }}"
             "${{ needs.lint-and-test.result }}"
+            "${{ needs.check-models.result }}"
+            "${{ needs.check-proofs.result }}"
             "${{ needs.test-e2e.result }}"
           )
 

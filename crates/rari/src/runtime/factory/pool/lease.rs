@@ -11,16 +11,36 @@ use crate::{error::RariError, server::middleware::request_context::RequestContex
 
 /// Holds a pool slot lease with request context installed for multi-step work.
 ///
-/// Call [`Self::release`] when finished. If dropped without release, context cleanup
-/// is best-effort via a spawned task.
+/// Call [`Self::release`] when finished. If dropped without release, a spawned task
+/// clears the context and keeps the slot leased until it is done.
 pub struct LeasedRequestRuntime {
     pool: Arc<JsRuntimePool>,
     idx: usize,
     runtime: Arc<dyn JsRuntimeInterface>,
     ctx: Arc<RequestContext>,
-    _lease: OwnedMutexGuard<()>,
+    lease: Option<OwnedMutexGuard<()>>,
     timeout_ms: u64,
-    released: bool,
+}
+
+async fn clear_context_or_quarantine(
+    pool: &JsRuntimePool,
+    idx: usize,
+    runtime: &Arc<dyn JsRuntimeInterface>,
+    ctx: Arc<RequestContext>,
+    timeout_ms: u64,
+) -> Result<(), RariError> {
+    let cleanup = time::timeout(
+        Duration::from_millis(timeout_ms),
+        runtime.clear_request_context_if_matches(ctx),
+    )
+    .await
+    .unwrap_or_else(|_| {
+        Err(RariError::timeout(format!("clear_request_context timed out after {timeout_ms} ms")))
+    });
+    if cleanup.is_err() {
+        pool.quarantine_if_runtime_matches(idx, runtime);
+    }
+    cleanup
 }
 
 impl LeasedRequestRuntime {
@@ -55,38 +75,36 @@ impl LeasedRequestRuntime {
     }
 
     pub async fn release(mut self) -> Result<(), RariError> {
-        self.released = true;
-        let cleanup = time::timeout(
-            Duration::from_millis(self.timeout_ms),
-            self.runtime.clear_request_context_if_matches(Arc::clone(&self.ctx)),
+        let result = clear_context_or_quarantine(
+            &self.pool,
+            self.idx,
+            &self.runtime,
+            Arc::clone(&self.ctx),
+            self.timeout_ms,
         )
         .await;
-        match cleanup {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(e)) => {
-                self.pool.quarantine_if_runtime_matches(self.idx, &self.runtime);
-                Err(e)
-            }
-            Err(_) => {
-                self.pool.quarantine_if_runtime_matches(self.idx, &self.runtime);
-                Err(RariError::timeout(format!(
-                    "clear_request_context timed out after {} ms",
-                    self.timeout_ms
-                )))
-            }
-        }
+        self.lease = None;
+        result
     }
 }
 
 impl Drop for LeasedRequestRuntime {
     fn drop(&mut self) {
-        if self.released {
+        let Some(lease) = self.lease.take() else {
             return;
-        }
+        };
+        let pool = Arc::clone(&self.pool);
+        let idx = self.idx;
         let runtime = Arc::clone(&self.runtime);
         let ctx = Arc::clone(&self.ctx);
+        let timeout_ms = self.timeout_ms;
         tokio::spawn(async move {
-            let _ = runtime.clear_request_context_if_matches(ctx).await;
+            let _lease = lease;
+            if let Err(error) =
+                clear_context_or_quarantine(&pool, idx, &runtime, ctx, timeout_ms).await
+            {
+                tracing::error!("Failed to clear request context of a dropped lease: {error}");
+            }
         });
     }
 }
@@ -143,9 +161,8 @@ impl JsRuntimePool {
             idx,
             runtime,
             ctx,
-            _lease: lease,
+            lease: Some(lease),
             timeout_ms: self.timeout_ms,
-            released: false,
         })
     }
 }

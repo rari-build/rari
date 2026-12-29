@@ -27,6 +27,7 @@ use crate::{
         JsExecutionRuntime,
         factory::{JsRuntimeInterface, PooledRuntime, RequestStream, StreamingSlotGuard},
         ops::{self as runtime_ops},
+        shared_use_cache,
     },
     server::{
         cache::{
@@ -212,6 +213,12 @@ enum FlightPayload {
     Text(String),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct LayoutEntryHeader {
+    tags: Vec<String>,
+    revalidations: u64,
+}
+
 pub struct LayoutHtmlCache {
     handler: Arc<dyn CacheHandler>,
     default_ttl_secs: u64,
@@ -267,7 +274,12 @@ impl LayoutHtmlCache {
             }
         };
         let newline = bytes.iter().position(|&b| b == b'\n')?;
-        let tags: Vec<String> = serde_json::from_slice(&bytes[..newline]).ok()?;
+        let LayoutEntryHeader { tags, revalidations } =
+            serde_json::from_slice(&bytes[..newline]).ok()?;
+        if !shared_use_cache::tags_unchanged_since(&tags, revalidations) {
+            let _ = self.handler.invalidate(&ns_key).await;
+            return None;
+        }
         match String::from_utf8(bytes[newline + 1..].to_vec()) {
             Ok(html) => Some((html, tags)),
             Err(e) => {
@@ -293,13 +305,27 @@ impl LayoutHtmlCache {
         tags: &[String],
         route_max_age_secs: Option<u64>,
     ) -> Result<(), CacheError> {
+        let revalidations = shared_use_cache::revalidations();
+        self.insert_rendered_since(key, html, tags, route_max_age_secs, revalidations).await
+    }
+
+    pub(crate) async fn insert_rendered_since(
+        &self,
+        key: u64,
+        html: String,
+        tags: &[String],
+        route_max_age_secs: Option<u64>,
+        revalidations: u64,
+    ) -> Result<(), CacheError> {
         let ttl_secs =
             route_max_age_secs.map_or(self.default_ttl_secs, |m| m.min(self.default_ttl_secs));
         if ttl_secs == 0 {
             // max-age=0: the entry would be born expired; skip the write.
             return Ok(());
         }
-        let mut value = serde_json::to_vec(tags).unwrap_or_else(|_| b"[]".to_vec());
+        let header = LayoutEntryHeader { tags: tags.to_vec(), revalidations };
+        let mut value =
+            serde_json::to_vec(&header).map_err(|e| CacheError::Serialize(e.to_string()))?;
         value.push(b'\n');
         value.extend_from_slice(html.as_bytes());
         self.handler.set_with_tags(&Self::namespaced(key), value, ttl_secs, tags).await?;
@@ -867,6 +893,9 @@ impl LayoutRenderer {
     ) -> Result<RenderResult, RariError> {
         let cookie_header = request_context.as_deref().and_then(|ctx| ctx.cookie_header.as_deref());
         let cache_key = utils::generate_cache_key(route_match, context, cookie_header);
+        let revalidations_at_start = request_context
+            .as_deref()
+            .map_or_else(shared_use_cache::revalidations, RequestContext::revalidations_at_start);
         let layout_cache_enabled =
             should_use_layout_html_cache(context, request_context.as_deref());
 
@@ -1513,9 +1542,10 @@ impl LayoutRenderer {
 
             if layout_cache_enabled && route_match.not_found.is_none() && !is_dynamic_render {
                 let mut layout_cache_tags = page_cache_tags;
-                let route_path = route_match.route.path.clone();
-                if !layout_cache_tags.iter().any(|tag| tag == &route_path) {
-                    layout_cache_tags.push(route_path);
+                for path in [&route_match.route.path, &route_match.pathname] {
+                    if !layout_cache_tags.contains(path) {
+                        layout_cache_tags.push(path.clone());
+                    }
                 }
                 let route_max_age = Config::get().and_then(|config| {
                     RouteCachePolicy::server_ttl_from_cache_control(
@@ -1524,7 +1554,13 @@ impl LayoutRenderer {
                 });
                 let _ = self
                     .html_cache
-                    .insert_with_tags(cache_key, html.clone(), &layout_cache_tags, route_max_age)
+                    .insert_rendered_since(
+                        cache_key,
+                        html.clone(),
+                        &layout_cache_tags,
+                        route_max_age,
+                        revalidations_at_start,
+                    )
                     .await;
             }
 
@@ -1941,6 +1977,24 @@ mod tests {
             .await
             .expect("set");
         assert!(cache.get(2).await.is_none(), "an entry without tags is a miss");
+    }
+
+    #[tokio::test]
+    async fn layout_html_rendered_before_a_revalidation_is_not_served_after_it() {
+        let cache = LayoutHtmlCache::new();
+        let tags = ["layout-race".to_string()];
+        let render_started = shared_use_cache::revalidations();
+        shared_use_cache::revalidate_tags(tags.clone());
+
+        for (since, expected) in
+            [(render_started, None), (shared_use_cache::revalidations(), Some("html"))]
+        {
+            cache
+                .insert_rendered_since(7, "html".to_string(), &tags, None, since)
+                .await
+                .expect("insert");
+            assert_eq!(cache.get(7).await.as_deref(), expected);
+        }
     }
 
     #[tokio::test]

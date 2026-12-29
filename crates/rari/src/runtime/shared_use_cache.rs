@@ -1,6 +1,9 @@
 use std::{
     num::NonZeroUsize,
-    sync::LazyLock,
+    sync::{
+        LazyLock,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -11,6 +14,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 const MAX_ENTRIES: usize = 1000;
 const MAX_TRACKED_GENERATIONS: usize = 50_000;
+const MAX_REVALIDATED_TAGS: usize = 50_000;
 
 struct Entry {
     json: String,
@@ -23,6 +27,9 @@ struct SharedUseCache {
     key_tags: FxHashMap<String, FxHashSet<String>>,
     generations: FxHashMap<String, u64>,
     epoch: u64,
+    revalidations: u64,
+    tag_revalidated_at: FxHashMap<String, u64>,
+    forgotten_tags_revalidated_at: u64,
 }
 
 impl SharedUseCache {
@@ -33,6 +40,9 @@ impl SharedUseCache {
             key_tags: FxHashMap::default(),
             generations: FxHashMap::default(),
             epoch: 0,
+            revalidations: 0,
+            tag_revalidated_at: FxHashMap::default(),
+            forgotten_tags_revalidated_at: 0,
         }
     }
 
@@ -72,6 +82,33 @@ impl SharedUseCache {
         format!("{}:{}", self.epoch, self.generations.get(key).copied().unwrap_or(0))
     }
 
+    fn revalidate_tag(&mut self, tag: String) {
+        if self.tag_revalidated_at.len() >= MAX_REVALIDATED_TAGS {
+            self.tag_revalidated_at.clear();
+            self.forgotten_tags_revalidated_at = self.revalidations;
+        }
+        self.revalidations += 1;
+        self.tag_revalidated_at.insert(tag, self.revalidations);
+    }
+
+    fn revalidate_every_tag(&mut self) {
+        self.revalidations += 1;
+        self.tag_revalidated_at.clear();
+        self.forgotten_tags_revalidated_at = self.revalidations;
+    }
+
+    fn revalidated_at(&self, tag: &str) -> u64 {
+        self.tag_revalidated_at.get(tag).copied().unwrap_or(self.forgotten_tags_revalidated_at)
+    }
+
+    fn tags_unchanged_since<T: AsRef<str>>(
+        &self,
+        tags: impl IntoIterator<Item = T>,
+        revalidations: u64,
+    ) -> bool {
+        tags.into_iter().all(|tag| self.revalidated_at(tag.as_ref()) <= revalidations)
+    }
+
     fn register_tags(&mut self, key: &str, tags: Vec<String>) {
         self.forget_tags(key);
         if tags.is_empty() {
@@ -108,6 +145,29 @@ impl SharedUseCache {
 }
 
 static STORE: LazyLock<Mutex<SharedUseCache>> = LazyLock::new(|| Mutex::new(SharedUseCache::new()));
+static REVALIDATIONS: AtomicU64 = AtomicU64::new(0);
+
+fn record_revalidations(record: impl FnOnce(&mut SharedUseCache)) {
+    let mut store = STORE.lock();
+    record(&mut store);
+    REVALIDATIONS.store(store.revalidations, Ordering::SeqCst);
+}
+
+pub(crate) fn revalidations() -> u64 {
+    REVALIDATIONS.load(Ordering::SeqCst)
+}
+
+pub(crate) fn revalidate_tags(tags: impl IntoIterator<Item = String>) {
+    record_revalidations(|store| tags.into_iter().for_each(|tag| store.revalidate_tag(tag)));
+}
+
+pub(crate) fn revalidate_every_tag() {
+    record_revalidations(SharedUseCache::revalidate_every_tag);
+}
+
+pub(crate) fn tags_unchanged_since(tags: &[String], since: u64) -> bool {
+    revalidations() == since || STORE.lock().tags_unchanged_since(tags, since)
+}
 
 #[op2]
 #[string]
@@ -129,6 +189,25 @@ pub fn op_use_cache_shared_delete(#[string] key: &str) {
 #[string]
 pub fn op_use_cache_generation(#[string] key: &str) -> String {
     STORE.lock().generation(key)
+}
+
+#[op2(fast)]
+#[number]
+pub fn op_use_cache_revalidations() -> u64 {
+    revalidations()
+}
+
+#[op2(fast)]
+pub fn op_use_cache_tag_revalidate(#[string] tag: String) {
+    revalidate_tags([tag]);
+}
+
+#[op2]
+pub fn op_use_cache_tags_unchanged(
+    #[serde] tags: Vec<String>,
+    #[number] revalidations: u64,
+) -> bool {
+    STORE.lock().tags_unchanged_since(tags, revalidations)
 }
 
 #[op2]
@@ -154,6 +233,9 @@ pub fn ops() -> Vec<deno_core::OpDecl> {
         op_use_cache_shared_set(),
         op_use_cache_shared_delete(),
         op_use_cache_generation(),
+        op_use_cache_revalidations(),
+        op_use_cache_tag_revalidate(),
+        op_use_cache_tags_unchanged(),
         op_use_cache_tags_register(),
         op_use_cache_tag_keys(),
         op_use_cache_active_tags(),
@@ -214,5 +296,63 @@ mod tests {
         store.delete("overflow");
         assert_eq!(store.generation("k0"), "1:0");
         assert_eq!(store.generation("overflow"), "1:1");
+    }
+
+    #[test]
+    fn a_revalidated_tag_rejects_only_values_that_started_before_it() {
+        let mut store = SharedUseCache::new();
+        let posts = ["posts"];
+        let users = ["users"];
+        let both = ["users", "posts"];
+
+        let before = store.revalidations;
+        store.revalidate_tag("posts".to_string());
+        let after = store.revalidations;
+
+        assert!(!store.tags_unchanged_since(posts, before));
+        assert!(!store.tags_unchanged_since(both, before));
+        assert!(store.tags_unchanged_since(users, before));
+        assert!(store.tags_unchanged_since([] as [&str; 0], before));
+        assert!(store.tags_unchanged_since(posts, after));
+
+        store.revalidate_tag("posts".to_string());
+        assert!(!store.tags_unchanged_since(posts, after));
+    }
+
+    #[test]
+    fn revalidating_every_tag_rejects_all_older_tagged_values() {
+        let mut store = SharedUseCache::new();
+        store.revalidate_tag("posts".to_string());
+        let before = store.revalidations;
+        store.revalidate_every_tag();
+        let after = store.revalidations;
+
+        for tag in ["posts", "never revalidated"] {
+            assert!(!store.tags_unchanged_since([tag], before));
+            assert!(store.tags_unchanged_since([tag], after));
+        }
+        assert!(store.tags_unchanged_since([] as [&str; 0], before));
+    }
+
+    #[test]
+    fn forgetting_revalidated_tags_never_makes_an_older_value_valid() {
+        let mut store = SharedUseCache::new();
+        let posts = ["posts"];
+        let never_revalidated = ["users"];
+
+        let before = store.revalidations;
+        store.revalidate_tag("posts".to_string());
+        for i in 1..MAX_REVALIDATED_TAGS {
+            store.revalidate_tag(format!("tag{i}"));
+        }
+        assert!(store.tags_unchanged_since(never_revalidated, before));
+        let full = store.revalidations;
+
+        store.revalidate_tag("overflow".to_string());
+        assert_eq!(store.tag_revalidated_at.len(), 1);
+        assert!(!store.tags_unchanged_since(posts, before));
+        assert!(!store.tags_unchanged_since(never_revalidated, before));
+        assert!(store.tags_unchanged_since(posts, full));
+        assert!(!store.tags_unchanged_since(["overflow"], full));
     }
 }

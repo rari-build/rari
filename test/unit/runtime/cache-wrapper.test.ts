@@ -184,27 +184,17 @@ describe('$$cache__', () => {
   })
 
   it('falls back to memory storage when remote ops exist but handler is not configured', async () => {
-    let redbGetCalls = 0
-    let redbSetCalls = 0
-    let redisGetCalls = 0
-    let redisSetCalls = 0
-
-    patchDenoOps({
-      [REDB_CACHE_OPS.get]: () => {
-        redbGetCalls++
-        return null
-      },
-      [REDB_CACHE_OPS.set]: () => {
-        redbSetCalls++
-      },
-      [REDIS_CACHE_OPS.get]: () => {
-        redisGetCalls++
-        return null
-      },
-      [REDIS_CACHE_OPS.set]: () => {
-        redisSetCalls++
-      },
-    })
+    const remoteCalls: string[] = []
+    patchDenoOps(
+      Object.fromEntries(
+        [...Object.values(REDB_CACHE_OPS), ...Object.values(REDIS_CACHE_OPS)].map(name => [
+          name,
+          () => {
+            remoteCalls.push(name)
+          },
+        ]),
+      ),
+    )
 
     let calls = 0
     const fn = (a: number) => {
@@ -215,10 +205,7 @@ describe('$$cache__', () => {
     await callCache('remote', 'remote-fallback-unconfigured', 1, fn, [5])
     await callCache('remote', 'remote-fallback-unconfigured', 1, fn, [5])
     expect(calls).toBe(1)
-    expect(redbGetCalls).toBe(0)
-    expect(redbSetCalls).toBe(0)
-    expect(redisGetCalls).toBe(0)
-    expect(redisSetCalls).toBe(0)
+    expect(remoteCalls).toEqual([])
   })
 
   it('includes bound closure values in cache keys', async () => {

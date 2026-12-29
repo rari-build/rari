@@ -10,8 +10,11 @@ export interface MockBackend {
 }
 
 export interface BackendOpNames {
-  readonly get: string
-  readonly set: string
+  readonly read: string
+  readonly write: string
+  readonly delete: string
+  readonly version: string
+  readonly revalidateTag: string
 }
 
 let savedDeno: unknown
@@ -32,10 +35,16 @@ export function patchDenoBackend(
   options?: Readonly<{ remoteHandler?: 'redis' | 'redb' | 'test' }>,
 ): void {
   const ops: DenoLike['core']['ops'] = {
-    [opNames.get]: (key: string) => backend.read(key),
-    [opNames.set]: (key: string, value: string, ttlMs: number) => {
+    [opNames.read]: (key: string) => {
+      const value = backend.read(key)
+      return { version: '0', hit: value === null ? null : { value, tags: [] } }
+    },
+    [opNames.write]: (key: string, value: string, ttlMs: number) => {
       backend.write(key, value, ttlMs)
     },
+    [opNames.delete]: () => {},
+    [opNames.version]: () => '0',
+    [opNames.revalidateTag]: () => {},
   }
   if (options?.remoteHandler) ops.op_use_cache_remote_handler = () => options.remoteHandler
   patchDeno(ops)
