@@ -8,7 +8,6 @@ import {
   updateTag,
 } from '@rari/use-cache/runtime/cache-wrapper'
 import { resetUseCacheTagRegistryForTests } from '@rari/use-cache/runtime/invalidation/cache-tag-registry'
-import { resetPrivateStorageForTests } from '@rari/use-cache/runtime/storage/registry'
 import { resetTestStorageBackend } from '@rari/use-cache/runtime/storage/test'
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test'
 import { isThenable } from '../../helpers/is-thenable'
@@ -29,24 +28,10 @@ async function callCache<Args extends unknown[]>(
   }
 }
 
-function setDenoCookie(value: string): void {
-  const deno: unknown = Reflect.get(globalThis, 'Deno')
-  if (typeof deno !== 'object' || deno === null || !('core' in deno)) return
-
-  const core: unknown = deno.core
-  if (typeof core !== 'object' || core === null || !('ops' in core)) return
-
-  const ops: unknown = core.ops
-  if (typeof ops !== 'object' || ops === null) return
-
-  Reflect.set(ops, 'op_get_cookies', () => value)
-}
-
 describe('cache API', () => {
   beforeEach(() => {
     setUseCacheBuildId('cache-api-test')
     resetUseCacheTagRegistryForTests()
-    resetPrivateStorageForTests()
   })
 
   afterEach(() => {
@@ -54,7 +39,6 @@ describe('cache API', () => {
     resetUseCacheBuildIdForTests()
     setUseCacheBuildId('development')
     resetUseCacheTagRegistryForTests()
-    resetPrivateStorageForTests()
     Reflect.deleteProperty(globalThis, 'Deno')
   })
 
@@ -99,36 +83,6 @@ describe('cache API', () => {
     await callCache('default', 'cache-life-hours', 0, fn, [])
     await callCache('default', 'cache-life-hours', 0, fn, [])
     expect(calls).toBe(1)
-  })
-
-  it('private cache partitions entries by cookie header', async () => {
-    let calls = 0
-    const fn = () => {
-      calls++
-      return 'private-value'
-    }
-
-    const target = globalThis
-
-    Reflect.set(target, 'Deno', {
-      core: {
-        ops: {
-          op_get_cookies: () => 'session=a',
-        },
-      },
-    })
-
-    await callCache('private', 'private-partition', 0, fn, [])
-    setDenoCookie('session=b')
-    await callCache('private', 'private-partition', 0, fn, [])
-    expect(calls).toBe(2)
-
-    setDenoCookie('session=a')
-    const cached = await callCache('private', 'private-partition', 0, fn, [])
-    expect(cached).toBe('private-value')
-    expect(calls).toBe(2)
-
-    Reflect.deleteProperty(target, 'Deno')
   })
 
   it('records each revalidation on the current request', async () => {

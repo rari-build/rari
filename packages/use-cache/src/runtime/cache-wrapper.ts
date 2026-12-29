@@ -24,7 +24,6 @@ import { encodeCacheKeyParts } from './encoding/rsc-encoding'
 import { registerUseCacheRuntimeGlobals } from './globals/use-cache-runtime-globals'
 import { nullCacheStorage } from './storage/null'
 import { getStorage } from './storage/registry'
-import { getPrivateCachePartitionKey } from './storage/remote-ops'
 import { setTestStorageBackend } from './storage/test'
 import { buildCacheKeyArgs } from './utils/cache-key-args'
 import { deterministicStringify } from './utils/deterministic-stringify'
@@ -51,7 +50,17 @@ interface PendingCall {
   readonly version: Promise<string | undefined>
 }
 
-const pending = new Map<string, PendingCall>()
+const pendingByStorage = new WeakMap<CacheStorage, Map<string, PendingCall>>()
+
+function pendingCalls(storage: CacheStorage): Map<string, PendingCall> {
+  let calls = pendingByStorage.get(storage)
+  if (!calls) {
+    calls = new Map()
+    pendingByStorage.set(storage, calls)
+  }
+  return calls
+}
+
 const keyComputeInflight = new Map<string, Promise<string>>()
 
 async function cacheKey(
@@ -60,10 +69,7 @@ async function cacheKey(
   id: string,
   args: readonly unknown[],
 ): Promise<string> {
-  const parts: unknown[] = [buildId, kind, id, args]
-  if (kind === 'private') parts.push(getPrivateCachePartitionKey())
-
-  const serialized = await encodeCacheKeyParts(parts)
+  const serialized = await encodeCacheKeyParts([buildId, kind, id, args])
   return createHash('sha256').update(serialized, 'utf8').digest('hex')
 }
 
@@ -91,13 +97,14 @@ async function startedAtVersion(call: PendingCall, storage: CacheStorage): Promi
 }
 
 async function readOrCompute<Args extends unknown[]>(
+  kind: string,
   storage: CacheStorage,
   key: string,
   reading: ReturnType<CacheStorage['readForWrite']>,
   fn: CacheableFunction<Args>,
   args: Args,
 ): Promise<CachedResult> {
-  return runWithCacheContext(async () => {
+  return runWithCacheContext(kind, async () => {
     const { entry, writeToken } = await reading
     if (entry !== null) return { value: entry.value, tags: entry.tags ?? [] }
 
@@ -109,11 +116,13 @@ async function readOrCompute<Args extends unknown[]>(
 }
 
 async function joinOrStart<Args extends unknown[]>(
+  kind: string,
   storage: CacheStorage,
   key: string,
   fn: CacheableFunction<Args>,
   args: Args,
 ): Promise<CachedResult> {
+  const pending = pendingCalls(storage)
   let inflight = pending.get(key)
   while (inflight) {
     if (await startedAtVersion(inflight, storage)) return inflight.promise
@@ -124,7 +133,7 @@ async function joinOrStart<Args extends unknown[]>(
 
   const reading = storage.readForWrite(key)
   const call: PendingCall = {
-    promise: readOrCompute(storage, key, reading, fn, args).finally(() => {
+    promise: readOrCompute(kind, storage, key, reading, fn, args).finally(() => {
       if (pending.get(key) === call) pending.delete(key)
     }),
     version: reading.then(
@@ -146,14 +155,14 @@ export function $$cache__<Args extends unknown[]>(
   const buildId = getUseCacheBuildId()
   const keyArgs = buildCacheKeyArgs(args, argCount)
   const caller = currentCacheContext()
+  if (kind === 'private') markUseCacheDynamicContext()
 
   const promise = getCacheKeyPromise(buildId, kind, id, keyArgs).then(async key => {
-    const dynamic = isUseCacheDynamicContext()
-    const uncached = dynamic && (kind === 'default' || kind === 'remote')
+    const uncached = kind !== 'private' && isUseCacheDynamicContext()
     const storage = uncached ? nullCacheStorage : getStorage(kind)
-    const { value, tags } = dynamic
-      ? await readOrCompute(storage, key, storage.readForWrite(key), fn, args)
-      : await joinOrStart(storage, key, fn, args)
+    const { value, tags } = uncached
+      ? await readOrCompute(kind, storage, key, storage.readForWrite(key), fn, args)
+      : await joinOrStart(kind, storage, key, fn, args)
     passTagsToCaller(caller, tags)
     return value
   })

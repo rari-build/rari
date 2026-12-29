@@ -113,16 +113,6 @@ describe('shared use cache storage', () => {
     expect(getActiveUseCacheTags()).toEqual([])
   })
 
-  it('invalidates a private partition this worker never opened', async () => {
-    const aliceOnWorkerA = new SharedMemoryCacheStorage('private:alice:')
-    const memoryOnWorkerB = new SharedMemoryCacheStorage()
-
-    await aliceOnWorkerA.write('k', 'stale', { ttlMs: 60_000, tags: ['posts'] })
-    await invalidateUseCacheTag('posts', async key => memoryOnWorkerB.delete(key))
-
-    expect(await aliceOnWorkerA.read('k')).toBeNull()
-  })
-
   it('serves the latest write when a key moves between shared and local', async () => {
     const worker = new SharedMemoryCacheStorage()
     const date = new Date(0)
@@ -175,16 +165,6 @@ describe('shared use cache storage', () => {
     await worker.write('k', 'computed before', { ttlMs: 60_000, writeToken: before.writeToken })
 
     expect(await worker.read('k')).toEqual({ value: 'computed after' })
-  })
-
-  it('keeps private partitions apart', async () => {
-    const alice = new SharedMemoryCacheStorage('private:alice:')
-    const bob = new SharedMemoryCacheStorage('private:bob:')
-
-    await alice.write('k', 'alice data', { ttlMs: 60_000 })
-
-    expect(await alice.read('k')).toEqual({ value: 'alice data' })
-    expect(await bob.read('k')).toBeNull()
   })
 })
 

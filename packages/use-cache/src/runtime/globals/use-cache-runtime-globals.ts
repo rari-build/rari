@@ -1,4 +1,5 @@
 import { markUseCacheDynamicContext } from '@/runtime/cache-dynamic-context'
+import { assertRequestDataAllowed } from '@/runtime/context/cache-context'
 import { invalidateUseCacheByTag } from '@/runtime/invalidation/cache-invalidation'
 import { getActiveUseCacheTags } from '@/runtime/invalidation/cache-tag-registry'
 import { getRariGlobal, setRariGlobalRootProperty } from '@/runtime/shared/rari-global'
@@ -14,4 +15,5 @@ export function registerUseCacheRuntimeGlobals(): void {
     if (input.path != null && input.path !== '') await invalidateUseCacheByTag(input.path)
   }
   target.markUseCacheDynamic = markUseCacheDynamicContext
+  target.assertRequestDataAllowed = assertRequestDataAllowed
 }

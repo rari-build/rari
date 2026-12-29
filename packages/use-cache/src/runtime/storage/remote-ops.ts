@@ -1,7 +1,6 @@
 import type { CacheReadForWrite, CacheStorage, CacheStorageEntry, CacheWriteOptions } from './types'
 import { registerUseCacheEntryTags } from '@/runtime/invalidation/cache-tag-registry'
 import { getDenoCoreOp } from '@/runtime/shared/deno-ops'
-import { getRariGlobal } from '@/runtime/shared/rari-global'
 import { toEntry } from './types'
 
 export interface RemoteCacheOps {
@@ -121,18 +120,4 @@ export function getConfiguredRemoteHandler(): RemoteCacheHandler | undefined {
   if (handler === 'redis' || handler === 'redb' || handler === 'test') return handler
 
   return undefined
-}
-
-export function getPrivateCachePartitionKey(): string {
-  const privateKey = getRariGlobal().useCachePrivateKey
-  if (privateKey != null && privateKey !== '') return privateKey
-
-  const cookiesOp = getDenoCoreOp('op_get_cookies')
-  if (typeof cookiesOp === 'function') {
-    const requestId = getRariGlobal().currentRequestId?.() ?? ''
-    const raw = cookiesOp(requestId)
-    if (typeof raw === 'string' && raw.length > 0) return raw
-  }
-
-  return 'anonymous'
 }

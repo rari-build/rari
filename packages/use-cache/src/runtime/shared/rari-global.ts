@@ -6,10 +6,11 @@ export interface InvalidateUseCacheInput {
 export interface RariGlobalSlice {
   useCacheDynamicDepth?: number
   useCacheBuildId?: string
-  useCachePrivateKey?: string
   pageCacheTags?: Set<string>
   invalidateUseCache?: (input: InvalidateUseCacheInput) => Promise<void>
   markUseCacheDynamic?: () => void
+  assertRequestDataAllowed?: (api: string) => void
+  requestStorage?: { readonly getStore: () => object | undefined }
   currentRequestId?: () => string
 }
 
