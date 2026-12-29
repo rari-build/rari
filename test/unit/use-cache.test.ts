@@ -184,17 +184,24 @@ async function fetchUser(name) {
       expect(result.code).toContain('$$RSC_SERVER_CACHE_1_fetchUser')
     })
 
-    it('does not transform non-async functions with use cache', () => {
-      const src = `
-function add(a, b) {
-  "use cache";
-  return a + b;
-}
-`
-      const result = addon.transformUseCache(src, defaultOpts)
+    it.each([
+      ['a declaration', 'function add(a) {\n  "use cache";\n  return a\n}', 'add'],
+      ['an arrow', 'const add = a => {\n  "use cache";\n  return a\n}', 'add'],
+      ['a nested function', 'async function f() { function add() { "use cache" } }', 'add'],
+      ['a file-level export', '"use cache"; export function add() {}', 'add'],
+      ['a file-level default export', '"use cache"; export default function Page() {}', 'Page'],
+      ['a file-level exported arrow', '"use cache"; export const add = () => 1', 'add'],
+    ])('rejects %s that is not async', (_shape, src, name) => {
+      expect(() => addon.transformUseCache(src, defaultOpts)).toThrow(
+        `\`${name}\` on line 1 isn't async`,
+      )
+    })
 
-      expect(result.code).not.toContain('$$reactCache__')
-      expect(result.code).not.toContain('$$cache__')
+    it('allows helpers and values that are not async in a file-level use cache module', () => {
+      const src =
+        '"use cache"; const helper = () => 1; export const size = 1; export async function f() { return helper() }'
+
+      expect(addon.transformUseCache(src, defaultOpts).code).toContain('$$cache__')
     })
 
     it('strips directive from inner function body but preserves other strings', () => {

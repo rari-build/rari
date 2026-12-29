@@ -400,7 +400,10 @@ mod tests {
             "const shared = 1;\nasync function Page({ user }) {\n  async function load(id = user) { 'use cache'; return [shared, user, id] }\n  return load()\n}",
         );
         assert!(code.contains("$$cache__(\"default\""), "{code}");
-        assert!(code.contains(", shared], [user], ...$$cacheArgs]"), "{code}");
+        assert!(
+            code.contains(", shared], ...$$cacheArgs], { name: \"load\", values: { user } }"),
+            "{code}"
+        );
         assert!(!code.contains("'use cache'"), "{code}");
         assert_eq!(code.lines().count(), 5, "{code}");
     }
@@ -410,7 +413,7 @@ mod tests {
         let code = transformed(
             "async function Page(user) {\n const label = x => user + x;\n const load = async id => { 'use cache'; return label(id) };\n return load(1) }",
         );
-        assert!(code.contains("], [user], ...$$cacheArgs]"), "{code}");
+        assert!(code.contains("values: { user }"), "{code}");
     }
 
     #[test]
@@ -418,7 +421,7 @@ mod tests {
         let code = transformed(
             "async function Page(user) {\n const label = () => user;\n { const user = 'other'; const load = async () => { 'use cache'; return label() }; return load() } }",
         );
-        assert!(code.contains("], [label], ...$$cacheArgs]"), "{code}");
+        assert!(code.contains("values: { label }"), "{code}");
     }
 
     #[test]

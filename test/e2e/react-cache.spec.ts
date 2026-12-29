@@ -20,4 +20,18 @@ test.describe('React.cache', () => {
     }
     expect(new Set(pages.map(html => testId(html, 'before'))).size).toBe(pages.length)
   })
+
+  test('shares values between the root layout and the page of one request only', async ({
+    request,
+  }) => {
+    const visitors = Array.from({ length: 12 }, (_, i) => `visitor-${i}`)
+    const traces = await Promise.all(
+      visitors.map(async visitor => {
+        const response = await request.get('/react-cache', { headers: { 'x-visitor': visitor } })
+        return testId(await response.text(), 'trace')
+      }),
+    )
+
+    expect(traces).toEqual(visitors.map(visitor => `root-layout,${visitor}`))
+  })
 })

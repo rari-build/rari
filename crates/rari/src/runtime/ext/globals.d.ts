@@ -180,6 +180,8 @@ interface GlobalThis {
     }
     currentRequestId?: () => string
     runInRequest?: (requestId: string, run: () => unknown) => unknown
+    startRenderCache?: () => void
+    renderCache?: () => Map<unknown, unknown> | undefined
     renderStreamingDocument?: (
       options: Readonly<{
         readonly capturedElement: unknown

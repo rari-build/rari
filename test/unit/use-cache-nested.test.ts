@@ -26,7 +26,7 @@ const found = addonPath()
 interface CacheCall {
   readonly id: string
   readonly module: readonly unknown[]
-  readonly local: readonly unknown[]
+  readonly local: Readonly<Record<string, unknown>>
   readonly args: readonly unknown[]
 }
 
@@ -52,11 +52,12 @@ async function run(source: string): Promise<{ value: unknown; calls: CacheCall[]
     id: string,
     _count: number,
     fn: (...args: readonly unknown[]) => unknown,
-    all: readonly [readonly unknown[], readonly unknown[], ...unknown[]],
+    all: readonly [readonly unknown[], ...unknown[]],
+    locals: Readonly<{ name: string; values: Readonly<Record<string, unknown>> }>,
   ): never {
-    const [[boundId, ...module], local, ...args] = all
+    const [[boundId, ...module], ...args] = all
     expect(boundId).toBe(id)
-    calls.push({ id, module, local, args })
+    calls.push({ id, module, local: locals.values, args })
     // oxlint-disable-next-line typescript/only-throw-error the runtime suspends by throwing a promise
     throw Promise.resolve(fn(...all))
   }
@@ -76,7 +77,7 @@ describe.skipIf(found == null)('nested use cache functions', () => {
       }
     `)
     expect(value).toEqual(['ada', 'ada', []])
-    expect(calls).toMatchObject([{ module: [], local: ['ada'], args: [] }])
+    expect(calls).toMatchObject([{ module: [], local: { user: 'ada' }, args: [] }])
   })
 
   it('caches arrows, methods and function expressions', async () => {
@@ -91,7 +92,13 @@ describe.skipIf(found == null)('nested use cache functions', () => {
       }
     `)
     expect(value).toEqual([2, 3, 4, 5, 6])
-    expect(calls.map(call => call.local)).toEqual([[1], [1], [1], [1], [1]])
+    expect(calls.map(call => call.local)).toEqual([
+      { n: 1 },
+      { n: 1 },
+      { n: 1 },
+      { n: 1 },
+      { n: 1 },
+    ])
     expect(new Set(calls.map(call => call.id)).size).toBe(5)
   })
 
@@ -119,8 +126,8 @@ describe.skipIf(found == null)('nested use cache functions', () => {
     `)
     expect(value).toBe('ada!')
     expect(calls.map(call => [call.local, call.args])).toEqual([
-      [[], ['ada']],
-      [['ada'], ['!']],
+      [{}, ['ada']],
+      [{ user: 'ada' }, ['!']],
     ])
   })
 
@@ -132,7 +139,7 @@ describe.skipIf(found == null)('nested use cache functions', () => {
         return load()
       }
     `)
-    expect(calls[0].local).toEqual(['ready'])
+    expect(calls[0].local).toEqual({ later: 'ready' })
   })
 
   it('keys a local helper by the values it reads', async () => {
@@ -146,7 +153,7 @@ describe.skipIf(found == null)('nested use cache functions', () => {
       }
     `)
     expect(value).toBe('hi ada')
-    expect(calls[0].local).toEqual(['ada'])
+    expect(calls[0].local).toEqual({ user: 'ada' })
   })
 
   it('keeps a helper it cannot expand in the key', async () => {
@@ -158,6 +165,6 @@ describe.skipIf(found == null)('nested use cache functions', () => {
         return load()
       }
     `)
-    expect(calls[0].local).toEqual([expect.any(Function)])
+    expect(calls[0].local.label).toBeTypeOf('function')
   })
 })
