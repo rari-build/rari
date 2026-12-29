@@ -325,6 +325,9 @@ mod tests {
         utils::path_to_file_url,
     };
 
+    const TLS_KEY: &str = include_str!("../../tests/fixtures/tls/key.pem");
+    const TLS_CERT: &str = include_str!("../../tests/fixtures/tls/cert.pem");
+
     async fn observe_file_write(api: &str, file: &str, watch_and_wait: &str) -> serde_json::Value {
         let dir = env::temp_dir().join(format!("rari-watch-{api}-{}", Uuid::new_v4()));
         fs::create_dir_all(dir.join(file).parent().expect("file has a parent"))
@@ -926,83 +929,164 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_socket_read_never_lands_in_a_released_buffer() {
-        for (options, release) in
-            [("undefined", "store.transfer(0)"), ("{ maxByteLength: SIZE }", "store.resize(0)")]
-        {
-            let script = r#"(async () => {
-                const net = await import("node:net");
-                const SIZE = 1024 * 1024;
-                const server = net.createServer((peer) => {
-                    peer.on("error", () => {});
-                    peer.once("data", () => peer.end(new Uint8Array(SIZE).fill(0x41)));
-                });
-                await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-                const store = new ArrayBuffer(SIZE, OPTIONS);
-                let bytes = 0;
-                const socket = net.connect({
-                    port: server.address().port,
-                    host: "127.0.0.1",
-                    onread: {
-                        buffer: new Uint8Array(store),
-                        callback: (length) => {
-                            bytes += length;
-                            return true;
-                        },
+    async fn read_after_release(transport: &str, create_store: &str, release: &str) -> Value {
+        let script = r#"(async () => {
+            const net = await import("node:net");
+            const tls = await import("node:tls");
+            const SIZE = 1024 * 1024;
+            const SENT = 0x41;
+            const UNTOUCHED = 0x42;
+            const isTls = TRANSPORT === "tls";
+            const reply = (peer) => {
+                peer.on("error", () => {});
+                peer.once("data", () => peer.end(new Uint8Array(SIZE).fill(SENT)));
+            };
+            const server = isTls
+                ? tls.createServer({ key: TLS_KEY, cert: TLS_CERT }, reply)
+                : net.createServer(reply);
+            await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+            const store = CREATE_STORE;
+            const received = { bytes: 0, unreadable: 0 };
+            const socket = (isTls ? tls : net).connect({
+                port: server.address().port,
+                host: "127.0.0.1",
+                rejectUnauthorized: false,
+                onread: {
+                    buffer: new Uint8Array(store),
+                    callback: (length, buffer) => {
+                        received.bytes += length;
+                        for (let i = 0; i < length; i++)
+                            if (buffer[i] !== SENT) received.unreadable++;
+                        return true;
                     },
-                });
-                const errors = [];
-                socket.on("error", (e) => errors.push(e.code ?? e.message));
-                await new Promise((resolve) => socket.once("connect", resolve));
-                RELEASE;
-                const reused = Array.from({ length: 16 }, () => new Uint8Array(SIZE).fill(0x42));
-                socket.write("go");
-                await new Promise((resolve) => socket.once("close", resolve));
-                server.close();
-                const overwritten = reused.some((bytes) => bytes.some((byte) => byte !== 0x42));
-                return { bytes, errors, overwritten };
-            })()"#
-                .cow_replace("OPTIONS", options)
-                .cow_replace("RELEASE", release)
-                .into_owned();
-            let result = JsExecutionRuntime::with_pool_size(None, 1)
-                .execute_script("socket_onread".into(), script)
-                .await
-                .expect("socket script should run");
-            assert_eq!(
-                result,
-                serde_json::json!({ "bytes": 1024 * 1024, "errors": [], "overwritten": false }),
-                "{release}"
-            );
+                },
+            });
+            const errors = [];
+            socket.on("error", (e) => errors.push(e.code ?? e.message));
+            await new Promise((resolve) => socket.once(isTls ? "secureConnect" : "connect", resolve));
+            const newOwner = RELEASE;
+            const others = Array.from({ length: 16 }, () => new Uint8Array(SIZE));
+            if (newOwner) others.push(new Uint8Array(newOwner));
+            for (const other of others) other.fill(UNTOUCHED);
+            socket.write("go");
+            await new Promise((resolve) => socket.once("close", resolve));
+            server.close();
+            const overwritten = others.some((other) => other.some((byte) => byte !== UNTOUCHED));
+            return { ...received, errors, overwritten };
+        })()"#
+            .cow_replace("TRANSPORT", &format!("{transport:?}"))
+            .cow_replace("TLS_KEY", &format!("{TLS_KEY:?}"))
+            .cow_replace("TLS_CERT", &format!("{TLS_CERT:?}"))
+            .cow_replace("CREATE_STORE", create_store)
+            .cow_replace("RELEASE", release)
+            .into_owned();
+        JsExecutionRuntime::with_pool_size(None, 1)
+            .execute_script("socket_onread".into(), script)
+            .await
+            .expect("socket script should run")
+    }
+
+    #[tokio::test]
+    async fn a_socket_read_fills_every_kind_of_usable_buffer() {
+        for transport in ["net", "tls"] {
+            for (create_store, release) in [
+                ("new ArrayBuffer(SIZE)", "undefined"),
+                ("new SharedArrayBuffer(SIZE)", "undefined"),
+                ("new ArrayBuffer(SIZE, { maxByteLength: SIZE })", "store.resize(1000)"),
+            ] {
+                assert_eq!(
+                    read_after_release(transport, create_store, release).await,
+                    serde_json::json!({
+                        "bytes": 1024 * 1024, "unreadable": 0, "errors": [], "overwritten": false,
+                    }),
+                    "{transport} {create_store} {release}"
+                );
+            }
         }
     }
 
     #[tokio::test]
+    async fn a_socket_read_into_a_released_buffer_fails_with_enobufs() {
+        for transport in ["net", "tls"] {
+            for (create_store, release) in [
+                ("new ArrayBuffer(SIZE)", "store.transfer(0)"),
+                ("new ArrayBuffer(SIZE)", "store.transfer()"),
+                ("new ArrayBuffer(SIZE, { maxByteLength: SIZE })", "store.resize(0)"),
+            ] {
+                assert_eq!(
+                    read_after_release(transport, create_store, release).await,
+                    serde_json::json!({
+                        "bytes": 0, "unreadable": 0, "errors": ["ENOBUFS"], "overwritten": false,
+                    }),
+                    "{transport} {create_store} {release}"
+                );
+            }
+        }
+    }
+
+    async fn parser_calls_when_removed_in(callback: &str, request: &str) -> Value {
+        let script = r#"(async () => {
+            const { HTTPParser } = await import("node:_http_common");
+            const calls = [];
+            const parser = new HTTPParser();
+            parser.initialize(HTTPParser.REQUEST, {});
+            for (const name of ["kOnHeaders", "kOnHeadersComplete", "kOnBody", "kOnMessageComplete"])
+                parser[HTTPParser[name] | 0] = () => {
+                    calls.push(name);
+                    if (name === REMOVED_IN) parser.remove();
+                };
+            parser.execute(Buffer.from(REQUEST_TEXT));
+            return calls;
+        })()"#
+            .cow_replace("REMOVED_IN", &format!("{callback:?}"))
+            .cow_replace("REQUEST_TEXT", &format!("{request:?}"))
+            .into_owned();
+        JsExecutionRuntime::with_pool_size(None, 1)
+            .execute_script("http_parser_removed".into(), script)
+            .await
+            .expect("parser script should run")
+    }
+
+    #[tokio::test]
     async fn a_removed_http_parser_stops_calling_back() {
-        let result = JsExecutionRuntime::with_pool_size(None, 1)
-            .execute_script(
-                "http_parser_removed".into(),
-                r#"(async () => {
-                    const { HTTPParser } = await import("node:_http_common");
-                    const calls = [];
-                    const parser = new HTTPParser();
-                    parser.initialize(HTTPParser.REQUEST, {});
-                    parser[HTTPParser.kOnHeadersComplete | 0] = () => {
-                        calls.push("headers");
-                        parser.remove();
-                    };
-                    parser[HTTPParser.kOnBody | 0] = () => calls.push("body");
-                    parser[HTTPParser.kOnMessageComplete | 0] = () => calls.push("complete");
-                    const request = "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\nhi";
-                    parser.execute(Buffer.from(request));
-                    return calls;
-                })()"#
-                    .into(),
-            )
+        let request = "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\nhi";
+        assert_eq!(
+            parser_calls_when_removed_in("kOnHeadersComplete", request).await,
+            serde_json::json!(["kOnHeadersComplete"])
+        );
+    }
+
+    #[tokio::test]
+    async fn an_http_parser_removed_while_flushing_trailers_stops_calling_back() {
+        let request = "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n\
+                       2\r\nhi\r\n0\r\nX-Trailer: a\r\n\r\n";
+        assert_eq!(
+            parser_calls_when_removed_in("kOnHeaders", request).await,
+            serde_json::json!(["kOnHeadersComplete", "kOnBody", "kOnHeaders"])
+        );
+    }
+
+    #[tokio::test]
+    async fn an_http_parser_removed_while_flushing_headers_stops_calling_back() {
+        let script = r#"(async () => {
+            const { HTTPParser } = await import("node:_http_common");
+            const parser = new HTTPParser();
+            parser.initialize(HTTPParser.REQUEST, {});
+            const calls = [];
+            parser[HTTPParser.kOnHeaders | 0] = () => {
+                calls.push("kOnHeaders");
+                if (calls.length === 2) parser.remove();
+            };
+            parser[HTTPParser.kOnHeadersComplete | 0] = () => calls.push("kOnHeadersComplete");
+            const headers = Array.from({ length: 33 }, (_, i) => `X-${i}: a\r\n`).join("");
+            parser.execute(Buffer.from(`GET / HTTP/1.1\r\n${headers}\r\n`));
+            return calls;
+        })()"#;
+        let calls = JsExecutionRuntime::with_pool_size(None, 1)
+            .execute_script("http_parser_flush".into(), script.into())
             .await
             .expect("parser script should run");
-        assert_eq!(result, serde_json::json!(["headers"]));
+        assert_eq!(calls, serde_json::json!(["kOnHeaders", "kOnHeaders"]));
     }
 
     #[tokio::test]

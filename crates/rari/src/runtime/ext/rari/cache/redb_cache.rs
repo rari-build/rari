@@ -23,6 +23,7 @@ use crate::{runtime::ext::ExtensionTrait, server::config::Config};
 const DEFAULT_TTL_SECS: u64 = 60;
 const EXPIRY_NEVER: u64 = 0;
 const ENTRIES_TABLE: &str = "use_cache_remote_entries_v2";
+const UNSTAMPED_ENTRIES_TABLE: &str = "use_cache_remote_entries";
 const TAGS_TABLE: &str = "use_cache_revalidated_tags";
 const COUNTERS_TABLE: &str = "use_cache_revalidation_counters";
 const REVALIDATIONS: &str = "revalidations";
@@ -34,6 +35,8 @@ fn test_redb_path() -> PathBuf {
 
 const TABLE_DEFINITION: redb::TableDefinition<&str, &[u8]> =
     redb::TableDefinition::new(ENTRIES_TABLE);
+const UNSTAMPED_ENTRIES: redb::TableDefinition<&str, &[u8]> =
+    redb::TableDefinition::new(UNSTAMPED_ENTRIES_TABLE);
 const TAGS: redb::TableDefinition<&str, u64> = redb::TableDefinition::new(TAGS_TABLE);
 const COUNTERS: redb::TableDefinition<&str, u64> = redb::TableDefinition::new(COUNTERS_TABLE);
 
@@ -121,6 +124,7 @@ fn shared_database(path: &Path) -> Result<Arc<redb::Database>, RedbCacheError> {
 fn open_database(path: &Path) -> Result<Arc<redb::Database>, RedbCacheError> {
     let db = redb::Database::create(path)?;
     let tx = db.begin_write()?;
+    tx.delete_table(UNSTAMPED_ENTRIES)?;
     tx.open_table(TABLE_DEFINITION)?;
     tx.open_table(TAGS)?;
     tx.open_table(COUNTERS)?;
@@ -582,6 +586,27 @@ mod tests {
         overtaken.join().expect("overtaken write");
 
         assert_eq!(stored(&db, "k").as_deref(), Some("newer"));
+    }
+
+    #[test]
+    fn opening_an_upgraded_database_drops_the_old_entries_table() {
+        let path = test_db_path("old-table");
+        let _ = fs::remove_file(&path);
+        let db = redb::Database::create(&path).expect("create old db");
+        let tx = db.begin_write().expect("begin");
+        tx.open_table(UNSTAMPED_ENTRIES)
+            .expect("open")
+            .insert("k", b"old".as_slice())
+            .expect("insert");
+        tx.commit().expect("commit");
+        drop(db);
+
+        let db = open_database(&path).expect("upgrade");
+        let tx = db.begin_read().expect("begin");
+        assert!(matches!(
+            tx.open_table(UNSTAMPED_ENTRIES),
+            Err(redb::TableError::TableDoesNotExist(_))
+        ));
     }
 
     #[test]

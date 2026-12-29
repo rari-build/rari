@@ -68,11 +68,12 @@ pub(crate) struct StreamHandleData {
 ///
 /// We deliberately do not cache a raw pointer or length: a user-resizable
 /// `ArrayBuffer` can be shrunk by JS after registration, so every native
-/// access recomputes the window against the live store via [`Self::current`].
+/// access recomputes the window against the live view via [`Self::current`].
 pub(crate) struct UserBuffer {
-    /// Strong retention of the JS Uint8Array; keeps the view object alive.
-    #[expect(dead_code, reason = "retention only — keeps the view alive")]
+    /// The view JS reads from; its live length says how much JS can still see.
     pub(crate) handle: v8::Global<v8::Uint8Array>,
+    /// Isolate that owns `handle`.
+    pub(crate) isolate: v8::UnsafeRawIsolatePtr,
     /// Pins the backing store allocation even if the `ArrayBuffer` is
     /// detached/transferred away from JS.
     pub(crate) backing_store: v8::SharedRef<v8::BackingStore>,
@@ -84,38 +85,32 @@ pub(crate) struct UserBuffer {
 
 impl UserBuffer {
     /// Capture the window of a `Uint8Array` view and pin its backing store.
-    /// Returns `None` (so the caller falls back to a pooled buffer) when the
-    /// view's `ArrayBuffer` is detached or shared.
     pub(crate) fn from_view(
         scope: &mut v8::PinScope,
         buffer: v8::Local<v8::Uint8Array>,
     ) -> Option<Self> {
         let byte_length = buffer.byte_length();
         let byte_offset = buffer.byte_offset();
-        let ab = buffer.buffer(scope)?;
-        if ab.was_detached() {
-            return None;
-        }
-        let backing_store = ab.get_backing_store();
-        if backing_store.is_shared() {
-            return None;
-        }
+        let backing_store = buffer.buffer(scope)?.get_backing_store();
         Some(Self {
             handle: v8::Global::new(scope, buffer),
+            // SAFETY: the pointer is only used on this isolate's thread, while
+            // the stream that owns this slot is alive.
+            isolate: unsafe { scope.as_raw_isolate_ptr() },
             backing_store,
             byte_offset,
             len: byte_length,
         })
     }
 
-    /// The registered window, revalidated against the live backing store.
-    /// Returns `None` when nothing is writable any more (store shrunk to or
-    /// below the offset, or zero-length window). The length is clamped to the
-    /// store's current extent, so a resizable buffer shrunk by JS never yields
-    /// an out-of-bounds window.
+    /// The part of the registered window that JS can still read. Returns `None`
+    /// when that is nothing (detached, shrunk below the offset, or zero-length),
+    /// in which case the read must fail with `UV_ENOBUFS`: JS only looks at its
+    /// own view, so bytes stored anywhere else would be lost. The length is also
+    /// clamped to the store's extent, so it is never out of bounds.
     pub(crate) fn current(&self) -> Option<(*mut u8, usize)> {
         let avail = self.backing_store.byte_length().checked_sub(self.byte_offset)?;
-        let len = self.len.min(avail);
+        let len = self.len.min(avail).min(self.readable_length());
         if len == 0 {
             return None;
         }
@@ -124,6 +119,14 @@ impl UserBuffer {
         // `byte_offset + len <= byte_length()` per the checks above.
         let ptr = unsafe { data.as_ptr().cast::<u8>().add(self.byte_offset) };
         Some((ptr, len))
+    }
+
+    fn readable_length(&self) -> usize {
+        // SAFETY: streams only run callbacks on their isolate's thread, and are
+        // closed before the isolate is disposed.
+        let mut isolate = unsafe { v8::Isolate::from_raw_isolate_ptr(self.isolate) };
+        // SAFETY: `isolate` is the one `handle` was created in.
+        unsafe { self.handle.open(&mut isolate) }.byte_length()
     }
 
     /// Base address of the registered window without extent clamping, for
@@ -575,8 +578,9 @@ unsafe extern "C" fn on_uv_alloc(
         let handle_data = unsafe { handle_data_ptr.as_ref() };
         if let Ok(user_buffer) = handle_data.user_buffer.try_borrow()
             && let Some(user_buf) = user_buffer.as_ref()
-            && let Some((ptr, len)) = user_buf.current()
         {
+            // An empty buffer makes libuv report UV_ENOBUFS to the read callback.
+            let (ptr, len) = user_buf.current().unwrap_or((std::ptr::null_mut(), 0));
             // SAFETY: buf is a valid pointer provided by libuv per the uv_alloc_cb
             // contract; ptr/len were revalidated against the live backing store.
             unsafe {
