@@ -31,4 +31,29 @@ test.describe('Request data inside cached functions', () => {
       expect(message).toMatch(/cookies\(\) can.*t be used inside/)
     }
   })
+
+  test('values from cookies are cached for each session and never mixed up', async ({
+    request,
+  }) => {
+    async function visit(session: string) {
+      const response = await request.get('/use-cache-session', {
+        headers: { cookie: `session=${session}` },
+      })
+      return { session, html: await response.text() }
+    }
+
+    const sessions = Array.from({ length: 12 }, (_, i) => `session-${Date.now()}-${i}`)
+    const first = [await visit('early'), await visit('late')]
+    first.push(...(await Promise.all(sessions.map(visit))))
+    const again = await Promise.all(first.map(async ({ session }) => visit(session)))
+
+    for (const { session, html } of [...first, ...again]) {
+      expect(testId(html, 'store')).toBe(session)
+      expect(testId(html, 'component')).toBe(session)
+      expect(testId(html, 'remembered')).toMatch(/cookies\(\) can.*t be used inside/)
+      expect(testId(html, 'value')).toContain(`${session}/`)
+    }
+    for (const [i, { html }] of again.entries())
+      expect(testId(html, 'value')).toBe(testId(first[i].html, 'value'))
+  })
 })
