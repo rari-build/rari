@@ -390,14 +390,12 @@ pub struct RefTracker {
 }
 
 impl RefTracker {
-    /// Removes and returns all finalizers still owed at environment teardown:
-    /// GC-collected finalizers that never got a chance to drain, plus
-    /// finalizers for objects that were never collected.
-    pub fn take_pending(&mut self) -> Vec<PendingNapiFinalizer> {
-        self.drain_requested = false;
-        let mut all = std::mem::take(&mut self.gc_ready);
-        all.append(&mut self.pending);
-        all
+    /// Removes and returns the next finalizer owed at environment teardown: the
+    /// newest one whose object is still alive, then those whose object was
+    /// collected before they could drain. Taking one at a time lets a running
+    /// finalizer cancel or register others.
+    fn take_next_owed(&mut self) -> Option<PendingNapiFinalizer> {
+        self.pending.pop().or_else(|| self.gc_ready.pop())
     }
 
     /// Queues a GC-collected finalizer to run at the next JS-safe point,
@@ -796,19 +794,16 @@ fn drain_gc_finalizers(scope: &mut v8::PinScope, tracker: &RefCell<RefTracker>) 
 /// Runs every finalizer still owed, newest first like Node.js, for a runtime that
 /// is about to be dropped. Must run while V8 is alive, so `NapiState` cannot do it.
 pub fn finalize_all(runtime: &mut deno_core::JsRuntime) {
-    let owed = {
+    let tracker = {
         let op_state = runtime.op_state();
         let op_state = op_state.borrow();
         let Some(napi_state) = op_state.try_borrow::<NapiState>() else {
             return;
         };
-        napi_state.ref_tracker.borrow_mut().take_pending()
+        Rc::clone(&napi_state.ref_tracker)
     };
-    if owed.is_empty() {
-        return;
-    }
     deno_core::scope!(scope, runtime);
-    run_finalizers(scope, owed.into_iter().rev());
+    run_finalizers(scope, std::iter::from_fn(|| tracker.borrow_mut().take_next_owed()));
 }
 
 fn run_finalizers(
@@ -1119,7 +1114,7 @@ mod tests {
     // https://github.com/denoland/deno/issues/36499.
     //
     // A napi_wrap finalizer can be reached by two independent paths: env teardown
-    // (`finalize_all` -> `take_pending`) and the GC weak callback
+    // (`finalize_all` -> `take_next_owed`) and the GC weak callback
     // (`Reference::reset` -> `remove_ref_finalizer` -> `remove`). The tracker is
     // the single arbiter — whichever path removes the entry first runs the
     // finalizer, and the other must observe that the entry is gone and skip it.
@@ -1133,7 +1128,8 @@ mod tests {
         let id = add_entry(&mut tracker);
 
         // Teardown wins the race and drains every pending finalizer.
-        assert_eq!(tracker.take_pending().len(), 1);
+        assert!(tracker.take_next_owed().is_some());
+        assert!(tracker.take_next_owed().is_none());
 
         // A later GC weak callback tries to remove the same entry. It must report
         // `false` so `weak_callback` does not invoke the finalizer a second time.
@@ -1150,7 +1146,7 @@ mod tests {
 
         // Teardown drains afterwards and must find nothing left to run.
         assert!(
-            tracker.take_pending().is_empty(),
+            tracker.take_next_owed().is_none(),
             "entry claimed by the GC path must not be drained again at teardown"
         );
 
