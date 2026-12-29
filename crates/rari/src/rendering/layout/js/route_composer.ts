@@ -313,6 +313,7 @@
     }
 
     resetSuspenseState()
+    rari.startRenderCache?.()
 
     const timings = options.timings
     const startTotal = options.startTotal

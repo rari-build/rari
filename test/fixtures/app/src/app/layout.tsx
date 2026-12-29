@@ -1,4 +1,5 @@
 import type { LayoutProps, Metadata } from 'rari'
+import { renderTrace } from '../lib/render-trace'
 import { SiteNav } from './site-nav'
 import './globals.css'
 
@@ -7,6 +8,8 @@ const LARGE_ICON_PATHS = ['M0 0', 'M1 0', 'M2 0', 'M3 0', 'M4 0'].map(start =>
 )
 
 export default function Layout({ children }: LayoutProps) {
+  renderTrace().add('root-layout')
+
   return (
     <html lang="en">
       <head />

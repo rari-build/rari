@@ -1,6 +1,7 @@
 import type { Metadata } from 'rari'
 import { headers } from 'rari/headers'
 import React, { cache } from 'react'
+import { renderTrace } from '../../lib/render-trace'
 
 // oxlint-disable-next-line typescript/require-await async mirrors a real data loader
 const load = cache(async (key: string) => ({ key, load: crypto.randomUUID() }))
@@ -19,7 +20,8 @@ async function Child() {
 }
 
 export default async function ReactCachePage() {
-  await headers()
+  const visitor = (await headers()).get('x-visitor') ?? 'none'
+  renderTrace().add(visitor)
   const before = await load('a')
   await pause()
   const after = await load('a')
@@ -33,6 +35,7 @@ export default async function ReactCachePage() {
       <p data-testid="after">{after.load}</p>
       <p data-testid="other">{other.load}</p>
       <p data-testid="default-import">{viaDefault.load}</p>
+      <p data-testid="trace">{[...renderTrace()].join(',')}</p>
       <Child />
     </div>
   )

@@ -2,7 +2,7 @@ import type { MockBackend } from './deno-mock'
 import { $$cache__, setUseCacheBuildId } from '@rari/use-cache/runtime/cache-wrapper'
 import { REDB_CACHE_OPS } from '@rari/use-cache/runtime/storage/redb'
 import { REDIS_CACHE_OPS } from '@rari/use-cache/runtime/storage/redis'
-import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { isThenable } from '../../helpers/is-thenable'
 import { patchDenoBackend, patchDenoOps, restoreDeno } from './deno-mock'
 
@@ -355,5 +355,43 @@ describe('$$cache__', () => {
     expect(await callCache('default', 'placeholder-text', 1, fn, ['$T'])).toBe(1)
     expect(await callCache('default', 'placeholder-text', 1, fn, ['"$T"'])).toBe(2)
     expect(await callCache('default', 'placeholder-text', 1, fn, ['"$T"'])).toBe(2)
+  })
+
+  describe('captured local values', () => {
+    class Client {}
+
+    async function callNested(id: string, values: Readonly<Record<string, unknown>>) {
+      const fn = vi.fn((_bound: readonly string[]) => 'result')
+      const call = async () => {
+        try {
+          return $$cache__('default', id, 0, fn, [[id]], { name: 'load', values })
+        } catch (error) {
+          if (isThenable(error)) return error
+          throw error
+        }
+      }
+      await call()
+      await call()
+      return fn
+    }
+
+    it('are part of the key', async () => {
+      expect(await callNested('local-key', { user: 'ada' })).toHaveBeenCalledTimes(1)
+      expect(await callNested('local-key', { user: 'ada' })).not.toHaveBeenCalled()
+      expect(await callNested('local-key', { user: 'bob' })).toHaveBeenCalledTimes(1)
+    })
+
+    it('warn once, by name, when they stop a function from being cached', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const fn = await callNested('local-warning', { user: 'ada', client: new Client() })
+      const messages = warn.mock.calls.map(([message]) => String(message))
+      warn.mockRestore()
+
+      expect(fn).toHaveBeenCalledTimes(2)
+      expect(messages).toHaveLength(1)
+      expect(messages[0]).toContain('`load`')
+      expect(messages[0]).toContain('`client`')
+      expect(messages[0]).not.toContain('`user`')
+    })
   })
 })

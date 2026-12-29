@@ -24,13 +24,24 @@ export function patchReactCacheForRari(source: string): string {
   )
 }
 
+const OWN_CACHE = 'this.cache = new Map();'
+const INSTALL_DISPATCHER = 'ReactSharedInternalsServer.A = DefaultAsyncDispatcher;'
+
 // A shared 'use cache' result must not contain values remembered for the current visitor.
+// The root layout runs before the Flight render starts, so both use the render's cache.
 export function patchFlightCacheScopeForRari(source: string): string {
-  return replaceOnce(
+  const scoped = replaceOnce(
     source,
     REQUEST_CACHE,
     `var JSCompiler_inline_result = globalThis["~rari"]?.sharedReactCache?.();
-      JSCompiler_inline_result ??= resolveRequest()?.cache ?? new Map();`,
+      JSCompiler_inline_result ??= resolveRequest()?.cache ?? globalThis["~rari"]?.renderCache?.() ?? new Map();`,
     'getCacheForType in react-server-dom-webpack',
   )
+  const shared = replaceOnce(
+    scoped,
+    OWN_CACHE,
+    'this.cache = globalThis["~rari"]?.renderCache?.() ?? new Map();',
+    'the request cache in react-server-dom-webpack',
+  )
+  return `${replaceOnce(shared, INSTALL_DISPATCHER, INSTALL_DISPATCHER, 'the cache dispatcher')}\n${INSTALL_DISPATCHER}\n`
 }

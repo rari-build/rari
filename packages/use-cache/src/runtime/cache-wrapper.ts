@@ -36,6 +36,11 @@ export { connection }
 
 type CacheableFunction<Args extends unknown[]> = (...args: Args) => unknown
 
+interface LocalValues {
+  readonly name: string
+  readonly values: Readonly<Record<string, unknown>>
+}
+
 interface CachedResult {
   readonly value: unknown
   readonly tags: readonly string[]
@@ -66,18 +71,45 @@ function splitCapturedValues(
   return { captured: [id], passed: args }
 }
 
+const warnedFunctions = new Set<string>()
+
+async function warnAboutUncacheableLocals(
+  id: string,
+  { name, values }: LocalValues,
+): Promise<void> {
+  if (warnedFunctions.has(id)) return
+
+  const checked = await Promise.all(
+    Object.entries(values).map(async ([variable, value]) => {
+      const { complete } = await encodeCacheKeyParts([value])
+      return complete ? [] : [`\`${variable}\``]
+    }),
+  )
+  const variables = checked.flat()
+  if (variables.length === 0 || warnedFunctions.has(id)) return
+
+  warnedFunctions.add(id)
+  console.warn(
+    `[rari] \`${name}\` has 'use cache' but isn't being cached, because it uses ${variables.join(', ')} from the function around it and that can't be part of a cache key. Use plain values, or create it inside \`${name}\` or at the top of the file.`,
+  )
+}
+
 async function cacheKey(
   buildId: string,
   kind: string,
   id: string,
   args: readonly unknown[],
+  locals: LocalValues | undefined,
 ): Promise<string | undefined> {
   const { captured, passed } = splitCapturedValues(id, args)
   const [scope, input] = await Promise.all([
     encodeCacheKeyParts([buildId, kind, captured]),
-    encodeCacheKeyParts(passed),
+    encodeCacheKeyParts(locals ? [locals.values, ...passed] : passed),
   ])
-  if (!input.complete) return undefined
+  if (!input.complete) {
+    if (locals) await warnAboutUncacheableLocals(id, locals)
+    return undefined
+  }
 
   return createHash('sha256')
     .update(JSON.stringify([scope.text, input.text]), 'utf8')
@@ -155,12 +187,13 @@ export function $$cache__<Args extends unknown[]>(
   _argCount: number,
   fn: CacheableFunction<Args>,
   args: Args,
+  locals?: LocalValues,
 ): unknown {
   const buildId = getUseCacheBuildId()
   const caller = currentCacheContext()
   if (kind === 'private') markUseCacheDynamicContext()
 
-  const promise = cacheKey(buildId, kind, id, args).then(async key => {
+  const promise = cacheKey(buildId, kind, id, args, locals).then(async key => {
     const { value, tags } =
       key === undefined
         ? await compute(kind, fn, args)

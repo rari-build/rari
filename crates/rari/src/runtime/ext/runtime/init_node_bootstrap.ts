@@ -60,5 +60,14 @@ for (const key of REQUEST_SCOPED_KEYS) {
   })
 }
 
+rari.startRenderCache = () => {
+  const state = requestStorage.getStore()?.state
+  if (state) state.renderCache = new Map<unknown, unknown>()
+}
+rari.renderCache = () => {
+  const cache = requestStorage.getStore()?.state?.renderCache
+  return cache instanceof Map ? cache : undefined
+}
+
 rari.runInRequest = (requestId: string, run: () => unknown) =>
   requestStorage.run({ requestId, state: {} }, run)

@@ -273,7 +273,7 @@ fn display_name(
 fn is_file_level_export(semantic: &Semantic<'_>, node: &AstNode<'_>) -> bool {
     let nodes = semantic.nodes();
     match nodes.parent_kind(node.id()) {
-        AstKind::ExportDefaultDeclaration(_) => true,
+        AstKind::ExportDefaultDeclaration(_) | AstKind::ExportDeclaration(_) => true,
         AstKind::VariableDeclarator(_) => {
             let declaration = nodes.parent_id(nodes.parent_id(node.id()));
             matches!(nodes.parent_kind(declaration), AstKind::ExportDeclaration(_))
@@ -287,7 +287,7 @@ fn unsupported(source: &str, function: FunctionNode<'_>, name: &str, why: &str) 
     TransformError::Unsupported(format!("`{name}` on line {line} {why}"))
 }
 
-fn check_supported(
+fn check_cacheable(
     source: &str,
     function: FunctionNode<'_>,
     name: &str,
@@ -300,6 +300,22 @@ fn check_supported(
             "is a generator, which can't be cached. Return the finished value instead.",
         ));
     }
+    if !function.is_async() {
+        return Err(unsupported(
+            source,
+            function,
+            name,
+            "isn't async. A function that uses 'use cache' must be async.",
+        ));
+    }
+    Ok(())
+}
+
+fn check_outer_bindings(
+    source: &str,
+    function: FunctionNode<'_>,
+    name: &str,
+) -> Result<(), TransformError> {
     if let Some(binding) = function.outer_binding() {
         return Err(unsupported(
             source,
@@ -316,12 +332,13 @@ fn check_supported(
 fn wrap_in_place(
     function: FunctionNode<'_>,
     kind: &str,
+    name: &str,
     ref_id: &str,
     captures: &Captures,
 ) -> Vec<Edit> {
     let ref_id = hoist::js_string(ref_id);
     let open = format!(
-        "(...$$cacheArgs) {}{{ try {{ return $$cache__({}, {ref_id}, {}, ($$module, $$local, ...$$rest) => ({}",
+        "(...$$cacheArgs) {}{{ try {{ return $$cache__({}, {ref_id}, {}, ($$module, ...$$rest) => ({}",
         if matches!(function, FunctionNode::Arrow(_)) { "=> " } else { "" },
         hoist::js_string(kind),
         function.param_count(),
@@ -332,7 +349,8 @@ fn wrap_in_place(
         let _ = write!(module, ", {name}");
     }
     let close = format!(
-        ")(...$$rest), [[{module}], [{}], ...$$cacheArgs]); }} catch (e) {{ if (e !== null && typeof e === \"object\" && typeof e.then === \"function\") return await e; throw e; }} }}",
+        ")(...$$rest), [[{module}], ...$$cacheArgs], {{ name: {}, values: {{ {} }} }}); }} catch (e) {{ if (e !== null && typeof e === \"object\" && typeof e.then === \"function\") return await e; throw e; }} }}",
+        hoist::js_string(name),
         captures.local.join(", "),
     );
 
@@ -365,7 +383,7 @@ pub fn wrap_nested_functions(
     for node in semantic.nodes().iter() {
         let Some(function) = FunctionNode::from_kind(node.kind()) else { continue };
         let body = function.body();
-        if !function.is_async() || top_level.contains(&node.kind().span()) {
+        if body.is_none() && matches!(function, FunctionNode::Function(_)) {
             continue;
         }
         let own_kind = body
@@ -386,7 +404,11 @@ pub fn wrap_nested_functions(
         };
 
         let name = display_name(source, &semantic, node, function);
-        check_supported(source, function, &name)?;
+        check_cacheable(source, function, &name)?;
+        if top_level.contains(&function.span()) {
+            continue;
+        }
+        check_outer_bindings(source, function, &name)?;
 
         let mut collector = CaptureCollector {
             semantic: &semantic,
@@ -399,7 +421,7 @@ pub fn wrap_nested_functions(
 
         let ref_id =
             id::generate_reference_id(hash_salt, filename, &format!("{name}#{index}"), true);
-        edits.extend(wrap_in_place(function, &kind, &ref_id, &collector.captures));
+        edits.extend(wrap_in_place(function, &kind, &name, &ref_id, &collector.captures));
         index += 1;
     }
 
