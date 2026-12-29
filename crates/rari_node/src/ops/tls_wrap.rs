@@ -325,7 +325,9 @@ unsafe fn do_emit_read_through_user_buffer(
     while offset < data.len() {
         // Re-read the user buffer pointer/length each iteration so a
         // `bufGen`-driven rotation during the previous callback is honored.
-        let user_buf = unsafe { (*inner_ptr).user_buffer.as_ref().map(|ub| (ub.ptr, ub.len)) };
+        let user_buf = unsafe {
+            (*inner_ptr).user_buffer.as_ref().and_then(crate::ops::stream_wrap::UserBuffer::current)
+        };
         let Some((ptr, len)) = user_buf else {
             // User buffer was cleared mid-emit — fall back to the
             // ArrayBuffer-allocating path for the remaining bytes so they
@@ -342,8 +344,8 @@ unsafe fn do_emit_read_through_user_buffer(
         }
         let chunk_len = std::cmp::min(data.len() - offset, len);
         // SAFETY: `ptr` references at least `len >= chunk_len` writable
-        // bytes (the registered user buffer's backing store, held alive by
-        // its retained `Global<Uint8Array>`). `data[offset..offset+chunk_len]`
+        // bytes (the registered user buffer's backing store, pinned by its
+        // retained `SharedRef<BackingStore>` and revalidated by `current()`). `data[offset..offset+chunk_len]`
         // is in-bounds. Source and destination are distinct allocations.
         unsafe {
             std::ptr::copy_nonoverlapping(
