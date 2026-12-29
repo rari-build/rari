@@ -25,6 +25,9 @@ const SHARED_OPS = {
   registerTags: 'op_use_cache_tags_register',
   tagKeys: 'op_use_cache_tag_keys',
   activeTags: 'op_use_cache_active_tags',
+  revalidations: 'op_use_cache_revalidations',
+  revalidateTag: 'op_use_cache_tag_revalidate',
+  tagsUnchanged: 'op_use_cache_tags_unchanged',
 } as const
 
 export type SharedUseCacheOp = keyof typeof SHARED_OPS

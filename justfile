@@ -40,7 +40,7 @@ build-snapshot:
     if [ ! -s "$SNAPSHOT" ]; then
         NEEDS_REBUILD=true
     else
-        STALE_SOURCES=$(find Cargo.toml crates/rari/Cargo.toml crates/rari/src/runtime/ext -newer "$SNAPSHOT" \( -name "*.toml" -o -name "*.js" -o -name "*.ts" \) 2>/dev/null | head -1)
+        STALE_SOURCES=$(find Cargo.toml crates/rari/Cargo.toml crates/rari/src/runtime/ext -newer "$SNAPSHOT" \( -name "*.toml" -o -name "*.rs" -o -name "*.js" -o -name "*.ts" \) 2>/dev/null | head -1)
         if [ -n "$STALE_SOURCES" ]; then
             NEEDS_REBUILD=true
         fi
@@ -437,6 +437,14 @@ ci-typecheck-packages:
     pnpm --filter=rari run typecheck
     pnpm --filter=@rari/font run typecheck
     pnpm --filter=create-rari-app run typecheck
+
+# Model-check the "use cache" revalidation protocol (needs Java)
+check-models:
+    ./test/models/check.sh
+
+# Check the Anneal proofs (needs x86-64 Linux)
+check-proofs:
+    ./proofs/check.sh
 
 ci-lint-test: ci-build-packages
     pnpm lint

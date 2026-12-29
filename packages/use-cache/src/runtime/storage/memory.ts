@@ -1,22 +1,48 @@
-import type { CacheStorage, CacheStorageEntry, CacheWriteOptions } from './types'
-import { registerUseCacheEntryTags } from '@/runtime/invalidation/cache-tag-registry'
+import type { CacheReadForWrite, CacheStorage, CacheStorageEntry, CacheWriteOptions } from './types'
+import {
+  areTagsUnchangedSince,
+  countTagRevalidations,
+  registerUseCacheEntryTags,
+} from '@/runtime/invalidation/cache-tag-registry'
 import { LruCache } from './lru'
+import { toEntry } from './types'
+
+interface StampedEntry {
+  readonly value: unknown
+  readonly tags: readonly string[]
+  readonly revalidations: number
+}
 
 export class MemoryCacheStorage implements CacheStorage {
-  private readonly cache: LruCache<string, CacheStorageEntry>
+  private readonly cache: LruCache<string, StampedEntry>
 
   constructor(maxEntries: number = 1000) {
-    this.cache = new LruCache<string, CacheStorageEntry>(maxEntries)
+    this.cache = new LruCache<string, StampedEntry>(maxEntries)
   }
 
   async read(key: string): Promise<CacheStorageEntry | null> {
-    return Promise.resolve(this.cache.get(key) ?? null)
+    return (await this.readForWrite(key)).entry
+  }
+
+  async readForWrite(key: string): Promise<CacheReadForWrite> {
+    const version = String(countTagRevalidations())
+    const stored = this.cache.get(key)
+    const isCurrent = stored && areTagsUnchangedSince(stored.tags, stored.revalidations)
+    const entry = isCurrent ? toEntry(stored.value, stored.tags) : null
+    return Promise.resolve({ entry, writeToken: version, version })
+  }
+
+  async version(): Promise<string> {
+    return Promise.resolve(String(countTagRevalidations()))
   }
 
   async write(key: string, value: unknown, options: CacheWriteOptions): Promise<void> {
-    this.cache.set(key, { value }, options.ttlMs)
-    if (options.tags != null && options.tags.length > 0)
-      registerUseCacheEntryTags(key, options.tags)
+    const revalidations = Number(options.writeToken ?? countTagRevalidations())
+    const tags = options.tags ?? []
+    if (!areTagsUnchangedSince(tags, revalidations)) return Promise.resolve()
+
+    this.cache.set(key, { value, tags, revalidations }, options.ttlMs)
+    registerUseCacheEntryTags(key, tags)
 
     return Promise.resolve()
   }

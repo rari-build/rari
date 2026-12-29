@@ -36,6 +36,18 @@ export class TestCacheStorage implements CacheStorage {
     return this.storage.read(key)
   }
 
+  async readForWrite(key: string) {
+    return this.storage.readForWrite(key)
+  }
+
+  async version() {
+    return this.storage.version()
+  }
+
+  async revalidateTag(tag: string): Promise<void> {
+    await this.storage.revalidateTag?.(tag)
+  }
+
   async write(key: string, value: unknown, options: CacheWriteOptions) {
     return this.storage.write(key, value, options)
   }

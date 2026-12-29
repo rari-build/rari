@@ -1,10 +1,14 @@
 import type { MockBackend } from './deno-mock'
-import { createRedbCacheStorage, hasRedbOps } from '@rari/use-cache/runtime/storage/redb'
+import {
+  createRedbCacheStorage,
+  hasRedbOps,
+  REDB_CACHE_OPS,
+} from '@rari/use-cache/runtime/storage/redb'
 import { afterEach, describe, expect, it } from 'vite-plus/test'
 import { patchDenoBackend, restoreDeno } from './deno-mock'
 
 function installRedbOpsMock(backend: MockBackend) {
-  patchDenoBackend({ get: 'op_redb_cache_get', set: 'op_redb_cache_set' }, backend)
+  patchDenoBackend(REDB_CACHE_OPS, backend)
 }
 
 function makeBackend(): MockBackend {

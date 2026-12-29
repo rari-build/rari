@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "compilation": {
+    "source_root": "../../crates/rari/src/runtime/factory/pool",
+    "crate_root": "heal_policy.rs",
+    "crate_name": "heal_policy",
+    "source_files": ["heal_policy.rs"]
+  },
+  "scope": { "kind": "crate" },
+  "proof": {
+    "source_root": ".",
+    "sources": [
+      { "module": "Spec", "path": "Spec.lean", "role": "specification" },
+      { "module": "Proof", "path": "Proof.lean", "role": "proof" }
+    ]
+  }
+}

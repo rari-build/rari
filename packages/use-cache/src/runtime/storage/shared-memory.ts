@@ -1,21 +1,51 @@
 import type { CacheReadForWrite, CacheStorage, CacheStorageEntry, CacheWriteOptions } from './types'
-import { registerUseCacheEntryTags } from '@/runtime/invalidation/cache-tag-registry'
+import {
+  areTagsUnchangedSince,
+  countTagRevalidations,
+  registerUseCacheEntryTags,
+} from '@/runtime/invalidation/cache-tag-registry'
 import { getSharedUseCacheOp } from '@/runtime/shared/deno-ops'
 import { LruCache } from './lru'
+import { toEntry } from './types'
 
-interface LocalEntry {
-  readonly value: unknown
+interface CacheVersion {
   readonly generation: string
+  readonly revalidations: number
+}
+
+interface StampedValue extends CacheVersion {
+  readonly value: unknown
+  readonly tags: readonly string[]
 }
 
 const MAX_DEPTH = 64
 
-function isStampedValue(value: unknown): value is { generation: string; value: unknown } {
+function encodeWriteToken({ revalidations, generation }: CacheVersion): string {
+  return `${revalidations}/${generation}`
+}
+
+function decodeWriteToken(token: string): CacheVersion {
+  const separator = token.indexOf('/')
+  return {
+    revalidations: Number(token.slice(0, separator)),
+    generation: token.slice(separator + 1),
+  }
+}
+
+function isCurrent(stamp: Omit<StampedValue, 'value'>, generation: string): boolean {
+  return stamp.generation === generation && areTagsUnchangedSince(stamp.tags, stamp.revalidations)
+}
+
+function isStampedValue(value: unknown): value is StampedValue {
   return (
     typeof value === 'object' &&
     value !== null &&
     'generation' in value &&
     typeof value.generation === 'string' &&
+    'revalidations' in value &&
+    typeof value.revalidations === 'number' &&
+    'tags' in value &&
+    Array.isArray(value.tags) &&
     'value' in value
   )
 }
@@ -62,13 +92,13 @@ export function isPlainData(value: unknown, ancestors = new Set<object>(), depth
 }
 
 export class SharedMemoryCacheStorage implements CacheStorage {
-  private readonly local: LruCache<string, LocalEntry>
+  private readonly local: LruCache<string, StampedValue>
 
   constructor(
     private readonly valuePrefix = '',
     maxEntries = 1000,
   ) {
-    this.local = new LruCache<string, LocalEntry>(maxEntries)
+    this.local = new LruCache<string, StampedValue>(maxEntries)
   }
 
   private generation(key: string): string {
@@ -76,43 +106,60 @@ export class SharedMemoryCacheStorage implements CacheStorage {
     return typeof generation === 'string' ? generation : ''
   }
 
+  private entryVersion(key: string): CacheVersion {
+    return { revalidations: countTagRevalidations(), generation: this.generation(key) }
+  }
+
+  async version(): Promise<string> {
+    return Promise.resolve(String(countTagRevalidations()))
+  }
+
   async read(key: string): Promise<CacheStorageEntry | null> {
     return (await this.readForWrite(key)).entry
   }
 
   async readForWrite(key: string): Promise<CacheReadForWrite> {
-    const generation = this.generation(key)
+    const current = this.entryVersion(key)
+    const { generation } = current
+    const writeToken = encodeWriteToken(current)
+    const version = String(current.revalidations)
     const json = getSharedUseCacheOp('get')?.(this.valuePrefix + key)
     if (typeof json === 'string') {
       const parsed = parseJson(json)
-      if (parsed.ok && isStampedValue(parsed.value) && parsed.value.generation === generation)
-        return Promise.resolve({ entry: { value: parsed.value.value }, writeToken: generation })
+      if (parsed.ok && isStampedValue(parsed.value) && isCurrent(parsed.value, generation))
+        return Promise.resolve({
+          entry: toEntry(parsed.value.value, parsed.value.tags),
+          writeToken,
+          version,
+        })
       getSharedUseCacheOp('set')?.(this.valuePrefix + key, '', 0)
     }
 
     const entry = this.local.get(key)
-    if (entry?.generation === generation)
-      return Promise.resolve({ entry: { value: entry.value }, writeToken: generation })
+    if (entry && isCurrent(entry, generation))
+      return Promise.resolve({ entry: toEntry(entry.value, entry.tags), writeToken, version })
     if (entry) this.local.delete(key)
 
-    return Promise.resolve({ entry: null, writeToken: generation })
+    return Promise.resolve({ entry: null, writeToken, version })
   }
 
   async write(key: string, value: unknown, options: CacheWriteOptions): Promise<void> {
-    const generation = this.generation(key)
-    if (options.writeToken !== undefined && options.writeToken !== generation)
-      return Promise.resolve()
+    const current = this.entryVersion(key)
+    const started =
+      options.writeToken === undefined ? current : decodeWriteToken(options.writeToken)
+    const stamp = { ...started, tags: options.tags ?? [] }
+    if (!isCurrent(stamp, current.generation)) return Promise.resolve()
 
     const json = isPlainData(value) ? JSON.stringify(value) : undefined
     if (json === undefined) {
       getSharedUseCacheOp('set')?.(this.valuePrefix + key, '', 0)
-      this.local.set(key, { value, generation }, options.ttlMs)
+      this.local.set(key, { ...stamp, value }, options.ttlMs)
     } else {
       this.local.delete(key)
-      const stamped = `{"generation":${JSON.stringify(generation)},"value":${json}}`
+      const stamped = `${JSON.stringify(stamp).slice(0, -1)},"value":${json}}`
       getSharedUseCacheOp('set')?.(this.valuePrefix + key, stamped, options.ttlMs)
     }
-    registerUseCacheEntryTags(key, options.tags ?? [])
+    registerUseCacheEntryTags(key, stamp.tags)
 
     return Promise.resolve()
   }

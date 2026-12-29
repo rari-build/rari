@@ -13,10 +13,13 @@ use bytes::Bytes;
 use dashmap::DashMap;
 use parking_lot::Mutex;
 
-use crate::server::{
-    cache::handler::{CacheHandler, MemoryCacheHandler, MemoryConfig},
-    compression::CompressionEncoding,
-    config::{CACHE_LAYER_RESPONSE, CacheLayerConfig, Config},
+use crate::{
+    runtime::shared_use_cache,
+    server::{
+        cache::handler::{CacheHandler, MemoryCacheHandler, MemoryConfig},
+        compression::CompressionEncoding,
+        config::{CACHE_LAYER_RESPONSE, CacheLayerConfig, Config},
+    },
 };
 
 #[derive(Clone)]
@@ -31,6 +34,8 @@ pub struct PrebuiltResponse {
     pub cache_control: String,
     pub is_not_found: bool,
     pub cached_at: Instant,
+    pub tags: Vec<String>,
+    pub revalidations: u64,
     /// Matched route pattern, reported as `x-rari-route` on hits (guest
     /// renderers); `None` where the renderer does not label responses.
     pub route: Option<String>,
@@ -41,6 +46,7 @@ impl PrebuiltResponse {
         let ttl = RouteCachePolicy::server_ttl_from_cache_control(&self.cache_control)
             .unwrap_or_else(RouteCachePolicy::default_server_ttl);
         self.cached_at.elapsed() < Duration::from_secs(ttl)
+            && shared_use_cache::tags_unchanged_since(&self.tags, self.revalidations)
     }
 
     pub fn body_for(&self, encoding: CompressionEncoding) -> (Bytes, Option<&'static str>) {
@@ -70,6 +76,8 @@ pub struct CacheMetadata {
     pub ttl: u64,
     pub etag: Option<String>,
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub revalidations: u64,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -88,6 +96,10 @@ impl CachedResponse {
     pub fn is_valid(&self) -> bool {
         let elapsed = self.metadata.cached_at.elapsed().as_secs();
         elapsed < self.metadata.ttl
+            && shared_use_cache::tags_unchanged_since(
+                &self.metadata.tags,
+                self.metadata.revalidations,
+            )
     }
 
     pub fn get_compressed(&self, encoding: &CompressionEncoding) -> Option<&Bytes> {
@@ -757,6 +769,7 @@ mod tests {
                 ttl,
                 etag: Some("test-etag".to_string()),
                 tags: vec!["test-tag".to_string()],
+                revalidations: 0,
             },
             compressed_zstd: None,
             compressed_br: None,
@@ -884,6 +897,23 @@ mod tests {
         cache.invalidate("test-key").await;
 
         assert!(cache.get("test-key").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_page_rendered_before_a_revalidation_is_not_served_after_it() {
+        let cache = ResponseCache::new(CacheConfig::default());
+        let mut page = create_test_response("old", 60);
+        page.metadata.tags = vec!["response-race".to_string()];
+        page.metadata.revalidations = shared_use_cache::revalidations();
+
+        shared_use_cache::revalidate_tags(["response-race".to_string()]);
+        cache.invalidate_by_tag("response-race").await;
+        cache.set("page".to_string(), page.clone()).await;
+        assert!(cache.get("page").await.is_none());
+
+        page.metadata.revalidations = shared_use_cache::revalidations();
+        cache.set("page".to_string(), page).await;
+        assert!(cache.get("page").await.is_some());
     }
 
     #[tokio::test]
@@ -1327,6 +1357,7 @@ mod tests {
                 ttl: 120,
                 etag: Some("W/\"deadbeef\"".to_string()),
                 tags: vec!["alpha".to_string(), "beta".to_string()],
+                revalidations: 0,
             },
             compressed_zstd: Some(Bytes::from_static(b"zstd-bytes")),
             compressed_br: Some(Bytes::from_static(b"br-bytes")),
@@ -1405,6 +1436,8 @@ mod tests {
                 cache_control: "public".to_string(),
                 is_not_found: false,
                 cached_at: Instant::now(),
+                tags: Vec::new(),
+                revalidations: 0,
                 route: None,
             })
         };
@@ -1438,6 +1471,8 @@ mod tests {
                 cache_control: "public".to_string(),
                 is_not_found: false,
                 cached_at: Instant::now(),
+                tags: Vec::new(),
+                revalidations: 0,
                 route: None,
             })
         };
@@ -1476,6 +1511,8 @@ mod tests {
                 cache_control: "public".to_string(),
                 is_not_found: false,
                 cached_at: Instant::now(),
+                tags: Vec::new(),
+                revalidations: 0,
                 route: None,
             })
         };
@@ -1518,6 +1555,8 @@ mod tests {
                         cache_control: "public".to_string(),
                         is_not_found: false,
                         cached_at: Instant::now(),
+                        tags: Vec::new(),
+                        revalidations: 0,
                         route: None,
                     });
                     insert_static_fast_cache(&cache, &key, entry, max_entries);
@@ -1551,6 +1590,8 @@ mod tests {
                 cache_control: "public, max-age=1".to_string(),
                 is_not_found: false,
                 cached_at,
+                tags: Vec::new(),
+                revalidations: 0,
                 route: None,
             }),
             10,
@@ -1574,6 +1615,8 @@ mod tests {
                 cache_control: "public".to_string(),
                 is_not_found: false,
                 cached_at,
+                tags: Vec::new(),
+                revalidations: 0,
                 route: None,
             }),
             10,
@@ -1596,6 +1639,8 @@ mod tests {
             cache_control: "public, max-age=1".to_string(),
             is_not_found: false,
             cached_at: stale_at,
+            tags: Vec::new(),
+            revalidations: 0,
             route: None,
         });
         insert_static_fast_cache(&cache, "/", Arc::clone(&stale), 10);
@@ -1610,6 +1655,8 @@ mod tests {
             cache_control: "public, max-age=60".to_string(),
             is_not_found: false,
             cached_at: Instant::now(),
+            tags: Vec::new(),
+            revalidations: 0,
             route: None,
         });
         insert_static_fast_cache(&cache, "/", Arc::clone(&fresh), 10);

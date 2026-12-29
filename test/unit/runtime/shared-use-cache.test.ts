@@ -6,49 +6,17 @@ import {
   isPlainData,
   SharedMemoryCacheStorage,
 } from '@rari/use-cache/runtime/storage/shared-memory'
-import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
+import {
+  callCached,
+  createDatabase,
+  createSharedOps,
+  loadIsolate,
+  settleTimers,
+} from './use-cache-harness'
 
 function installSharedOps(): void {
-  const values = new Map<string, string>()
-  const generations = new Map<string, number>()
-  const tagKeys = new Map<string, Set<string>>()
-  const keyTags = new Map<string, Set<string>>()
-
-  const forgetTags = (key: string) => {
-    for (const tag of keyTags.get(key) ?? []) {
-      tagKeys.get(tag)?.delete(key)
-      if (tagKeys.get(tag)?.size === 0) tagKeys.delete(tag)
-    }
-    keyTags.delete(key)
-  }
-
-  const ops = {
-    op_use_cache_shared_get: (key: string) => values.get(key) ?? null,
-    op_use_cache_shared_set: (key: string, json: string, ttlMs: number) => {
-      if (Number.isFinite(ttlMs) && ttlMs <= 0) values.delete(key)
-      else values.set(key, json)
-    },
-    op_use_cache_shared_delete: (key: string) => {
-      values.delete(key)
-      forgetTags(key)
-      generations.set(key, (generations.get(key) ?? 0) + 1)
-    },
-    op_use_cache_generation: (key: string) => `0:${generations.get(key) ?? 0}`,
-    op_use_cache_tags_register: (key: string, tags: readonly string[]) => {
-      forgetTags(key)
-      if (tags.length === 0) return
-      keyTags.set(key, new Set(tags))
-      for (const tag of tags) {
-        const keys = tagKeys.get(tag) ?? new Set<string>()
-        keys.add(key)
-        tagKeys.set(tag, keys)
-      }
-    },
-    op_use_cache_tag_keys: (tag: string) => [...(tagKeys.get(tag) ?? [])],
-    op_use_cache_active_tags: () => [...tagKeys.keys()],
-  }
-
-  Reflect.set(globalThis, 'Deno', { core: { ops } })
+  Reflect.set(globalThis, 'Deno', { core: { ops: createSharedOps() } })
 }
 
 describe('isPlainData', () => {
@@ -217,5 +185,104 @@ describe('shared use cache storage', () => {
 
     expect(await alice.read('k')).toEqual({ value: 'alice data' })
     expect(await bob.read('k')).toBeNull()
+  })
+})
+
+describe('revalidating a tag while a cached function runs', () => {
+  beforeEach(installSharedOps)
+  afterEach(() => {
+    Reflect.deleteProperty(globalThis, 'Deno')
+    vi.resetModules()
+  })
+
+  const cases = [
+    { name: 'shared plain data', before: 'old', after: 'new' },
+    { name: 'worker-local values', before: new Date(1), after: new Date(2) },
+  ]
+
+  for (const { name, before, after } of cases) {
+    it(`does not keep a first fill that read before the revalidation (${name})`, async () => {
+      const isolateA = await loadIsolate()
+      const isolateB = await loadIsolate()
+      const database = createDatabase(before)
+
+      const fill = database.pausedCachedRead(isolateA, 'posts')
+      const filling = callCached(isolateA, 'first-fill', fill.fn)
+      await fill.hasRead
+
+      database.update(after)
+      await isolateB.revalidateTag('posts')
+
+      fill.finish()
+      await filling
+
+      for (const isolate of [isolateA, isolateB])
+        expect(
+          await callCached(isolate, 'first-fill', database.cachedRead(isolate, 'posts')),
+        ).toEqual(after)
+    })
+
+    it(`does not keep a refill that read before a second revalidation (${name})`, async () => {
+      const isolateA = await loadIsolate()
+      const isolateB = await loadIsolate()
+      const database = createDatabase('original')
+
+      await callCached(isolateA, 'refill', database.cachedRead(isolateA, 'posts'))
+      database.update(before)
+      await isolateB.revalidateTag('posts')
+
+      const refill = database.pausedCachedRead(isolateA, 'posts')
+      const refilling = callCached(isolateA, 'refill', refill.fn)
+      await refill.hasRead
+
+      database.update(after)
+      await isolateB.revalidateTag('posts')
+
+      refill.finish()
+      await refilling
+
+      for (const isolate of [isolateA, isolateB])
+        expect(await callCached(isolate, 'refill', database.cachedRead(isolate, 'posts'))).toEqual(
+          after,
+        )
+    })
+  }
+
+  it('does not join an in-flight fill that read before the revalidation', async () => {
+    const isolateA = await loadIsolate()
+    const isolateB = await loadIsolate()
+    const database = createDatabase('old')
+
+    const fill = database.pausedCachedRead(isolateA, 'posts')
+    const filling = callCached(isolateA, 'joined', fill.fn)
+    await fill.hasRead
+
+    database.update('new')
+    await isolateB.revalidateTag('posts')
+
+    const later = callCached(isolateA, 'joined', database.cachedRead(isolateA, 'posts'))
+    await settleTimers()
+    fill.finish()
+    await filling
+
+    expect(await later).toBe('new')
+  })
+
+  it('keeps a fill when only an unrelated tag was revalidated', async () => {
+    const isolateA = await loadIsolate()
+    const isolateB = await loadIsolate()
+    const database = createDatabase('old')
+
+    const fill = database.pausedCachedRead(isolateA, 'posts')
+    const filling = callCached(isolateA, 'unrelated', fill.fn)
+    await fill.hasRead
+    database.update('new')
+    await isolateB.revalidateTag('users')
+    fill.finish()
+    await filling
+
+    expect(await callCached(isolateB, 'unrelated', database.cachedRead(isolateB, 'posts'))).toBe(
+      'old',
+    )
   })
 })

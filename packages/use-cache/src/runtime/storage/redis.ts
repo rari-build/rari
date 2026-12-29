@@ -2,9 +2,11 @@ import type { CacheStorage } from './types'
 import { hasRemoteOps, RemoteOpsCacheStorage } from './remote-ops'
 
 export const REDIS_CACHE_OPS = {
-  get: 'op_cache_remote_get',
-  set: 'op_cache_remote_set',
+  read: 'op_cache_remote_read',
+  write: 'op_cache_remote_write',
   delete: 'op_cache_remote_delete',
+  version: 'op_cache_remote_version',
+  revalidateTag: 'op_cache_remote_revalidate_tag',
 } as const
 
 export function createRedisCacheStorage(): CacheStorage {

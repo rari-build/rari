@@ -1327,6 +1327,50 @@ async fn with_request_context_returns_cleanup_error_and_quarantines() {
     assert!(pool.is_healthy(0), "successful rebuild probe should re-admit");
 }
 
+type SeenContext = Arc<Mutex<Option<Arc<RequestContext>>>>;
+
+fn pool_with_request_context_runtime(
+    fail_cleanup: &Arc<AtomicBool>,
+) -> (Arc<JsRuntimePool>, SeenContext) {
+    let last_seen = Arc::new(Mutex::new(None));
+    let runtime: Arc<dyn JsRuntimeInterface> = Arc::new(RequestContextRuntime {
+        last_seen: Arc::clone(&last_seen),
+        fail_cleanup: Arc::clone(fail_cleanup),
+    });
+    (pool_from_runtimes(vec![runtime], DEFAULT_TIMEOUT_MS, HEAL_DISABLED), last_seen)
+}
+
+#[tokio::test]
+#[expect(clippy::expect_used, reason = "test setup failures are hard failures")]
+async fn dropping_a_lease_quarantines_the_slot_when_cleanup_fails() {
+    let (pool, _) = pool_with_request_context_runtime(&Arc::new(AtomicBool::new(true)));
+    let ctx = Arc::new(RequestContext::new("/dropped".to_string()));
+    let leased = pool.acquire_request_runtime(ctx).await.expect("lease");
+
+    drop(leased);
+    let _slot = pool.slot_leases[0].lock().await;
+
+    assert!(!pool.is_healthy(0), "a slot that kept a request's context must not be reused");
+}
+
+#[tokio::test]
+#[expect(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test setup failures are hard failures"
+)]
+async fn dropping_a_lease_keeps_the_slot_until_its_context_is_cleared() {
+    let (pool, last_seen) = pool_with_request_context_runtime(&Arc::new(AtomicBool::new(false)));
+    let ctx = Arc::new(RequestContext::new("/dropped".to_string()));
+    let leased = pool.acquire_request_runtime(ctx).await.expect("lease");
+
+    drop(leased);
+    let _slot = pool.slot_leases[0].lock().await;
+
+    assert!(last_seen.lock().unwrap().is_none(), "the next holder must not see the old context");
+    assert!(pool.is_healthy(0));
+}
+
 #[tokio::test]
 #[expect(clippy::unwrap_used, reason = "test task joins are hard failures")]
 async fn queued_waiter_rejects_contaminated_slot_before_rebuild() {

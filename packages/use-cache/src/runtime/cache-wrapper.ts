@@ -1,5 +1,5 @@
 import type { TestStorageBackend } from './storage/test'
-import type { CacheStorage, CacheStorageEntry } from './storage/types'
+import type { CacheStorage } from './storage/types'
 import { createHash } from 'node:crypto'
 import { cacheLife, cacheTag, revalidatePath, revalidateTag, updateTag } from './api/cache-api'
 import { connection } from './api/connection'
@@ -9,8 +9,9 @@ import {
   resetUseCacheDynamicContextForTests,
 } from './cache-dynamic-context'
 import {
+  currentCacheContext,
   getCacheContext,
-  registerPageCacheTags,
+  passTagsToCaller,
   runWithCacheContext,
 } from './context/cache-context'
 import { cacheLifeToTtlMs } from './context/cache-life'
@@ -40,7 +41,17 @@ export { connection }
 
 type CacheableFunction<Args extends unknown[]> = (...args: Args) => unknown
 
-const pending = new Map<string, Promise<unknown>>()
+interface CachedResult {
+  readonly value: unknown
+  readonly tags: readonly string[]
+}
+
+interface PendingCall {
+  readonly promise: Promise<CachedResult>
+  readonly version: Promise<string | undefined>
+}
+
+const pending = new Map<string, PendingCall>()
 const keyComputeInflight = new Map<string, Promise<string>>()
 
 async function cacheKey(
@@ -74,6 +85,57 @@ function getCacheKeyPromise(
   return promise
 }
 
+async function startedAtVersion(call: PendingCall, storage: CacheStorage): Promise<boolean> {
+  const [current, started] = await Promise.all([storage.version(), call.version])
+  return current !== undefined && current === started
+}
+
+async function readOrCompute<Args extends unknown[]>(
+  storage: CacheStorage,
+  key: string,
+  reading: ReturnType<CacheStorage['readForWrite']>,
+  fn: CacheableFunction<Args>,
+  args: Args,
+): Promise<CachedResult> {
+  return runWithCacheContext(async () => {
+    const { entry, writeToken } = await reading
+    if (entry !== null) return { value: entry.value, tags: entry.tags ?? [] }
+
+    const value = await fn(...args)
+    const { life, tags } = getCacheContext()
+    await storage.write(key, value, { ttlMs: cacheLifeToTtlMs(life), tags, writeToken })
+    return { value, tags }
+  })
+}
+
+async function joinOrStart<Args extends unknown[]>(
+  storage: CacheStorage,
+  key: string,
+  fn: CacheableFunction<Args>,
+  args: Args,
+): Promise<CachedResult> {
+  let inflight = pending.get(key)
+  while (inflight) {
+    if (await startedAtVersion(inflight, storage)) return inflight.promise
+    const latest = pending.get(key)
+    if (latest === inflight) break
+    inflight = latest
+  }
+
+  const reading = storage.readForWrite(key)
+  const call: PendingCall = {
+    promise: readOrCompute(storage, key, reading, fn, args).finally(() => {
+      if (pending.get(key) === call) pending.delete(key)
+    }),
+    version: reading.then(
+      ({ version }) => version,
+      () => undefined,
+    ),
+  }
+  pending.set(key, call)
+  return call.promise
+}
+
 export function $$cache__<Args extends unknown[]>(
   kind: string,
   id: string,
@@ -83,45 +145,17 @@ export function $$cache__<Args extends unknown[]>(
 ): unknown {
   const buildId = getUseCacheBuildId()
   const keyArgs = buildCacheKeyArgs(args, argCount)
+  const caller = currentCacheContext()
 
   const promise = getCacheKeyPromise(buildId, kind, id, keyArgs).then(async key => {
     const dynamic = isUseCacheDynamicContext()
-    if (!dynamic) {
-      const inflight = pending.get(key)
-      if (inflight) return inflight
-    }
-
-    const storage: CacheStorage =
-      dynamic && (kind === 'default' || kind === 'remote') ? nullCacheStorage : getStorage(kind)
-
-    const entryPromise = runWithCacheContext(async () => {
-      let writeToken: string | undefined
-      let cached: CacheStorageEntry | null
-      if (storage.readForWrite) {
-        const result = await storage.readForWrite(key)
-        cached = result.entry
-        writeToken = result.writeToken
-      } else {
-        cached = await storage.read(key)
-      }
-      if (cached !== null) return cached.value
-
-      const value = await fn(...args)
-      const ctx = getCacheContext()
-      await storage.write(key, value, {
-        ttlMs: cacheLifeToTtlMs(ctx.life),
-        tags: ctx.tags,
-        writeToken,
-      })
-      registerPageCacheTags(...ctx.tags)
-      return value
-    }).finally(() => {
-      if (!dynamic) pending.delete(key)
-    })
-
-    if (!dynamic) pending.set(key, entryPromise)
-
-    return entryPromise
+    const uncached = dynamic && (kind === 'default' || kind === 'remote')
+    const storage = uncached ? nullCacheStorage : getStorage(kind)
+    const { value, tags } = dynamic
+      ? await readOrCompute(storage, key, storage.readForWrite(key), fn, args)
+      : await joinOrStart(storage, key, fn, args)
+    passTagsToCaller(caller, tags)
+    return value
   })
 
   // oxlint-disable-next-line typescript/only-throw-error intentional Promise throw for use-cache suspend

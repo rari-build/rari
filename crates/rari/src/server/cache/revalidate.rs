@@ -82,9 +82,8 @@ async fn invalidate_route_caches_inner(
     } else {
         invalidate_use_cache_entries(&state.pipelines, None, Some(path)).await
     };
-    if let Err(e) = use_cache_result {
+    if let Err(e) = &use_cache_result {
         tracing::warn!(error = %e, path = %path, "use cache invalidate failed during route cache invalidation");
-        return Err(e);
     }
 
     let rsc_cache_key =
@@ -104,7 +103,8 @@ async fn invalidate_route_caches_inner(
             "layout_html_cache.clear failed during route cache invalidation"
         );
         RariError::from(format!("layout cache clear error: {e}"))
-    })
+    })?;
+    use_cache_result
 }
 
 pub(crate) async fn apply_revalidations(

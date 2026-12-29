@@ -1,80 +1,115 @@
-import type { CacheStorage, CacheWriteOptions } from './types'
+import type { CacheReadForWrite, CacheStorage, CacheStorageEntry, CacheWriteOptions } from './types'
 import { registerUseCacheEntryTags } from '@/runtime/invalidation/cache-tag-registry'
 import { getDenoCoreOp } from '@/runtime/shared/deno-ops'
 import { getRariGlobal } from '@/runtime/shared/rari-global'
+import { toEntry } from './types'
 
 export interface RemoteCacheOps {
-  readonly get: string
-  readonly set: string
-  readonly delete?: string
+  readonly read: string
+  readonly write: string
+  readonly delete: string
+  readonly version: string
+  readonly revalidateTag: string
+}
+
+interface RemoteRead {
+  readonly version: string
+  readonly hit?: { readonly value: string; readonly tags: readonly string[] } | null
+}
+
+const UNREADABLE: CacheReadForWrite = { entry: null, writeToken: '', version: undefined }
+
+function isRemoteRead(result: unknown): result is RemoteRead {
+  return (
+    typeof result === 'object' &&
+    result !== null &&
+    'version' in result &&
+    typeof result.version === 'string'
+  )
 }
 
 export class RemoteOpsCacheStorage implements CacheStorage {
   constructor(private readonly ops: RemoteCacheOps) {}
 
-  async read(key: string) {
-    const fn = getDenoCoreOp(this.ops.get)
-    let text: string | null = null
+  async version(): Promise<string | undefined> {
     try {
-      const result = await fn?.(key)
-      text = typeof result === 'string' ? result : null
+      const version = await getDenoCoreOp(this.ops.version)?.()
+      return typeof version === 'string' ? version : undefined
     } catch (err) {
-      console.error(`[rari] ${this.ops.get} read failed for key="${key}":`, err)
-      return null
+      console.error(`[rari] ${this.ops.version} failed:`, err)
+      return undefined
     }
+  }
 
-    if (text == null || text === '') return null
+  async read(key: string): Promise<CacheStorageEntry | null> {
+    return (await this.readForWrite(key)).entry
+  }
+
+  async readForWrite(key: string): Promise<CacheReadForWrite> {
+    let result: unknown
     try {
-      return { value: JSON.parse(text) as unknown }
+      result = await getDenoCoreOp(this.ops.read)?.(key)
     } catch (err) {
-      console.error(`[rari] ${this.ops.get} value parse failed for key="${key}":`, err)
+      console.error(`[rari] ${this.ops.read} read failed for key="${key}":`, err)
+      return UNREADABLE
+    }
+    if (!isRemoteRead(result)) return UNREADABLE
+
+    const { version, hit } = result
+    return { entry: hit ? this.parse(key, hit) : null, writeToken: version, version }
+  }
+
+  private parse(key: string, hit: NonNullable<RemoteRead['hit']>): CacheStorageEntry | null {
+    try {
+      return toEntry(JSON.parse(hit.value) as unknown, hit.tags)
+    } catch (err) {
+      console.error(`[rari] ${this.ops.read} value parse failed for key="${key}":`, err)
       return null
     }
   }
 
-  async write(key: string, value: unknown, options: CacheWriteOptions) {
-    const fn = getDenoCoreOp(this.ops.set)
-
-    let serializedUnknown: unknown
+  async write(key: string, value: unknown, options: CacheWriteOptions): Promise<void> {
+    let serialized: unknown
     try {
-      serializedUnknown = JSON.stringify(value)
+      serialized = JSON.stringify(value)
     } catch (err) {
-      console.error(`[rari] ${this.ops.set} value not serializable for key="${key}":`, err)
+      console.error(`[rari] ${this.ops.write} value not serializable for key="${key}":`, err)
       return
     }
-    if (typeof serializedUnknown !== 'string') {
+    if (typeof serialized !== 'string') {
       console.error(
-        `[rari] ${this.ops.set} value not serializable for key="${key}" (got undefined from JSON.stringify)`,
+        `[rari] ${this.ops.write} value not serializable for key="${key}" (got undefined from JSON.stringify)`,
       )
       return
     }
-    const serialized = serializedUnknown
 
+    const computedSince = options.writeToken ?? (await this.version())
+    if (computedSince === undefined || computedSince === '') return
+
+    const tags = options.tags ?? []
     try {
-      await fn?.(key, serialized, options.ttlMs)
-      registerUseCacheEntryTags(key, options.tags ?? [])
+      await getDenoCoreOp(this.ops.write)?.(key, serialized, options.ttlMs, tags, computedSince)
+      registerUseCacheEntryTags(key, tags)
     } catch (err) {
-      console.error(`[rari] ${this.ops.set} write failed for key="${key}":`, err)
+      console.error(`[rari] ${this.ops.write} write failed for key="${key}":`, err)
     }
   }
 
-  async delete(key: string) {
-    const deleteOp = this.ops.delete
-    if (deleteOp == null || deleteOp === '') return
+  async revalidateTag(tag: string): Promise<void> {
+    await getDenoCoreOp(this.ops.revalidateTag)?.(tag)
+  }
 
-    const fn = getDenoCoreOp(deleteOp)
+  async delete(key: string): Promise<void> {
     try {
-      await fn?.(key)
+      await getDenoCoreOp(this.ops.delete)?.(key)
     } catch (err) {
-      console.error(`[rari] ${deleteOp} delete failed for key="${key}":`, err)
+      console.error(`[rari] ${this.ops.delete} delete failed for key="${key}":`, err)
     }
   }
 }
 
 export function hasRemoteOps(ops: RemoteCacheOps) {
-  return (
-    typeof getDenoCoreOp(ops.get) === 'function' && typeof getDenoCoreOp(ops.set) === 'function'
-  )
+  return Object.values(ops).every(name => typeof getDenoCoreOp(String(name)) === 'function')
 }
 
 export type RemoteCacheHandler = 'redis' | 'redb' | 'test'
