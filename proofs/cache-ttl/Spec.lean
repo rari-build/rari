@@ -18,7 +18,8 @@ def roundsUp (program : Program) : Prop :=
   ∀ ms : Nat, ms ≤ u32Max →
     ∃ secs : Nat,
       Behavior (entryProgForBody program 0) { args := [u32 ms] } (.returned ⟨u32 secs, ⟨[]⟩⟩) ∧
-      0 < secs ∧ secs ≤ u32Max ∧ ms ≤ secs * 1000 ∧ (ms ≠ 0 → secs * 1000 < ms + 1000)
+      0 < secs ∧ secs ≤ u32Max ∧ ms ≤ secs * 1000 ∧ (ms ≠ 0 → secs * 1000 < ms + 1000) ∧
+      (ms = 0 → secs = 1)
 
 def specs : Specs := ⟨fun _ _ => True, roundsUp⟩
 
