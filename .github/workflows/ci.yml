@@ -97,6 +97,8 @@ jobs:
               - 'justfile'
               - 'proofs/**'
               - 'crates/rari/src/runtime/factory/pool/heal_policy.rs'
+              - 'crates/rari/src/runtime/freshness_policy.rs'
+              - 'crates/rari/src/runtime/ext/rari/cache/ttl_policy.rs'
 
   build-snapshot:
     name: Build V8 snapshot

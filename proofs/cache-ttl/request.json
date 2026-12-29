@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "compilation": {
+    "source_root": "../../crates/rari/src/runtime/ext/rari/cache",
+    "crate_root": "ttl_policy.rs",
+    "crate_name": "ttl_policy",
+    "source_files": ["ttl_policy.rs"]
+  },
+  "scope": { "kind": "crate" },
+  "proof": {
+    "source_root": "..",
+    "sources": [
+      { "module": "Spec", "path": "cache-ttl/Spec.lean", "role": "specification" },
+      { "module": "Scalars", "path": "common/Scalars.lean", "role": "proof" },
+      { "module": "Proof", "path": "cache-ttl/Proof.lean", "role": "proof" }
+    ]
+  }
+}

@@ -18,7 +18,10 @@ use rustc_hash::FxHashMap;
 use tokio::task::{JoinError, spawn_blocking};
 
 use super::{MAX_REVALIDATED_TAGS, RemoteHit, RemoteRead};
-use crate::{runtime::ext::ExtensionTrait, server::config::Config};
+use crate::{
+    runtime::{ext::ExtensionTrait, freshness_policy::is_tag_unchanged},
+    server::config::Config,
+};
 
 const DEFAULT_TTL_SECS: u64 = 60;
 const EXPIRY_NEVER: u64 = 0;
@@ -308,8 +311,8 @@ fn tags_unchanged_in(
 ) -> Result<bool, RedbCacheError> {
     let forgotten = counter(counters, FORGOTTEN_TAGS_REVALIDATED_AT)?;
     for tag in tags {
-        let revalidated_at = revalidated_tags.get(tag.as_str())?.map_or(forgotten, |at| at.value());
-        if revalidated_at > since {
+        let listed_at = revalidated_tags.get(tag.as_str())?.map(|at| at.value());
+        if !is_tag_unchanged(listed_at.is_some(), listed_at.unwrap_or_default(), forgotten, since) {
             return Ok(false);
         }
     }

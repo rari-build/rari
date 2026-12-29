@@ -12,6 +12,8 @@ use lru::LruCache;
 use parking_lot::Mutex;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::freshness_policy::is_tag_unchanged;
+
 const MAX_ENTRIES: usize = 1000;
 const MAX_TRACKED_GENERATIONS: usize = 50_000;
 const MAX_REVALIDATED_TAGS: usize = 50_000;
@@ -97,8 +99,14 @@ impl SharedUseCache {
         self.forgotten_tags_revalidated_at = self.revalidations;
     }
 
-    fn revalidated_at(&self, tag: &str) -> u64 {
-        self.tag_revalidated_at.get(tag).copied().unwrap_or(self.forgotten_tags_revalidated_at)
+    fn is_tag_unchanged_since(&self, tag: &str, revalidations: u64) -> bool {
+        let listed_at = self.tag_revalidated_at.get(tag).copied();
+        is_tag_unchanged(
+            listed_at.is_some(),
+            listed_at.unwrap_or_default(),
+            self.forgotten_tags_revalidated_at,
+            revalidations,
+        )
     }
 
     fn tags_unchanged_since<T: AsRef<str>>(
@@ -106,7 +114,7 @@ impl SharedUseCache {
         tags: impl IntoIterator<Item = T>,
         revalidations: u64,
     ) -> bool {
-        tags.into_iter().all(|tag| self.revalidated_at(tag.as_ref()) <= revalidations)
+        tags.into_iter().all(|tag| self.is_tag_unchanged_since(tag.as_ref(), revalidations))
     }
 
     fn register_tags(&mut self, key: &str, tags: Vec<String>) {

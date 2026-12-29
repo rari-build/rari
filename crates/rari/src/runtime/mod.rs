@@ -8,6 +8,7 @@ use crate::error::RariError;
 
 pub mod ext;
 pub mod factory;
+mod freshness_policy;
 pub mod module_loader;
 pub mod ops;
 pub mod shared_use_cache;
