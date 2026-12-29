@@ -4,7 +4,6 @@ import { createHash } from 'node:crypto'
 import { cacheLife, cacheTag, revalidatePath, revalidateTag, updateTag } from './api/cache-api'
 import { connection } from './api/connection'
 import {
-  isUseCacheDynamicContext,
   markUseCacheDynamicContext,
   resetUseCacheDynamicContextForTests,
 } from './cache-dynamic-context'
@@ -22,11 +21,8 @@ import {
 } from './encoding/build-id'
 import { encodeCacheKeyParts } from './encoding/rsc-encoding'
 import { registerUseCacheRuntimeGlobals } from './globals/use-cache-runtime-globals'
-import { nullCacheStorage } from './storage/null'
 import { getStorage } from './storage/registry'
 import { setTestStorageBackend } from './storage/test'
-import { buildCacheKeyArgs } from './utils/cache-key-args'
-import { deterministicStringify } from './utils/deterministic-stringify'
 
 registerUseCacheRuntimeGlobals()
 
@@ -61,39 +57,47 @@ function pendingCalls(storage: CacheStorage): Map<string, PendingCall> {
   return calls
 }
 
-const keyComputeInflight = new Map<string, Promise<string>>()
+function splitCapturedValues(
+  id: string,
+  args: readonly unknown[],
+): { captured: readonly unknown[]; passed: readonly unknown[] } {
+  const [bound, ...passed] = args
+  if (Array.isArray(bound) && bound[0] === id) return { captured: bound, passed }
+  return { captured: [id], passed: args }
+}
 
 async function cacheKey(
   buildId: string,
   kind: string,
   id: string,
   args: readonly unknown[],
-): Promise<string> {
-  const serialized = await encodeCacheKeyParts([buildId, kind, id, args])
-  return createHash('sha256').update(serialized, 'utf8').digest('hex')
-}
+): Promise<string | undefined> {
+  const { captured, passed } = splitCapturedValues(id, args)
+  const [scope, input] = await Promise.all([
+    encodeCacheKeyParts([buildId, kind, captured]),
+    encodeCacheKeyParts(passed),
+  ])
+  if (!input.complete) return undefined
 
-// oxlint-disable-next-line typescript/promise-function-async must return the same Promise instance stored in keyComputeInflight
-function getCacheKeyPromise(
-  buildId: string,
-  kind: string,
-  id: string,
-  args: readonly unknown[],
-): Promise<string> {
-  const coalesceKey = `${buildId}\0${kind}\0${id}\0${deterministicStringify(args)}`
-  const existing = keyComputeInflight.get(coalesceKey)
-  if (existing) return existing
-
-  const promise = cacheKey(buildId, kind, id, args).finally(() => {
-    keyComputeInflight.delete(coalesceKey)
-  })
-  keyComputeInflight.set(coalesceKey, promise)
-  return promise
+  return createHash('sha256')
+    .update(JSON.stringify([scope.text, input.text]), 'utf8')
+    .digest('hex')
 }
 
 async function startedAtVersion(call: PendingCall, storage: CacheStorage): Promise<boolean> {
   const [current, started] = await Promise.all([storage.version(), call.version])
   return current !== undefined && current === started
+}
+
+async function compute<Args extends unknown[]>(
+  kind: string,
+  fn: CacheableFunction<Args>,
+  args: Args,
+): Promise<CachedResult> {
+  return runWithCacheContext(kind, async () => {
+    const value = await fn(...args)
+    return { value, tags: getCacheContext().tags }
+  })
 }
 
 async function readOrCompute<Args extends unknown[]>(
@@ -148,21 +152,19 @@ async function joinOrStart<Args extends unknown[]>(
 export function $$cache__<Args extends unknown[]>(
   kind: string,
   id: string,
-  argCount: number,
+  _argCount: number,
   fn: CacheableFunction<Args>,
   args: Args,
 ): unknown {
   const buildId = getUseCacheBuildId()
-  const keyArgs = buildCacheKeyArgs(args, argCount)
   const caller = currentCacheContext()
   if (kind === 'private') markUseCacheDynamicContext()
 
-  const promise = getCacheKeyPromise(buildId, kind, id, keyArgs).then(async key => {
-    const uncached = kind !== 'private' && isUseCacheDynamicContext()
-    const storage = uncached ? nullCacheStorage : getStorage(kind)
-    const { value, tags } = uncached
-      ? await readOrCompute(kind, storage, key, storage.readForWrite(key), fn, args)
-      : await joinOrStart(kind, storage, key, fn, args)
+  const promise = cacheKey(buildId, kind, id, args).then(async key => {
+    const { value, tags } =
+      key === undefined
+        ? await compute(kind, fn, args)
+        : await joinOrStart(kind, getStorage(kind), key, fn, args)
     passTagsToCaller(caller, tags)
     return value
   })

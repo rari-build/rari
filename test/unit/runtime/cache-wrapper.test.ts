@@ -215,10 +215,10 @@ describe('$$cache__', () => {
       calls++
       return `${prefix}:${id}`
     }
-    const bound = ['ref-id', prefix]
+    const bound = ['bound-closure-args', prefix]
 
     await callCache('default', 'bound-closure-args', 1, fn, [bound, 'a'])
-    await callCache('default', 'bound-closure-args', 1, fn, [['ref-id', 'v2'], 'a'])
+    await callCache('default', 'bound-closure-args', 1, fn, [['bound-closure-args', 'v2'], 'a'])
     expect(calls).toBe(2)
   })
 
@@ -229,7 +229,7 @@ describe('$$cache__', () => {
       calls++
       return `${prefix}:${id}`
     }
-    const bound = ['ref-id', prefix]
+    const bound = ['stable-bound-closure', prefix, () => prefix]
 
     await callCache('default', 'stable-bound-closure', 1, fn, [bound, 'a'])
     await callCache('default', 'stable-bound-closure', 1, fn, [bound, 'a'])
@@ -255,40 +255,105 @@ describe('$$cache__', () => {
     expect(calls).toBe(1)
   })
 
-  it('private cache skips default storage after dynamic context is marked', async () => {
-    let defaultCalls = 0
-    let remoteCalls = 0
-    const defaultFn = () => {
-      defaultCalls++
-      return 'default'
-    }
-    const remoteFn = () => {
-      remoteCalls++
-      return 'remote'
-    }
+  it('keeps caching after the request reads request data', async () => {
+    let calls = 0
+    const fn = (session: unknown) => `${String(session)}:${++calls}`
 
     const { runWithUseCacheDynamicContext, resetUseCacheDynamicContextForTests } =
       await import('@rari/use-cache/runtime/cache-dynamic-context')
-    const { $$cache__ } = await import('@rari/use-cache/runtime/cache-wrapper')
-
-    async function call(kind: string, id: string, fn: () => string) {
-      try {
-        return $$cache__(kind, id, 0, fn, [])
-      } catch (e) {
-        if (isThenable(e)) return e
-        throw e
-      }
-    }
 
     await runWithUseCacheDynamicContext(async () => {
-      await call('default', 'dynamic-default', defaultFn)
-      await call('default', 'dynamic-default', defaultFn)
-      await call('remote', 'dynamic-remote-a', remoteFn)
-      await call('remote', 'dynamic-remote-b', remoteFn)
+      for (const kind of ['default', 'remote']) {
+        calls = 0
+        expect(await callCache(kind, 'after-dynamic', 1, fn, ['alice'])).toBe('alice:1')
+        expect(await callCache(kind, 'after-dynamic', 1, fn, ['bob'])).toBe('bob:2')
+        expect(await callCache(kind, 'after-dynamic', 1, fn, ['alice'])).toBe('alice:1')
+      }
     })
-
-    expect(defaultCalls).toBe(2)
-    expect(remoteCalls).toBe(2)
     resetUseCacheDynamicContextForTests()
+  })
+
+  it('caches a component by its props when React passes an extra argument', async () => {
+    const component = (props: Readonly<{ name: string }>, _ref?: unknown) => props.name
+
+    for (const name of ['a', 'b'])
+      expect(await callCache('default', 'props', 1, component, [{ name }, undefined])).toBe(name)
+  })
+
+  it('tells calls apart by every argument they pass', async () => {
+    const first = (...args: readonly unknown[]) => JSON.stringify(args[0])
+
+    for (const args of [
+      ['a', 'z'],
+      ['b', 'z'],
+      [['a', 1], 'z'],
+      [['b', 1], 'z'],
+    ])
+      expect(await callCache('default', 'every-argument', 1, first, args)).toBe(
+        JSON.stringify(args[0]),
+      )
+  })
+
+  it('tells simultaneous calls with different promises apart', async () => {
+    const fn = (value: unknown) => value
+    const both = ['a', 'b'].map(async value =>
+      callCache('default', 'promises', 1, fn, [Promise.resolve(value)]),
+    )
+    expect(await Promise.all(both)).toEqual(['a', 'b'])
+  })
+
+  const unrepresentable: ReadonlyArray<readonly [string, (session: string) => unknown]> = [
+    ['a function', session => () => session],
+    ['an object with methods', session => ({ get: () => session })],
+    [
+      'a promise for an object with methods',
+      async session => Promise.resolve({ get: () => session }),
+    ],
+    ['a nested function', session => [{ deep: new Map([['get', () => session]]) }]],
+    [
+      'a class instance',
+      session =>
+        new (class Session {
+          readonly name = session
+        })(),
+    ],
+  ]
+
+  for (const [name, wrap] of unrepresentable) {
+    it(`never caches a call that receives ${name}`, async () => {
+      let calls = 0
+      const fn = (_value: unknown) => ++calls
+      for (const kind of ['default', 'remote', 'private']) {
+        calls = 0
+        const id = `unrepresentable-${name}`
+        const run = async (session: string) => callCache(kind, id, 1, fn, [wrap(session)])
+        expect(await Promise.all([run('alice'), run('bob')])).toEqual([1, 2])
+        expect(await run('alice')).toBe(3)
+      }
+    })
+  }
+
+  it('tells regular expressions and registered symbols apart', async () => {
+    let calls = 0
+    const fn = (_value: unknown) => ++calls
+    for (const [pattern, expected] of [
+      [/a/g, 1],
+      [/b/g, 2],
+      [/a/i, 3],
+      [/a/g, 1],
+      [Symbol.for('a'), 4],
+      [Symbol.for('b'), 5],
+      [Symbol.for('a'), 4],
+    ] as const)
+      expect(await callCache('default', 'patterns', 1, fn, [pattern])).toBe(expected)
+  })
+
+  it('caches text that looks like a placeholder', async () => {
+    let calls = 0
+    const fn = (_text: string) => ++calls
+    await callCache('default', 'placeholder-text', 1, fn, ['$T'])
+    expect(await callCache('default', 'placeholder-text', 1, fn, ['$T'])).toBe(1)
+    expect(await callCache('default', 'placeholder-text', 1, fn, ['"$T"'])).toBe(2)
+    expect(await callCache('default', 'placeholder-text', 1, fn, ['"$T"'])).toBe(2)
   })
 })
