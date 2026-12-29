@@ -1,0 +1,163 @@
+import fs from 'node:fs'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { describe, expect, it } from 'vite-plus/test'
+
+interface TransformAddon {
+  transformUseCache: (
+    source: string,
+    options: Readonly<{ filename: string; hashSalt: string }>,
+  ) => { code: string }
+}
+
+function addonPath(): string | undefined {
+  const extension = { darwin: 'dylib', win32: 'dll' }[process.platform as string] ?? 'so'
+  return [
+    `packages/use-cache-${process.platform}-${process.arch}/rari_use_cache.node`,
+    'target/debug/rari_use_cache.node',
+    `target/debug/librari_use_cache.${extension}`,
+  ]
+    .map(file => path.join(process.cwd(), file))
+    .find(file => fs.existsSync(file))
+}
+
+const found = addonPath()
+
+interface CacheCall {
+  readonly id: string
+  readonly module: readonly unknown[]
+  readonly local: readonly unknown[]
+  readonly args: readonly unknown[]
+}
+
+function isTransformAddon(value: unknown): value is TransformAddon {
+  return typeof value === 'object' && value !== null && 'transformUseCache' in value
+}
+
+function loadAddon(): TransformAddon {
+  const loaded: unknown = createRequire(import.meta.url)(found ?? '')
+  if (!isTransformAddon(loaded)) throw new TypeError('use-cache addon is missing its transform')
+  return loaded
+}
+
+async function run(source: string): Promise<{ value: unknown; calls: CacheCall[] }> {
+  const { code } = loadAddon().transformUseCache(source, {
+    filename: 'nested.js',
+    hashSalt: 'test',
+  })
+  const calls: CacheCall[] = []
+
+  function $$cache__(
+    _kind: string,
+    id: string,
+    _count: number,
+    fn: (...args: readonly unknown[]) => unknown,
+    all: readonly [readonly unknown[], readonly unknown[], ...unknown[]],
+  ): never {
+    const [[boundId, ...module], local, ...args] = all
+    expect(boundId).toBe(id)
+    calls.push({ id, module, local, args })
+    // oxlint-disable-next-line typescript/only-throw-error the runtime suspends by throwing a promise
+    throw Promise.resolve(fn(...all))
+  }
+
+  // oxlint-disable-next-line typescript/no-implied-eval, typescript/no-unsafe-call, no-new-func runs the transform's own output
+  const main: unknown = new Function('$$cache__', `${code}\nreturn main()`)($$cache__)
+  return { value: await main, calls }
+}
+
+describe.skipIf(found == null)('nested use cache functions', () => {
+  it('keeps hoisting, defaults and captured variables working', async () => {
+    const { value, calls } = await run(`
+      async function main() {
+        const user = 'ada'
+        return load()
+        async function load(id = user, ...rest) { 'use cache'; return [user, id, rest] }
+      }
+    `)
+    expect(value).toEqual(['ada', 'ada', []])
+    expect(calls).toMatchObject([{ module: [], local: ['ada'], args: [] }])
+  })
+
+  it('caches arrows, methods and function expressions', async () => {
+    const { value, calls } = await run(`
+      async function main() {
+        const n = 1
+        const one = async x => { 'use cache'; return x + n }
+        const two = async function (x) { 'use cache'; return x + n }
+        const api = { async three(x) { 'use cache'; return x + n }, four: async (x) => { 'use cache'; return x + n } }
+        class Api { static async five(x) { 'use cache'; return x + n } }
+        return [await one(1), await two(2), await api.three(3), await api.four(4), await Api.five(5)]
+      }
+    `)
+    expect(value).toEqual([2, 3, 4, 5, 6])
+    expect(calls.map(call => call.local)).toEqual([[1], [1], [1], [1], [1]])
+    expect(new Set(calls.map(call => call.id)).size).toBe(5)
+  })
+
+  it('gives functions with the same name different ids', async () => {
+    const { calls } = await run(`
+      async function main() {
+        const a = async () => { const load = async () => { 'use cache'; return 1 }; return load() }
+        const b = async () => { const load = async () => { 'use cache'; return 2 }; return load() }
+        return [await a(), await b()]
+      }
+    `)
+    expect(calls[0].id).not.toBe(calls[1].id)
+  })
+
+  it('handles a cached function inside another cached function', async () => {
+    const { value, calls } = await run(`
+      async function main() {
+        const outer = async user => {
+          'use cache'
+          const inner = async id => { 'use cache'; return user + id }
+          return inner('!')
+        }
+        return outer('ada')
+      }
+    `)
+    expect(value).toBe('ada!')
+    expect(calls.map(call => [call.local, call.args])).toEqual([
+      [[], ['ada']],
+      [['ada'], ['!']],
+    ])
+  })
+
+  it('reads captured values when called, not when defined', async () => {
+    const { calls } = await run(`
+      async function main() {
+        const load = async () => { 'use cache'; return later }
+        const later = 'ready'
+        return load()
+      }
+    `)
+    expect(calls[0].local).toEqual(['ready'])
+  })
+
+  it('keys a local helper by the values it reads', async () => {
+    const { value, calls } = await run(`
+      async function main() {
+        const user = 'ada'
+        const greet = name => 'hi ' + name
+        function label() { return greet(user) }
+        const load = async () => { 'use cache'; return label() }
+        return load()
+      }
+    `)
+    expect(value).toBe('hi ada')
+    expect(calls[0].local).toEqual(['ada'])
+  })
+
+  it('keeps a helper it cannot expand in the key', async () => {
+    const { calls } = await run(`
+      async function main() {
+        let label = () => 'a'
+        label = () => 'b'
+        const load = async () => { 'use cache'; return label() }
+        return load()
+      }
+    `)
+    expect(calls[0].local).toEqual([expect.any(Function)])
+  })
+})

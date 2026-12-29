@@ -9,6 +9,11 @@ import { esmExternalRequirePlugin } from 'rolldown/plugins'
 import { patchBrowserClientForFormActions } from '../../packages/rari/src/shared/patch-flight-browser-client.ts'
 import { isRecord } from '../../packages/rari/src/shared/utils/type-guards.ts'
 import { patchFizzNodeForRari } from './patch-fizz-node.ts'
+import {
+  patchFlightCacheScopeForRari,
+  patchReactCacheForRari,
+  REACT_SERVER_CACHE,
+} from './patch-react-cache.ts'
 
 const require = createRequire(import.meta.url)
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
@@ -228,6 +233,8 @@ const entries: BundleEntry[] = [
   {
     name: 'react',
     cjsFile: resolveReactCjs('react', 'react'),
+    patchCjsSource: patchReactCacheForRari,
+    externals: { [REACT_SERVER_CACHE]: 'ext:rari/react/vendor/react-server.js' },
     namedExports: [
       'Activity',
       'Children',
@@ -277,10 +284,7 @@ const entries: BundleEntry[] = [
   },
   {
     name: 'react-server',
-    cjsFile: path.join(
-      path.dirname(require.resolve('react/package.json')),
-      'react.react-server.js',
-    ),
+    cjsFile: resolveReactCjs('react', 'react.react-server'),
     namedExports: [
       'Children',
       'Fragment',
@@ -390,6 +394,7 @@ globalThis.__rari_require__.u = function(chunkId) {
   {
     name: 'react-server-dom-webpack-server',
     cjsFile: resolveReactCjs('react-server-dom-webpack', 'react-server-dom-webpack-server.node'),
+    patchCjsSource: patchFlightCacheScopeForRari,
     namedExports: [
       'renderToPipeableStream',
       'renderToReadableStream',
@@ -422,7 +427,7 @@ globalThis.__rari_require__ = function(id) {
   },
 ]
 
-function createEntrySource(entry: BundleEntry): { source: string; tempPath?: string } {
+function createEntrySource(entry: BundleEntry): string {
   if (entry.cjsFile == null || entry.cjsFile === '')
     throw new Error(`Entry ${entry.name} is missing cjsFile`)
 
@@ -433,15 +438,7 @@ function createEntrySource(entry: BundleEntry): { source: string; tempPath?: str
   lines.push(`globalThis.process.env.NODE_ENV = 'production';`)
   lines.push('')
 
-  let importPath = entry.cjsFile.replace(/\\/g, '/')
-  let tempPath: string | undefined
-  if (entry.patchCjsSource) {
-    const patchedPath = path.join(OUT_DIR, `.tmp-${entry.name}.cjs`)
-    const patchedSource = entry.patchCjsSource(fs.readFileSync(entry.cjsFile, 'utf-8'))
-    fs.writeFileSync(patchedPath, patchedSource, 'utf-8')
-    importPath = patchedPath.replace(/\\/g, '/')
-    tempPath = patchedPath
-  }
+  const importPath = entry.cjsFile.replace(/\\/g, '/')
 
   lines.push(`import * as __mod from '${importPath}';`)
   lines.push('')
@@ -456,7 +453,7 @@ function createEntrySource(entry: BundleEntry): { source: string; tempPath?: str
 
   lines.push(`export default __mod;`)
 
-  return { source: lines.join('\n'), tempPath }
+  return lines.join('\n')
 }
 
 function createVendorHeader(entry: BundleEntry): string {
@@ -511,7 +508,9 @@ function assertNoExternalRequires(
 
 async function bundleCjsEntry(entry: BundleEntry): Promise<void> {
   const virtualId = `\0virtual:${entry.name}`
-  const { source: entrySource, tempPath } = createEntrySource(entry)
+  const entrySource = createEntrySource(entry)
+  const patchCjsSource = entry.patchCjsSource
+  let patched = false
 
   const externalPatterns: (string | RegExp)[] = [/^node:/]
   const requireExternals: RegExp[] = []
@@ -531,59 +530,61 @@ async function bundleCjsEntry(entry: BundleEntry): Promise<void> {
     return id
   }
 
-  try {
-    const result = await build({
-      input: virtualId,
-      platform: 'neutral',
-      write: false,
-      external: externalPatterns,
-      output: {
-        format: 'esm',
-        minify: true,
-        exports: 'named',
-        paths: resolveExternalTarget,
-      },
-      resolve: {
-        conditionNames: ['production', 'default'],
-      },
-      plugins: [
-        esmExternalRequirePlugin({ external: requireExternals }),
-        {
-          name: 'virtual-entry',
-          resolveId(source) {
-            if (source === virtualId) return source
-            for (const [pkg, target] of Object.entries(resolveOverrides)) {
-              if (source === pkg || source.startsWith(`${pkg}/`))
-                return { id: target, external: true }
-            }
+  const result = await build({
+    input: virtualId,
+    platform: 'neutral',
+    write: false,
+    external: externalPatterns,
+    output: {
+      format: 'esm',
+      minify: true,
+      exports: 'named',
+      paths: resolveExternalTarget,
+    },
+    resolve: {
+      conditionNames: ['production', 'default'],
+    },
+    plugins: [
+      esmExternalRequirePlugin({ external: requireExternals }),
+      {
+        name: 'virtual-entry',
+        resolveId(source) {
+          if (source === virtualId) return source
+          for (const [pkg, target] of Object.entries(resolveOverrides)) {
+            if (source === pkg || source.startsWith(`${pkg}/`))
+              return { id: target, external: true }
+          }
 
-            return null
-          },
-          load(id) {
-            if (id === virtualId) return entrySource
-
-            return null
-          },
+          return null
         },
-      ],
-    })
+        load(id) {
+          if (id === virtualId) return entrySource
+          if (patchCjsSource && path.resolve(id) === entry.cjsFile) {
+            patched = true
+            return patchCjsSource(fs.readFileSync(id, 'utf-8'))
+          }
 
-    let code = result.output[0].code
-    if (entry.externals) assertNoExternalRequires(entry.name, code, Object.keys(entry.externals))
+          return null
+        },
+      },
+    ],
+  })
 
-    if (code.includes('__webpack_chunk_load__'))
-      code = code.replaceAll('__webpack_chunk_load__', '__rari_chunk_load__')
+  if (patchCjsSource && !patched) throw new Error(`${entry.name} was bundled without its patch`)
 
-    if (code.includes('__webpack_require__')) {
-      if (code.includes('__webpack_require__.u'))
-        code = code.replaceAll('__webpack_require__.u', '({}).u')
-      code = code.replaceAll('__webpack_require__', '__rari_require__')
-    }
+  let code = result.output[0].code
+  if (entry.externals) assertNoExternalRequires(entry.name, code, Object.keys(entry.externals))
 
-    writeVendorBundle(entry, code)
-  } finally {
-    if (tempPath != null && tempPath !== '') fs.rmSync(tempPath, { force: true })
+  if (code.includes('__webpack_chunk_load__'))
+    code = code.replaceAll('__webpack_chunk_load__', '__rari_chunk_load__')
+
+  if (code.includes('__webpack_require__')) {
+    if (code.includes('__webpack_require__.u'))
+      code = code.replaceAll('__webpack_require__.u', '({}).u')
+    code = code.replaceAll('__webpack_require__', '__rari_require__')
   }
+
+  writeVendorBundle(entry, code)
 }
 
 async function bundleEntry(entry: BundleEntry): Promise<void> {

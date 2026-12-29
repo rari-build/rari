@@ -1,5 +1,5 @@
 import { markUseCacheDynamicContext } from '@/runtime/cache-dynamic-context'
-import { assertRequestDataAllowed } from '@/runtime/context/cache-context'
+import { assertRequestDataAllowed, sharedReactCache } from '@/runtime/context/cache-context'
 import { invalidateUseCacheByTag } from '@/runtime/invalidation/cache-invalidation'
 import { getActiveUseCacheTags } from '@/runtime/invalidation/cache-tag-registry'
 import { getRariGlobal, setRariGlobalRootProperty } from '@/runtime/shared/rari-global'
@@ -16,4 +16,5 @@ export function registerUseCacheRuntimeGlobals(): void {
   }
   target.markUseCacheDynamic = markUseCacheDynamicContext
   target.assertRequestDataAllowed = assertRequestDataAllowed
+  target.sharedReactCache = sharedReactCache
 }

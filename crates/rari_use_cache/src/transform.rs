@@ -8,7 +8,7 @@ use rari_ast::oxc::{
 };
 use rustc_hash::FxHashSet;
 
-use crate::{closure, directive, hoist, id};
+use crate::{closure, directive, hoist, id, nested};
 
 const DEFAULT_EXPORT_BINDING: &str = "$$RSC_SERVER_CACHE_DEFAULT_EXPORT";
 
@@ -19,6 +19,7 @@ pub enum TransformError {
     Codegen(String),
     Utf8(String),
     Panic(String),
+    Unsupported(String),
 }
 
 impl fmt::Display for TransformError {
@@ -28,6 +29,7 @@ impl fmt::Display for TransformError {
             Self::Codegen(msg) => write!(f, "Codegen error: {msg}"),
             Self::Utf8(msg) => write!(f, "UTF-8 error: {msg}"),
             Self::Panic(msg) => write!(f, "Panic: {msg}"),
+            Self::Unsupported(msg) => f.write_str(msg),
         }
     }
 }
@@ -42,9 +44,15 @@ pub struct TransformOutput {
     pub needs_register_ref: bool,
 }
 
-struct Edit {
-    span: Span,
-    text: String,
+pub(crate) struct Edit {
+    pub(crate) span: Span,
+    pub(crate) text: String,
+}
+
+impl Edit {
+    pub(crate) fn insert(at: u32, text: String) -> Self {
+        Self { span: Span::new(at, at), text }
+    }
 }
 
 enum ExportShape {
@@ -268,6 +276,40 @@ fn unparsed_source_start(program: &Program<'_>, source: &str) -> Option<u32> {
     }
 }
 
+fn parse<'a>(allocator: &'a Allocator, source: &'a str) -> Result<Program<'a>, TransformError> {
+    let parsed = Parser::new(allocator, source, SourceType::tsx()).parse();
+    let messages =
+        || parsed.diagnostics.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ");
+    if parsed.fatal_error {
+        return Err(TransformError::Parse(messages()));
+    }
+    if !parsed.diagnostics.is_empty()
+        && let Some(unparsed_start) = unparsed_source_start(&parsed.program, source)
+    {
+        let message = messages();
+        return Err(TransformError::Parse(format!(
+            "{message} (unparsed input at byte {unparsed_start})"
+        )));
+    }
+    Ok(parsed.program)
+}
+
+fn wrap_nested_functions(
+    source: &str,
+    filename: &str,
+    hash_salt: &str,
+) -> Result<Option<String>, TransformError> {
+    let allocator = Allocator::default();
+    let program = parse(&allocator, source)?;
+    let top_level = program
+        .body
+        .iter()
+        .filter_map(|stmt| candidate(stmt).map(|candidate| candidate.function.span))
+        .collect();
+    let edits = nested::wrap_nested_functions(source, filename, hash_salt, &program, &top_level)?;
+    Ok((!edits.is_empty()).then(|| apply_edits(source, edits)))
+}
+
 /// Transforms source code to add cache functionality.
 pub fn transform_source(
     source: &str,
@@ -275,39 +317,26 @@ pub fn transform_source(
     hash_salt: &str,
 ) -> Result<TransformOutput, TransformError> {
     let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        let wrapped = wrap_nested_functions(source, filename, hash_salt)?;
+        let has_nested = wrapped.is_some();
+        let source = wrapped.as_deref().unwrap_or(source);
+
         let allocator = Allocator::default();
-        let parsed = Parser::new(&allocator, source, SourceType::tsx()).parse();
-        if parsed.fatal_error {
-            let message =
-                parsed.diagnostics.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ");
-            return Err(TransformError::Parse(message));
-        }
-        if !parsed.diagnostics.is_empty()
-            && let Some(unparsed_start) = unparsed_source_start(&parsed.program, source)
-        {
-            let message =
-                parsed.diagnostics.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ");
-            return Err(TransformError::Parse(format!(
-                "{message} (unparsed input at byte {unparsed_start})"
-            )));
-        }
-
+        let program = parse(&allocator, source)?;
         let mut visitor = TransformVisitor::new(source, filename, hash_salt);
-        visitor.visit_program(&parsed.program);
+        visitor.visit_program(&program);
 
-        if !visitor.has_cache_fns {
-            return Ok(TransformOutput {
-                code: source.to_string(),
-                needs_react_cache: false,
-                needs_cache_wrapper: false,
-                needs_register_ref: false,
-            });
-        }
+        let removes_file_directive = has_nested && visitor.file_cache_kind.is_some();
+        let code = if visitor.has_cache_fns || removes_file_directive {
+            apply_edits(source, visitor.edits)
+        } else {
+            source.to_string()
+        };
 
         Ok(TransformOutput {
-            code: apply_edits(source, visitor.edits),
+            code,
             needs_react_cache: visitor.needs_react_cache,
-            needs_cache_wrapper: visitor.needs_cache_wrapper,
+            needs_cache_wrapper: visitor.needs_cache_wrapper || has_nested,
             needs_register_ref: visitor.needs_register_ref,
         })
     }));
@@ -356,5 +385,69 @@ mod tests {
         let source = "async function f() { \"use cache\"; return 1 }\n// trailing comment\n  ";
         let result = transform_source(source, "trailing.ts", "test");
         assert!(result.is_ok());
+    }
+
+    fn transformed(source: &str) -> String {
+        match transform_source(source, "nested.tsx", "test") {
+            Ok(output) => output.code,
+            Err(error) => error.to_string(),
+        }
+    }
+
+    #[test]
+    fn nested_functions_put_captured_locals_in_the_key() {
+        let code = transformed(
+            "const shared = 1;\nasync function Page({ user }) {\n  async function load(id = user) { 'use cache'; return [shared, user, id] }\n  return load()\n}",
+        );
+        assert!(code.contains("$$cache__(\"default\""), "{code}");
+        assert!(code.contains(", shared], [user], ...$$cacheArgs]"), "{code}");
+        assert!(!code.contains("'use cache'"), "{code}");
+        assert_eq!(code.lines().count(), 5, "{code}");
+    }
+
+    #[test]
+    fn local_helpers_are_replaced_by_the_values_they_read() {
+        let code = transformed(
+            "async function Page(user) {\n const label = x => user + x;\n const load = async id => { 'use cache'; return label(id) };\n return load(1) }",
+        );
+        assert!(code.contains("], [user], ...$$cacheArgs]"), "{code}");
+    }
+
+    #[test]
+    fn helpers_reading_a_shadowed_variable_stay_in_the_key() {
+        let code = transformed(
+            "async function Page(user) {\n const label = () => user;\n { const user = 'other'; const load = async () => { 'use cache'; return label() }; return load() } }",
+        );
+        assert!(code.contains("], [label], ...$$cacheArgs]"), "{code}");
+    }
+
+    #[test]
+    fn unsupported_nested_functions_are_build_errors() {
+        for (source, expected) in [
+            (
+                "const o = { async load() { 'use cache'; return this.id } }",
+                "`load` on line 1 uses `this`",
+            ),
+            (
+                "function f() { return async () => { 'use cache'; return arguments[0] } }",
+                "uses `arguments`",
+            ),
+            (
+                "function f() { return async function* g() { 'use cache'; yield 1 } }",
+                "`g` on line 1 is a generator",
+            ),
+        ] {
+            let error = transformed(source);
+            assert!(error.contains(expected), "{error}");
+        }
+    }
+
+    #[test]
+    fn file_level_directive_covers_exported_arrows_only() {
+        let code = transformed(
+            "'use cache'\nexport const a = async () => 1;\nexport const b = async () => { return 2 };\nconst c = async () => { return 3 };",
+        );
+        assert_eq!(code.matches("$$cache__(").count(), 2, "{code}");
+        assert!(!code.contains("use cache"), "{code}");
     }
 }

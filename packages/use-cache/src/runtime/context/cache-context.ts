@@ -7,13 +7,14 @@ export interface CacheScopeContext {
   life?: CacheLifeProfile
   tags: string[]
   readonly shared: boolean
+  readonly reactCache: Map<unknown, unknown>
 }
 
 const storage = new AsyncLocalStorage<CacheScopeContext>()
 
 export async function runWithCacheContext<T>(kind: string, fn: () => T | Promise<T>): Promise<T> {
   const shared = kind !== 'private' || storage.getStore()?.shared === true
-  return Promise.resolve(storage.run({ tags: [], shared }, fn))
+  return Promise.resolve(storage.run({ tags: [], shared, reactCache: new Map() }, fn))
 }
 
 export function assertRequestDataAllowed(api: string): void {
@@ -22,6 +23,11 @@ export function assertRequestDataAllowed(api: string): void {
   throw new Error(
     `[rari] ${api}() can't be used inside 'use cache' or 'use cache: remote', because every visitor shares the result. Call it outside and pass the values you need as arguments, or use 'use cache: private'.`,
   )
+}
+
+export function sharedReactCache(): Map<unknown, unknown> | undefined {
+  const scope = storage.getStore()
+  return scope?.shared === true ? scope.reactCache : undefined
 }
 
 export function getCacheContext(): CacheScopeContext {

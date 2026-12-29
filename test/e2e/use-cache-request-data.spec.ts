@@ -52,8 +52,7 @@ test.describe('Request data inside cached functions', () => {
       expect(testId(html, 'component')).toBe(session)
       expect(testId(html, 'remembered')).toMatch(/cookies\(\) can.*t be used inside/)
       expect(testId(html, 'value')).toContain(`${session}/`)
+      expect(testId(html, 'value-again')).toBe(testId(html, 'value'))
     }
-    for (const [i, { html }] of again.entries())
-      expect(testId(html, 'value')).toBe(testId(first[i].html, 'value'))
   })
 })

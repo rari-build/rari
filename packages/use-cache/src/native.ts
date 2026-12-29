@@ -70,23 +70,21 @@ async function tryLoadMonorepoSibling(): Promise<NativeAddon | null> {
   const indexJs = join(siblingDir, 'index.js')
   const nodeFile = join(siblingDir, 'rari_use_cache.node')
 
+  if (!existsSync(nodeFile)) return null
+
   if (existsSync(indexJs)) {
     const loaded = await tryImportAddon(pathToFileURL(indexJs).href)
     if (loaded) return loaded
   }
 
-  if (existsSync(nodeFile)) {
-    try {
-      const nodeRequire = createRequire(import.meta.url)
-      const loaded: unknown = nodeRequire(nodeFile)
-      return isNativeAddon(loaded) ? loaded : null
-    } catch (err) {
-      console.error(`[use-cache] Failed to load native addon from ${nodeFile}:`, err)
-      throw err
-    }
+  try {
+    const nodeRequire = createRequire(import.meta.url)
+    const loaded: unknown = nodeRequire(nodeFile)
+    return isNativeAddon(loaded) ? loaded : null
+  } catch (err) {
+    console.error(`[use-cache] Failed to load native addon from ${nodeFile}:`, err)
+    throw err
   }
-
-  return null
 }
 
 async function loadAddon(): Promise<NativeAddon | null> {
@@ -99,10 +97,7 @@ async function loadAddon(): Promise<NativeAddon | null> {
     return null
   }
 
-  const fromPackage = await tryImportAddon(platformPkg)
-  if (fromPackage) return fromPackage
-
-  return tryLoadMonorepoSibling()
+  return (await tryLoadMonorepoSibling()) ?? tryImportAddon(platformPkg)
 }
 
 // oxlint-disable-next-line antfu/no-top-level-await
