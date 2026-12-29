@@ -55,6 +55,12 @@ unsafe extern "C" {
     fn napi_remove_wrap(env: Env, object: Value, data: *mut *mut c_void) -> i32;
     fn napi_create_reference(env: Env, value: Value, count: u32, result: *mut Reference) -> i32;
     fn napi_get_reference_value(env: Env, reference: Reference, result: *mut Value) -> i32;
+    fn node_api_post_finalizer(
+        env: Env,
+        finalize: Finalize,
+        data: *mut c_void,
+        hint: *mut c_void,
+    ) -> i32;
     fn napi_create_object(env: Env, result: *mut Value) -> i32;
     fn napi_create_typedarray(
         env: Env,
@@ -70,6 +76,7 @@ enum Then {
     Stop,
     Unwrap(Reference),
     WrapAnother,
+    Post,
 }
 
 struct Wrapped {
@@ -109,6 +116,10 @@ unsafe extern "C" fn log_finalized(env: Env, data: *mut c_void, _: *mut c_void) 
         Then::WrapAnother => unsafe {
             wrap_with(env, object, Wrapped { log, name: "another".into(), then: Then::Stop });
         },
+        Then::Post => unsafe {
+            let posted = Box::new(Wrapped { log, name: "posted".into(), then: Then::Stop });
+            node_api_post_finalizer(env, log_finalized, Box::into_raw(posted).cast(), null_mut());
+        },
     }
 }
 
@@ -145,6 +156,27 @@ unsafe extern "C" fn wrap_then_wrap(env: Env, info: Info) -> Value {
         let [object, log, name] = arguments(env, info);
         let then = Then::WrapAnother;
         wrap_with(env, object, Wrapped { log: text(env, log), name: text(env, name), then });
+    }
+    null_mut()
+}
+
+/// Like `wrap`, and the finalizer then posts one named `posted`.
+unsafe extern "C" fn wrap_then_post(env: Env, info: Info) -> Value {
+    unsafe {
+        let [object, log, name] = arguments(env, info);
+        let then = Then::Post;
+        wrap_with(env, object, Wrapped { log: text(env, log), name: text(env, name), then });
+    }
+    null_mut()
+}
+
+/// `post(log, name)` posts a finalizer that appends `name` to the file `log`.
+unsafe extern "C" fn post(env: Env, info: Info) -> Value {
+    unsafe {
+        let [log, name] = arguments(env, info);
+        let posted = Wrapped { log: text(env, log), name: text(env, name), then: Then::Stop };
+        let data = Box::into_raw(Box::new(posted)).cast();
+        node_api_post_finalizer(env, log_finalized, data, null_mut());
     }
     null_mut()
 }
@@ -220,6 +252,8 @@ unsafe extern "C" fn napi_register_module_v1(env: Env, exports: Value) -> Value 
         (c"wrap", wrap as Callback),
         (c"wrapThenUnwrap", wrap_then_unwrap),
         (c"wrapThenWrap", wrap_then_wrap),
+        (c"wrapThenPost", wrap_then_post),
+        (c"post", post),
         (c"hook", hook),
         (c"hookThenHook", hook_then_hook),
         (c"hookAsync", hook_async),

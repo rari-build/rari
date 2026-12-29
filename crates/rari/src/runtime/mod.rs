@@ -1308,6 +1308,21 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn a_finalizer_can_post_another_when_the_runtime_stops() {
+            let wrap = r#"addon.wrapThenPost(wrapped[0], log, "first");"#;
+            assert_eq!(finalized_when_stopped(wrap).await, "first 0\nposted 0\n");
+        }
+
+        #[tokio::test]
+        async fn posted_finalizers_run_while_the_runtime_is_running() {
+            let addon = NativeAddon::build();
+            let runtime = JsExecutionRuntime::with_pool_size(None, 1);
+            let post = r#"addon.post(log, "first"); addon.post(log, "second");"#;
+            addon.run(&runtime, post).await;
+            assert_eq!(addon.finalized().await, "first 0\nsecond 0\n");
+        }
+
+        #[tokio::test]
         async fn cleanup_hooks_run_once_before_finalizers() {
             let wrap = r#"addon.hook(log, "hook");
                 addon.wrap(wrapped[0], log, "first");"#;
