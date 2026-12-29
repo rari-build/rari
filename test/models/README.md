@@ -26,14 +26,15 @@ record, Redis evicting the record, and revalidations made while a process cannot
 cannot see those until they are delivered, so until then the property covers only the process that made them. All
 configs have two revalidations.
 
-| Config                 | Instance                                                                      |
-| ---------------------- | ----------------------------------------------------------------------------- |
-| `remote-two-keys`      | one call per process, two keys, with outages                                  |
-| `remote-joins`         | three calls, one key                                                          |
-| `remote-nested`        | one call per process that may use a function cached in memory                 |
-| `remote-nested-joins`  | two such calls in one process                                                 |
-| `remote-outage-joins`  | two calls in one process, one key, with outages                               |
-| `remote-outage-nested` | one call per process that may use a function cached in memory, with an outage |
+| Config                       | Instance                                                                      |
+| ---------------------------- | ----------------------------------------------------------------------------- |
+| `remote-two-keys`            | one call per process, two keys, with outages                                  |
+| `remote-joins`               | three calls, one key                                                          |
+| `remote-nested`              | one call per process that may use a function cached in memory                 |
+| `remote-nested-joins`        | two such calls in one process                                                 |
+| `remote-outage-joins`        | two calls in one process, one key, with outages                               |
+| `remote-outage-nested`       | one call per process that may use a function cached in memory, with an outage |
+| `remote-outage-nested-joins` | two such calls in one process, with an outage                                 |
 
 ## Limits
 

@@ -548,8 +548,6 @@ impl ResponseCache {
         };
 
         if !response.is_valid() {
-            let _ = self.handler.invalidate(&Self::ns(key)).await;
-            self.resync_entry_count();
             return None;
         }
 
@@ -1214,12 +1212,19 @@ mod tests {
     struct StubHandler {
         map: PMutex<FxHashMap<String, Vec<u8>>>,
         set_calls: PMutex<Vec<String>>,
+        replacement_during_read: PMutex<Option<Vec<u8>>>,
     }
 
     #[async_trait::async_trait]
     impl CacheHandler for StubHandler {
         async fn get(&self, key: &str) -> Result<Option<Vec<u8>>, CacheError> {
-            Ok(self.map.lock().get(key).cloned())
+            let mut map = self.map.lock();
+            let observed = map.get(key).cloned();
+            let replacement = self.replacement_during_read.lock().take();
+            if let Some(replacement) = replacement {
+                map.insert(key.to_string(), replacement);
+            }
+            Ok(observed)
         }
         async fn set(
             &self,
@@ -1254,6 +1259,27 @@ mod tests {
         fn get_all_keys(&self) -> Vec<String> {
             self.map.lock().keys().cloned().collect()
         }
+    }
+
+    #[tokio::test]
+    async fn rejecting_a_stale_page_keeps_a_concurrent_replacement() {
+        let tag = "response-replaced-during-read".to_string();
+        let page = |body: &str| {
+            let mut page = create_test_response(body, 60);
+            page.metadata.tags = vec![tag.clone()];
+            page.metadata.revalidations = shared_use_cache::revalidations();
+            page
+        };
+        let handler = Arc::new(StubHandler::default());
+        let cache = ResponseCache::new_with_handler(CacheConfig::default(), handler.clone());
+        cache.set("page".to_string(), page("stale")).await;
+        shared_use_cache::revalidate_tags([tag.clone()]);
+        *handler.replacement_during_read.lock() =
+            Some(serde_json::to_vec(&page("fresh")).expect("serialize"));
+
+        assert!(cache.get("page").await.is_none());
+        let kept = cache.get("page").await.map(|page| page.body);
+        assert_eq!(kept, Some(Bytes::from("fresh")));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
