@@ -5,6 +5,7 @@ pub mod closure;
 pub mod directive;
 pub mod hoist;
 pub mod id;
+mod nested;
 pub mod transform;
 
 use napi::bindgen_prelude::*;

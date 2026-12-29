@@ -10,6 +10,7 @@ export interface RariGlobalSlice {
   invalidateUseCache?: (input: InvalidateUseCacheInput) => Promise<void>
   markUseCacheDynamic?: () => void
   assertRequestDataAllowed?: (api: string) => void
+  sharedReactCache?: () => Map<unknown, unknown> | undefined
   requestStorage?: { readonly getStore: () => object | undefined }
   currentRequestId?: () => string
 }

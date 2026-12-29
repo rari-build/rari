@@ -1,0 +1,407 @@
+use std::fmt::Write as _;
+
+use rari_ast::oxc::{
+    ast::{
+        AstKind,
+        ast::{
+            ArrowFunctionBody, ArrowFunctionExpression, ClassBody, Expression, Function,
+            FunctionBody, IdentifierReference, Program, Super, ThisExpression,
+        },
+    },
+    ast_visit::{Visit, walk},
+    semantic::{AstNode, NodeId, Semantic, SemanticBuilder, SymbolId},
+    span::{GetSpan, Span},
+    syntax::scope::ScopeFlags,
+};
+use rustc_hash::FxHashSet;
+
+use crate::{
+    directive, hoist, id,
+    transform::{Edit, TransformError},
+};
+
+#[derive(Clone, Copy)]
+enum FunctionNode<'a> {
+    Function(&'a Function<'a>),
+    Arrow(&'a ArrowFunctionExpression<'a>),
+}
+
+impl<'a> FunctionNode<'a> {
+    fn from_kind(kind: AstKind<'a>) -> Option<Self> {
+        match kind {
+            AstKind::Function(function) => Some(Self::Function(function)),
+            AstKind::ArrowFunctionExpression(arrow) => Some(Self::Arrow(arrow)),
+            _ => None,
+        }
+    }
+
+    fn from_expression(expression: &'a Expression<'a>) -> Option<Self> {
+        match expression {
+            Expression::FunctionExpression(function) => Some(Self::Function(function)),
+            Expression::ArrowFunctionExpression(arrow) => Some(Self::Arrow(arrow)),
+            _ => None,
+        }
+    }
+
+    fn body(self) -> Option<&'a FunctionBody<'a>> {
+        match self {
+            Self::Function(function) => function.body.as_deref(),
+            Self::Arrow(arrow) => match &arrow.body {
+                ArrowFunctionBody::FunctionBody(body) => Some(body),
+                _ => None,
+            },
+        }
+    }
+
+    fn is_async(self) -> bool {
+        match self {
+            Self::Function(function) => function.r#async,
+            Self::Arrow(arrow) => arrow.r#async,
+        }
+    }
+
+    fn is_generator(self) -> bool {
+        matches!(self, Self::Function(function) if function.generator)
+    }
+
+    fn span(self) -> Span {
+        match self {
+            Self::Function(function) => function.span,
+            Self::Arrow(arrow) => arrow.span,
+        }
+    }
+
+    fn params_start(self) -> u32 {
+        match self {
+            Self::Function(function) => function.params.span.start,
+            Self::Arrow(arrow) => arrow.params.span.start,
+        }
+    }
+
+    fn param_count(self) -> usize {
+        let params = match self {
+            Self::Function(function) => &function.params,
+            Self::Arrow(arrow) => &arrow.params,
+        };
+        params.items.len() + usize::from(params.rest.is_some())
+    }
+
+    fn inner_head(self) -> String {
+        match self {
+            Self::Arrow(_) => "async ".to_string(),
+            Self::Function(function) => {
+                let name = function.id.as_ref().map_or("", |id| id.name.as_str());
+                format!("async function {name}")
+            }
+        }
+    }
+
+    fn outer_binding(self) -> Option<&'static str> {
+        let mut finder =
+            OuterBindingFinder { is_arrow: matches!(self, Self::Arrow(_)), found: None };
+        match self {
+            Self::Function(function) => {
+                walk::walk_function(&mut finder, function, ScopeFlags::empty());
+            }
+            Self::Arrow(arrow) => walk::walk_arrow_function_expression(&mut finder, arrow),
+        }
+        finder.found
+    }
+}
+
+/// Finds `this`, `super` and an arrow's `arguments`, which come from outside the function
+/// but can't be part of its cache key.
+struct OuterBindingFinder {
+    is_arrow: bool,
+    found: Option<&'static str>,
+}
+
+impl<'a> Visit<'a> for OuterBindingFinder {
+    fn visit_this_expression(&mut self, _this: &ThisExpression) {
+        self.found = Some("this");
+    }
+
+    fn visit_super(&mut self, _super: &Super) {
+        self.found = Some("super");
+    }
+
+    fn visit_identifier_reference(&mut self, ident: &IdentifierReference<'a>) {
+        if self.is_arrow && ident.name == "arguments" {
+            self.found = Some("arguments");
+        }
+    }
+
+    fn visit_function(&mut self, _function: &Function<'a>, _flags: ScopeFlags) {}
+
+    fn visit_class_body(&mut self, _body: &ClassBody<'a>) {}
+}
+
+#[derive(Default)]
+struct Captures {
+    module: Vec<String>,
+    local: Vec<String>,
+}
+
+/// Collects the outer values a cached function reads. A local helper function can't be part
+/// of a cache key, so the values it reads stand in for it.
+struct CaptureCollector<'s, 'a> {
+    semantic: &'s Semantic<'a>,
+    own_symbol: Option<SymbolId>,
+    outer_scope_node: NodeId,
+    seen: FxHashSet<SymbolId>,
+    captures: Captures,
+}
+
+impl CaptureCollector<'_, '_> {
+    fn outer_symbols(&self, span: Span) -> Vec<SymbolId> {
+        let scoping = self.semantic.scoping();
+        self.semantic
+            .nodes()
+            .iter()
+            .filter_map(|node| match node.kind() {
+                AstKind::IdentifierReference(ident) if span.contains_inclusive(ident.span) => {
+                    let reference = scoping.get_reference(ident.reference_id.get()?);
+                    reference.symbol_id().filter(|_| reference.is_value())
+                }
+                _ => None,
+            })
+            .filter(|symbol| !span.contains_inclusive(scoping.symbol_span(*symbol)))
+            .collect()
+    }
+
+    fn is_module_level(&self, symbol: SymbolId) -> bool {
+        let scoping = self.semantic.scoping();
+        scoping.symbol_scope_id(symbol) == scoping.root_scope_id()
+    }
+
+    fn is_visible_to_cached_function(&self, symbol: SymbolId) -> bool {
+        let scoping = self.semantic.scoping();
+        let scope = self.semantic.nodes().get_node(self.outer_scope_node).scope_id();
+        scoping.find_binding(scope, scoping.symbol_ident(symbol)) == Some(symbol)
+    }
+
+    fn collect(&mut self, span: Span) {
+        for symbol in self.outer_symbols(span) {
+            if Some(symbol) == self.own_symbol || !self.seen.insert(symbol) {
+                continue;
+            }
+            let name = self.semantic.scoping().symbol_name(symbol).to_string();
+            if self.is_module_level(symbol) {
+                self.captures.module.push(name);
+            } else if !self.collect_helper(symbol) {
+                self.captures.local.push(name);
+            }
+        }
+    }
+
+    fn collect_helper(&mut self, symbol: SymbolId) -> bool {
+        let Some(helper) = local_function(self.semantic, symbol) else {
+            return false;
+        };
+        if matches!(helper, FunctionNode::Arrow(_)) && helper.outer_binding().is_some() {
+            return false;
+        }
+        let locals: Vec<SymbolId> = self
+            .outer_symbols(helper.span())
+            .into_iter()
+            .filter(|outer| *outer != symbol && !self.is_module_level(*outer))
+            .collect();
+        if !locals.iter().all(|local| self.is_visible_to_cached_function(*local)) {
+            return false;
+        }
+        for local in locals {
+            if Some(local) == self.own_symbol || !self.seen.insert(local) {
+                continue;
+            }
+            if !self.collect_helper(local) {
+                self.captures.local.push(self.semantic.scoping().symbol_name(local).to_string());
+            }
+        }
+        true
+    }
+}
+
+fn local_function<'a>(semantic: &Semantic<'a>, symbol: SymbolId) -> Option<FunctionNode<'a>> {
+    let scoping = semantic.scoping();
+    if scoping.symbol_is_mutated(symbol) || !scoping.symbol_redeclarations(symbol).is_empty() {
+        return None;
+    }
+    match semantic.nodes().kind(scoping.symbol_declaration(symbol)) {
+        AstKind::Function(function) => Some(FunctionNode::Function(function)),
+        AstKind::VariableDeclarator(declarator) if declarator.id.is_binding_identifier() => {
+            FunctionNode::from_expression(declarator.init.as_ref()?)
+        }
+        _ => None,
+    }
+}
+
+fn assigned_symbol(semantic: &Semantic<'_>, node: &AstNode<'_>) -> Option<SymbolId> {
+    let AstKind::VariableDeclarator(declarator) = semantic.nodes().parent_kind(node.id()) else {
+        return None;
+    };
+    let symbol = declarator.id.get_binding_identifier()?.symbol_id.get()?;
+    (!semantic.scoping().symbol_is_mutated(symbol)).then_some(symbol)
+}
+
+fn display_name(
+    source: &str,
+    semantic: &Semantic<'_>,
+    node: &AstNode<'_>,
+    function: FunctionNode<'_>,
+) -> String {
+    if let FunctionNode::Function(function) = function
+        && let Some(id) = &function.id
+    {
+        return id.name.to_string();
+    }
+    let key_text = |span: Span| {
+        source[span.start as usize..span.end as usize].trim_matches(['"', '\'']).to_string()
+    };
+    match semantic.nodes().parent_kind(node.id()) {
+        AstKind::VariableDeclarator(declarator) => {
+            declarator.id.get_binding_identifier().map(|id| id.name.to_string())
+        }
+        AstKind::ObjectProperty(property) => Some(key_text(property.key.span())),
+        AstKind::ObjectMethodProperty(method) => Some(key_text(method.key.span())),
+        AstKind::MethodDefinition(method) => Some(key_text(method.key.span())),
+        AstKind::PropertyDefinition(property) => Some(key_text(property.key.span())),
+        _ => None,
+    }
+    .unwrap_or_else(|| "anonymous".to_string())
+}
+
+fn is_file_level_export(semantic: &Semantic<'_>, node: &AstNode<'_>) -> bool {
+    let nodes = semantic.nodes();
+    match nodes.parent_kind(node.id()) {
+        AstKind::ExportDefaultDeclaration(_) => true,
+        AstKind::VariableDeclarator(_) => {
+            let declaration = nodes.parent_id(nodes.parent_id(node.id()));
+            matches!(nodes.parent_kind(declaration), AstKind::ExportDeclaration(_))
+        }
+        _ => false,
+    }
+}
+
+fn unsupported(source: &str, function: FunctionNode<'_>, name: &str, why: &str) -> TransformError {
+    let line = source[..function.span().start as usize].matches('\n').count() + 1;
+    TransformError::Unsupported(format!("`{name}` on line {line} {why}"))
+}
+
+fn check_supported(
+    source: &str,
+    function: FunctionNode<'_>,
+    name: &str,
+) -> Result<(), TransformError> {
+    if function.is_generator() {
+        return Err(unsupported(
+            source,
+            function,
+            name,
+            "is a generator, which can't be cached. Return the finished value instead.",
+        ));
+    }
+    if let Some(binding) = function.outer_binding() {
+        return Err(unsupported(
+            source,
+            function,
+            name,
+            &format!(
+                "uses `{binding}`, which isn't part of the cache key. Pass the values it needs as arguments."
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn wrap_in_place(
+    function: FunctionNode<'_>,
+    kind: &str,
+    ref_id: &str,
+    captures: &Captures,
+) -> Vec<Edit> {
+    let ref_id = hoist::js_string(ref_id);
+    let open = format!(
+        "(...$$cacheArgs) {}{{ try {{ return $$cache__({}, {ref_id}, {}, ($$module, $$local, ...$$rest) => ({}",
+        if matches!(function, FunctionNode::Arrow(_)) { "=> " } else { "" },
+        hoist::js_string(kind),
+        function.param_count(),
+        function.inner_head(),
+    );
+    let mut module = ref_id;
+    for name in &captures.module {
+        let _ = write!(module, ", {name}");
+    }
+    let close = format!(
+        ")(...$$rest), [[{module}], [{}], ...$$cacheArgs]); }} catch (e) {{ if (e !== null && typeof e === \"object\" && typeof e.then === \"function\") return await e; throw e; }} }}",
+        captures.local.join(", "),
+    );
+
+    let mut edits = vec![Edit::insert(function.params_start(), open)];
+    if let Some(body) = function.body() {
+        edits.extend(
+            directive::leading_framework_directive_spans(&body.directives, &body.statements)
+                .into_iter()
+                .map(|span| Edit { span, text: String::new() }),
+        );
+    }
+    edits.push(Edit::insert(function.span().end, close));
+    edits
+}
+
+/// Wraps every cached function that isn't a top-level declaration where it stands, so it
+/// keeps its access to the variables around it.
+pub fn wrap_nested_functions(
+    source: &str,
+    filename: &str,
+    hash_salt: &str,
+    program: &Program<'_>,
+    top_level: &FxHashSet<Span>,
+) -> Result<Vec<Edit>, TransformError> {
+    let file_kind = directive::extract_file_level_cache_kind(&program.directives, &program.body);
+    let semantic = SemanticBuilder::new().with_build_nodes(true).build(program).semantic;
+    let mut edits = Vec::new();
+    let mut index = 0usize;
+
+    for node in semantic.nodes().iter() {
+        let Some(function) = FunctionNode::from_kind(node.kind()) else { continue };
+        let body = function.body();
+        if !function.is_async() || top_level.contains(&node.kind().span()) {
+            continue;
+        }
+        let own_kind = body
+            .filter(|body| directive::has_use_cache_directive(&body.directives, &body.statements))
+            .map(|body| {
+                directive::extract_cache_kind(&body.directives, &body.statements)
+                    .filter(|kind| !kind.is_empty())
+                    .unwrap_or_else(|| "default".to_string())
+            });
+        let kind = if let Some(kind) = own_kind {
+            kind
+        } else if let Some(kind) = &file_kind
+            && is_file_level_export(&semantic, node)
+        {
+            kind.clone()
+        } else {
+            continue;
+        };
+
+        let name = display_name(source, &semantic, node, function);
+        check_supported(source, function, &name)?;
+
+        let mut collector = CaptureCollector {
+            semantic: &semantic,
+            own_symbol: assigned_symbol(&semantic, node),
+            outer_scope_node: semantic.nodes().parent_id(node.id()),
+            seen: FxHashSet::default(),
+            captures: Captures::default(),
+        };
+        collector.collect(function.span());
+
+        let ref_id =
+            id::generate_reference_id(hash_salt, filename, &format!("{name}#{index}"), true);
+        edits.extend(wrap_in_place(function, &kind, &ref_id, &collector.captures));
+        index += 1;
+    }
+
+    Ok(edits)
+}

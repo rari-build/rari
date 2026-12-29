@@ -1,0 +1,43 @@
+import type { Metadata } from 'rari'
+import { headers } from 'rari/headers'
+import React, { cache } from 'react'
+
+// oxlint-disable-next-line typescript/require-await async mirrors a real data loader
+const load = cache(async (key: string) => ({ key, load: crypto.randomUUID() }))
+
+const loadWithDefaultImport = React.cache(load)
+
+async function pause(): Promise<void> {
+  return new Promise(resolve => {
+    setTimeout(resolve, 5)
+  })
+}
+
+async function Child() {
+  await pause()
+  return <p data-testid="child">{(await load('a')).load}</p>
+}
+
+export default async function ReactCachePage() {
+  await headers()
+  const before = await load('a')
+  await pause()
+  const after = await load('a')
+  const other = await load('b')
+  const viaDefault = await loadWithDefaultImport('a')
+
+  return (
+    <div>
+      <h1>React.cache Test</h1>
+      <p data-testid="before">{before.load}</p>
+      <p data-testid="after">{after.load}</p>
+      <p data-testid="other">{other.load}</p>
+      <p data-testid="default-import">{viaDefault.load}</p>
+      <Child />
+    </div>
+  )
+}
+
+export const metadata: Metadata = {
+  title: 'React.cache Test',
+}

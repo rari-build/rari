@@ -1,3 +1,5 @@
+import { replaceOnce } from './replace-once.ts'
+
 const BYTE_LENGTH = 'Buffer.byteLength(chunk, "utf8")'
 const BYTE_LENGTH_REPLACEMENT = 'chunk.length'
 
@@ -51,18 +53,6 @@ const COMPLETE_WRITING_REPLACEMENT = `function flushText(destination) {
 function completeWriting(destination) {
   flushText(destination);
 `
-
-function replaceOnce(source: string, from: string, to: string, context: string): string {
-  const count = source.split(from).length - 1
-  if (count !== 1) {
-    throw new Error(
-      `Failed to patch react-dom-server Node build: expected one match for ${context}, found ${count}. ` +
-        `The react-dom sources likely changed shape after a version bump; ` +
-        `update the anchors in tools/bundle-react-esm/patch-fizz-node.ts.`,
-    )
-  }
-  return source.replace(from, () => to)
-}
 
 export function patchFizzNodeForRari(source: string): string {
   const replacements = [

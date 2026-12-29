@@ -4,7 +4,7 @@ use rari_ast::oxc::{ast::ast::Function, span::Span};
 
 use crate::directive;
 
-fn js_string(value: &str) -> String {
+pub(crate) fn js_string(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');
     for ch in value.chars() {

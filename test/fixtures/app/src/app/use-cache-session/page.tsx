@@ -3,13 +3,6 @@ import type { CookieStore } from 'rari/headers'
 import { cookies } from 'rari/headers'
 import { cache } from 'react'
 
-let calls = 0
-
-function countCall(): number {
-  calls += 1
-  return calls
-}
-
 const getRememberedSession = cache(async () => ({
   session: (await cookies()).get('session')?.value ?? 'none',
 }))
@@ -17,7 +10,7 @@ const getRememberedSession = cache(async () => ({
 // oxlint-disable-next-line typescript/require-await async is required for the 'use cache' transform
 async function fromValue(session: string) {
   'use cache'
-  return `${session}/${countCall()}`
+  return `${session}/${crypto.randomUUID()}`
 }
 
 // oxlint-disable-next-line typescript/require-await async is required for the 'use cache' transform
@@ -58,6 +51,7 @@ export default async function UseCacheSessionPage() {
     <div>
       <h1>use cache session Test</h1>
       <p data-testid="value">{await fromValue(session)}</p>
+      <p data-testid="value-again">{await fromValue(session)}</p>
       <p data-testid="store">{await resultOrError(async () => fromStore(store))}</p>
       <Remembered />
       <CachedGreeting name={session} />
