@@ -1,7 +1,17 @@
 import type { Socket } from 'node:net'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { cp, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -75,13 +85,24 @@ async function createRedisProxy() {
   }
 }
 
+async function linkPackages(from: string, to: string): Promise<void> {
+  await mkdir(to)
+  for (const name of await readdir(from)) {
+    if (name.startsWith('.')) continue
+    const source = join(from, name)
+    const target = join(to, name)
+    if (name.startsWith('@')) await linkPackages(source, target)
+    else await symlink(await realpath(source), target, 'junction')
+  }
+}
+
 async function createApp(redisUrl: string, buildId: string, onCleanup: OnCleanup): Promise<string> {
   const app = await mkdtemp(join(tmpdir(), 'rari-instances-'))
   onCleanup(async () => rm(app, { recursive: true, force: true, maxRetries: 5 }))
   for (const dir of ['dist', 'public', 'src'])
     await cp(join(FIXTURE, dir), join(app, dir), { recursive: true })
   await cp(join(FIXTURE, 'package.json'), join(app, 'package.json'))
-  await symlink(join(FIXTURE, 'node_modules'), join(app, 'node_modules'), 'junction')
+  await linkPackages(join(FIXTURE, 'node_modules'), join(app, 'node_modules'))
 
   const configPath = join(app, 'dist/server/config.json')
   const config: unknown = JSON.parse(await readFile(configPath, 'utf8'))
