@@ -699,8 +699,9 @@ impl Env {
         self.ref_tracker.borrow_mut().remove(id)
     }
 
-    /// Queues a GC-collected reference's finalizer to run at the next JS-safe
-    /// point on the event loop, the way Node drains finalizers from a
+    /// Queues a GC-collected reference's finalizer, or one that an addon posted
+    /// with `node_api_post_finalizer`, to run at the next JS-safe point on the
+    /// event loop, the way Node drains finalizers from a
     /// `SetImmediate` rather than from the GC.
     ///
     /// napi finalizers are allowed to call back into JavaScript (e.g.

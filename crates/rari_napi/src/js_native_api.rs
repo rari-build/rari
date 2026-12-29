@@ -12,7 +12,7 @@ use napi_sym::napi_sym;
 const INT_MAX: libc::c_int = libc::c_int::MAX;
 
 use super::util::{
-    SendPtr, check_new_from_utf8, check_new_from_utf8_len, get_array_buffer_ptr,
+    check_new_from_utf8, check_new_from_utf8_len, get_array_buffer_ptr,
     make_external_backing_store, napi_clear_last_error, napi_set_last_error,
     v8_name_from_property_descriptor,
 };
@@ -4004,16 +4004,12 @@ fn node_api_post_finalizer(
 ) -> napi_status {
     let env = check_env!(env);
 
-    // Schedule the finalizer to run on the next event loop tick,
-    // matching Node.js behavior. This is the public API equivalent
-    // of the internal deferred-finalizer mechanism.
-    let sender = env.async_work_sender.clone();
-    let env_send = SendPtr(std::ptr::from_mut::<Env>(env));
-    let data_send = SendPtr(finalize_data);
-    let hint_send = SendPtr(finalize_hint);
-    sender.spawn(move |_scope| unsafe {
-        finalize_cb(env_send.take() as _, data_send.take().cast_mut(), hint_send.take().cast_mut());
-    });
+    // Runs on the next event loop tick, matching Node.js behavior, or at teardown
+    // if the event loop never runs again.
+    // SAFETY: `env` is live, and addons only call this on the isolate's thread.
+    unsafe {
+        Env::defer_gc_finalizer(env, finalize_cb, finalize_data, finalize_hint);
+    }
 
     napi_clear_last_error(env)
 }
