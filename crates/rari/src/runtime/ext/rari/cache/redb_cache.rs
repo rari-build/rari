@@ -227,22 +227,6 @@ fn read_from_database(
     Ok(String::from_utf8(payload).ok())
 }
 
-fn write_to_database(
-    database: &Arc<redb::Database>,
-    key: &str,
-    payload: &[u8],
-    expires_at_ms: u64,
-) -> Result<(), RedbCacheError> {
-    let encoded = encode_entry(expires_at_ms, payload);
-    let tx = database.begin_write()?;
-    {
-        let mut table = tx.open_table(TABLE_DEFINITION)?;
-        table.insert(key, encoded.as_slice())?;
-    }
-    tx.commit()?;
-    Ok(())
-}
-
 fn delete_key(database: &Arc<redb::Database>, key: &str) -> Result<(), RedbCacheError> {
     let tx = database.begin_write()?;
     {
@@ -309,8 +293,16 @@ fn tags_unchanged_since(
     since: u64,
 ) -> Result<bool, RedbCacheError> {
     let tx = database.begin_read()?;
-    let revalidated_tags = tx.open_table(TAGS)?;
-    let forgotten = counter(&tx.open_table(COUNTERS)?, FORGOTTEN_TAGS_REVALIDATED_AT)?;
+    tags_unchanged_in(&tx.open_table(TAGS)?, &tx.open_table(COUNTERS)?, tags, since)
+}
+
+fn tags_unchanged_in(
+    revalidated_tags: &impl ReadableTable<&'static str, u64>,
+    counters: &impl ReadableTable<&'static str, u64>,
+    tags: &[String],
+    since: u64,
+) -> Result<bool, RedbCacheError> {
+    let forgotten = counter(counters, FORGOTTEN_TAGS_REVALIDATED_AT)?;
     for tag in tags {
         let revalidated_at = revalidated_tags.get(tag.as_str())?.map_or(forgotten, |at| at.value());
         if revalidated_at > since {
@@ -364,10 +356,14 @@ fn write_stamped(
     since: u64,
     expires_at_ms: u64,
 ) -> Result<(), RedbCacheError> {
-    if !tags_unchanged_since(database, tags, since)? {
+    let encoded = encode_entry(expires_at_ms, &encode_stamped(value, tags, since)?);
+    let tx = database.begin_write()?;
+    if !tags_unchanged_in(&tx.open_table(TAGS)?, &tx.open_table(COUNTERS)?, tags, since)? {
         return Ok(());
     }
-    write_to_database(database, key, &encode_stamped(value, tags, since)?, expires_at_ms)
+    tx.open_table(TABLE_DEFINITION)?.insert(key, encoded.as_slice())?;
+    tx.commit()?;
+    Ok(())
 }
 
 fn get_redb_state(state: &Rc<RefCell<OpState>>) -> Result<Arc<RedbCacheState>, RedbCacheError> {
@@ -473,6 +469,22 @@ mod tests {
         open_database(&path).expect("create db")
     }
 
+    fn write_to_database(
+        database: &Arc<redb::Database>,
+        key: &str,
+        payload: &[u8],
+        expires_at_ms: u64,
+    ) -> Result<(), RedbCacheError> {
+        let encoded = encode_entry(expires_at_ms, payload);
+        let tx = database.begin_write()?;
+        {
+            let mut table = tx.open_table(TABLE_DEFINITION)?;
+            table.insert(key, encoded.as_slice())?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     fn cleanup_expired_all(database: &Arc<redb::Database>) -> Result<usize, RedbCacheError> {
         let now = now_ms()?;
         let mut expired_keys: Vec<String> = Vec::new();
@@ -546,6 +558,30 @@ mod tests {
         write_tagged(&db, "k", "posts", revalidations(&db).expect("version"));
         revalidate_tag(&db, "users", MAX_REVALIDATED_TAGS).expect("revalidate");
         assert!(stored(&db, "k").is_some());
+    }
+
+    #[test]
+    fn a_write_overtaken_by_a_revalidation_keeps_the_newer_entry() {
+        let db = open_temp_db("tags-overtaken-write");
+        let tags = ["posts".to_string()];
+        let tx = db.begin_write().expect("begin");
+        let overtaken = {
+            let db = Arc::clone(&db);
+            thread::spawn(move || write_tagged(&db, "k", "posts", 0))
+        };
+        sleep(Duration::from_millis(200));
+
+        tx.open_table(COUNTERS).expect("counters").insert(REVALIDATIONS, 1).expect("count");
+        tx.open_table(TAGS).expect("tags").insert("posts", 1).expect("tag");
+        let newer = encode_entry(EXPIRY_NEVER, &encode_stamped("newer", &tags, 1).expect("encode"));
+        tx.open_table(TABLE_DEFINITION)
+            .expect("entries")
+            .insert("k", newer.as_slice())
+            .expect("entry");
+        tx.commit().expect("commit");
+        overtaken.join().expect("overtaken write");
+
+        assert_eq!(stored(&db, "k").as_deref(), Some("newer"));
     }
 
     #[test]

@@ -289,6 +289,9 @@ impl JsRuntimePool {
     }
 
     fn heal_eligible(&self, idx: usize) -> bool {
+        if self.is_healthy(idx) || self.heal_after_ms == HEAL_DISABLED {
+            return false;
+        }
         let unhealthy_since_ms =
             self.unhealthy_since_ms.get(idx).map(|s| s.load(Ordering::Acquire)).unwrap_or(0);
         let already_attempted =

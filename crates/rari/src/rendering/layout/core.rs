@@ -277,7 +277,6 @@ impl LayoutHtmlCache {
         let LayoutEntryHeader { tags, revalidations } =
             serde_json::from_slice(&bytes[..newline]).ok()?;
         if !shared_use_cache::tags_unchanged_since(&tags, revalidations) {
-            let _ = self.handler.invalidate(&ns_key).await;
             return None;
         }
         match String::from_utf8(bytes[newline + 1..].to_vec()) {
@@ -1840,8 +1839,10 @@ impl LayoutRenderer {
 #[cfg(test)]
 #[expect(clippy::expect_used)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use super::*;
-    use crate::server::cache::handler::NoOpCacheHandler;
+    use crate::server::cache::handler::{NoOpCacheHandler, SetOutcome};
 
     #[test]
     fn nav_payload_uses_text_unless_the_composer_sent_binary() {
@@ -1995,6 +1996,70 @@ mod tests {
                 .expect("insert");
             assert_eq!(cache.get(7).await.as_deref(), expected);
         }
+    }
+
+    #[derive(Debug)]
+    struct ReplacesEntryDuringFirstRead {
+        entries: Arc<MemoryCacheHandler>,
+        tags: Vec<String>,
+        replaced: AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl CacheHandler for ReplacesEntryDuringFirstRead {
+        async fn get(&self, key: &str) -> Result<Option<Vec<u8>>, CacheError> {
+            let observed = self.entries.get(key).await?;
+            if !self.replaced.swap(true, Ordering::Relaxed) {
+                LayoutHtmlCache::with_handler(Arc::clone(&self.entries) as Arc<_>)
+                    .insert_with_tags(7, "fresh".to_string(), &self.tags, None)
+                    .await?;
+            }
+            Ok(observed)
+        }
+        async fn set(
+            &self,
+            key: &str,
+            value: Vec<u8>,
+            ttl_secs: u64,
+        ) -> Result<SetOutcome, CacheError> {
+            self.entries.set(key, value, ttl_secs).await
+        }
+        async fn set_with_tags(
+            &self,
+            key: &str,
+            value: Vec<u8>,
+            ttl_secs: u64,
+            tags: &[String],
+        ) -> Result<SetOutcome, CacheError> {
+            self.entries.set_with_tags(key, value, ttl_secs, tags).await
+        }
+        async fn invalidate(&self, key: &str) -> Result<bool, CacheError> {
+            self.entries.invalidate(key).await
+        }
+        async fn invalidate_by_tag(&self, tag: &str) -> Result<(), CacheError> {
+            self.entries.invalidate_by_tag(tag).await
+        }
+        async fn clear(&self) -> Result<(), CacheError> {
+            self.entries.clear().await
+        }
+        fn get_all_keys(&self) -> Vec<String> {
+            self.entries.get_all_keys()
+        }
+    }
+
+    #[tokio::test]
+    async fn rejecting_stale_layout_html_keeps_a_concurrent_replacement() {
+        let tags = vec!["layout-replaced-during-read".to_string()];
+        let cache = LayoutHtmlCache::with_handler(Arc::new(ReplacesEntryDuringFirstRead {
+            entries: Arc::new(MemoryCacheHandler::default()),
+            tags: tags.clone(),
+            replaced: AtomicBool::new(false),
+        }));
+        cache.insert_with_tags(7, "stale".to_string(), &tags, None).await.expect("insert");
+        shared_use_cache::revalidate_tags(tags);
+
+        assert_eq!(cache.get(7).await, None);
+        assert_eq!(cache.get(7).await.as_deref(), Some("fresh"));
     }
 
     #[tokio::test]

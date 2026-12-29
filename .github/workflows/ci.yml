@@ -496,19 +496,26 @@ jobs:
   check-proofs:
     needs: changes
     if: needs.changes.outputs.proofs == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: namespace-profile-rari-linux-amd64
     timeout-minutes: 20
     permissions:
       actions: write
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: namespacelabs/nscloud-checkout-action@c79409f8642d7fca9c1169a97f84d7ada5de1f9e # v9.0.2
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # v1
+        with:
+          toolchain: stable
 
       - name: Allow the proof sandbox
         run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap zstd
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
 
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
 
