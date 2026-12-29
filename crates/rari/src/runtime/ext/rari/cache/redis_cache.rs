@@ -13,14 +13,13 @@ use rustc_hash::FxHashMap;
 use tokio::{sync::Mutex, time};
 use uuid::Uuid;
 
-use super::{MAX_REVALIDATED_TAGS, RemoteHit, RemoteRead};
+use super::{MAX_REVALIDATED_TAGS, RemoteHit, RemoteRead, ttl_policy::ttl_ms_to_secs};
 use crate::{
     runtime::{ext::ExtensionTrait, shared_use_cache},
     server::config::Config,
 };
 
 const DEFAULT_TTL_SECS: u64 = 60;
-const MS_PER_SEC: u64 = 1_000;
 const REDIS_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub const TEST_REDIS_URL: &str = "redis://localhost:6379";
@@ -395,7 +394,8 @@ impl RedisCacheState {
         tags: &[String],
         since: &Version,
     ) -> Result<(), RedisCacheError> {
-        let ttl_secs = if ttl_ms == 0 { self.default_ttl_secs } else { ttl_ms_to_secs(ttl_ms) };
+        let ttl_secs =
+            if ttl_ms == 0 { self.default_ttl_secs } else { u64::from(ttl_ms_to_secs(ttl_ms)) };
         let mut cmd = self.script(WRITE_SCRIPT, &[key]);
         cmd.arg(&since.epoch)
             .arg(since.revalidations)
@@ -518,10 +518,6 @@ pub enum RedisCacheError {
     Tags(#[from] serde_json::Error),
     #[error("invalid redis cache version")]
     InvalidVersion,
-}
-
-fn ttl_ms_to_secs(ttl_ms: u32) -> u64 {
-    u64::from(ttl_ms).saturating_add(MS_PER_SEC - 1).saturating_div(MS_PER_SEC).max(1)
 }
 
 fn js_error(error: &impl Display) -> JsErrorBox {

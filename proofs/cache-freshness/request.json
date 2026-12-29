@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "compilation": {
+    "source_root": "../../crates/rari/src/runtime",
+    "crate_root": "freshness_policy.rs",
+    "crate_name": "freshness_policy",
+    "source_files": ["freshness_policy.rs"]
+  },
+  "scope": { "kind": "crate" },
+  "proof": {
+    "source_root": "..",
+    "sources": [
+      { "module": "Spec", "path": "cache-freshness/Spec.lean", "role": "specification" },
+      { "module": "Scalars", "path": "common/Scalars.lean", "role": "proof" },
+      { "module": "Proof", "path": "cache-freshness/Proof.lean", "role": "proof" }
+    ]
+  }
+}
