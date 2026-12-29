@@ -1276,18 +1276,35 @@ mod tests {
             }
         }
 
-        #[tokio::test]
-        async fn native_addon_objects_are_finalized_when_the_runtime_stops() {
+        async fn finalized_when_stopped(wrap: &str) -> String {
             let addon = NativeAddon::build();
             let runtime = JsExecutionRuntime::with_pool_size(None, 1);
-            let wrap = r#"globalThis.wrapped = [{}, {}];
-                addon.wrap(wrapped[0], log, "first");
-                addon.wrap(wrapped[1], log, "second");"#;
-            addon.run(&runtime, wrap).await;
+            addon.run(&runtime, &format!("globalThis.wrapped = [{{}}, {{}}, {{}}]; {wrap}")).await;
             assert!(!addon.log().exists(), "live objects must not be finalized");
 
             drop(runtime);
-            assert_eq!(addon.finalized().await, "second 0\nfirst 0\n");
+            addon.finalized().await
+        }
+
+        #[tokio::test]
+        async fn native_addon_objects_are_finalized_when_the_runtime_stops() {
+            let wrap = r#"addon.wrap(wrapped[0], log, "first");
+                addon.wrap(wrapped[1], log, "second");"#;
+            assert_eq!(finalized_when_stopped(wrap).await, "second 0\nfirst 0\n");
+        }
+
+        #[tokio::test]
+        async fn a_finalizer_can_cancel_another_when_the_runtime_stops() {
+            let wrap = r#"addon.wrap(wrapped[0], log, "first");
+                addon.wrap(wrapped[1], log, "canceled");
+                addon.wrapThenUnwrap(wrapped[2], log, "last", wrapped[1]);"#;
+            assert_eq!(finalized_when_stopped(wrap).await, "last 0\nfirst 0\n");
+        }
+
+        #[tokio::test]
+        async fn a_finalizer_can_register_another_when_the_runtime_stops() {
+            let wrap = r#"addon.wrapThenWrap(wrapped[0], log, "first");"#;
+            assert_eq!(finalized_when_stopped(wrap).await, "first 0\nanother 0\n");
         }
 
         #[tokio::test]
