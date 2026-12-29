@@ -1146,4 +1146,160 @@ mod tests {
             })
         );
     }
+
+    #[tokio::test]
+    async fn structured_clone_moves_transferred_buffers() {
+        let result = JsExecutionRuntime::with_pool_size(None, 1)
+            .execute_script(
+                "structured_clone_transfer".into(),
+                r"(async () => {
+                    const buffer = new Uint8Array([1, 2, 3]).buffer;
+                    const clone = structuredClone({ buffer }, { transfer: [buffer] });
+
+                    const { port1, port2 } = new MessageChannel();
+                    const posted = new Uint8Array([4, 5]).buffer;
+                    const received = new Promise((resolve) => {
+                        port2.onmessage = (event) => resolve(event.data);
+                    });
+                    port1.postMessage(posted, [posted]);
+                    const message = await received;
+                    port1.close();
+                    port2.close();
+
+                    const shared = new Uint8Array(new SharedArrayBuffer(1));
+                    structuredClone(shared)[0] = 6;
+
+                    let again = null;
+                    try {
+                        structuredClone(buffer, { transfer: [buffer] });
+                    } catch (error) {
+                        again = error.name;
+                    }
+                    return {
+                        cloned: [...new Uint8Array(clone.buffer)],
+                        original: buffer.detached,
+                        received: [...new Uint8Array(message)],
+                        posted: posted.detached,
+                        shared: shared[0],
+                        again,
+                    };
+                })()"
+                    .into(),
+            )
+            .await
+            .expect("clone script should run");
+
+        assert_eq!(
+            result,
+            serde_json::json!({
+                "cloned": [1, 2, 3], "original": true,
+                "received": [4, 5], "posted": true,
+                "shared": 6, "again": "DataCloneError",
+            })
+        );
+    }
+
+    #[cfg(unix)]
+    mod native_addons {
+        use std::{path::PathBuf, process::Command};
+
+        use tokio::time::sleep;
+
+        use super::*;
+
+        struct NativeAddon {
+            dir: PathBuf,
+        }
+
+        impl NativeAddon {
+            fn build() -> Self {
+                let dir = env::temp_dir().join(format!("rari-addon-{}", Uuid::new_v4()));
+                fs::create_dir_all(&dir).expect("create addon dir");
+                let mut rustc = Command::new("rustc");
+                rustc.args([
+                    "--edition",
+                    "2024",
+                    "--crate-type",
+                    "cdylib",
+                    "--crate-name",
+                    "addon",
+                ]);
+                if cfg!(target_os = "macos") {
+                    rustc.args(["-C", "link-args=-undefined dynamic_lookup"]);
+                }
+                let status = rustc
+                    .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/napi/addon.rs"))
+                    .arg("-o")
+                    .arg(dir.join("addon.node"))
+                    .status()
+                    .expect("run rustc");
+                assert!(status.success(), "the addon should compile");
+                Self { dir }
+            }
+
+            async fn run(&self, runtime: &JsExecutionRuntime, body: &str) -> Value {
+                let script = format!(
+                    r#"(async () => {{
+                        const {{ createRequire }} = await import("node:module");
+                        const addon = createRequire({0:?})({0:?});
+                        const log = {1:?};
+                        {body}
+                    }})()"#,
+                    self.dir.join("addon.node"),
+                    self.log(),
+                );
+                runtime
+                    .execute_script("addon".into(), script)
+                    .await
+                    .expect("addon script should run")
+            }
+
+            fn log(&self) -> PathBuf {
+                self.dir.join("finalized")
+            }
+
+            async fn finalized(&self) -> String {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                loop {
+                    let log = fs::read_to_string(self.log()).unwrap_or_default();
+                    if log.lines().count() >= 2 || Instant::now() > deadline {
+                        return log;
+                    }
+                    sleep(Duration::from_millis(20)).await;
+                }
+            }
+        }
+
+        impl Drop for NativeAddon {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.dir);
+            }
+        }
+
+        #[tokio::test]
+        async fn native_addon_objects_are_finalized_when_the_runtime_stops() {
+            let addon = NativeAddon::build();
+            let runtime = JsExecutionRuntime::with_pool_size(None, 1);
+            let wrap = r#"globalThis.wrapped = [{}, {}];
+                addon.wrap(wrapped[0], log, "first");
+                addon.wrap(wrapped[1], log, "second");"#;
+            addon.run(&runtime, wrap).await;
+            assert!(!addon.log().exists(), "live objects must not be finalized");
+
+            drop(runtime);
+            assert_eq!(addon.finalized().await, "second 0\nfirst 0\n");
+        }
+
+        #[tokio::test]
+        async fn a_native_typed_array_whose_size_overflows_is_rejected() {
+            let addon = NativeAddon::build();
+            let overflow = r"try {
+                    return addon.overflow(new ArrayBuffer(16)).length;
+                } catch (error) {
+                    return `${error.name}: ${error.message}`;
+                }";
+            let result = addon.run(&JsExecutionRuntime::with_pool_size(None, 1), overflow).await;
+            assert_eq!(result, "RangeError: Invalid typed array length");
+        }
+    }
 }
