@@ -20,6 +20,7 @@ function markUseCacheDynamicContext(): void {
 }
 
 export async function cookies(): Promise<CookieStore> {
+  getRariGlobal().assertRequestDataAllowed?.('cookies')
   markUseCacheDynamicContext()
   const store = getRariGlobal().cookies?.()
   if (!store) {
@@ -30,6 +31,7 @@ export async function cookies(): Promise<CookieStore> {
 }
 
 export async function headers(): Promise<ReadonlyHeaders> {
+  getRariGlobal().assertRequestDataAllowed?.('headers')
   markUseCacheDynamicContext()
   const requestHeaders = getRariGlobal().headers?.()
   if (!requestHeaders) {

@@ -6,12 +6,22 @@ import { normalizeCacheLife } from './cache-life'
 export interface CacheScopeContext {
   life?: CacheLifeProfile
   tags: string[]
+  readonly shared: boolean
 }
 
 const storage = new AsyncLocalStorage<CacheScopeContext>()
 
-export async function runWithCacheContext<T>(fn: () => T | Promise<T>): Promise<T> {
-  return Promise.resolve(storage.run({ tags: [] }, fn))
+export async function runWithCacheContext<T>(kind: string, fn: () => T | Promise<T>): Promise<T> {
+  const shared = kind !== 'private' || storage.getStore()?.shared === true
+  return Promise.resolve(storage.run({ tags: [], shared }, fn))
+}
+
+export function assertRequestDataAllowed(api: string): void {
+  if (storage.getStore()?.shared !== true) return
+
+  throw new Error(
+    `[rari] ${api}() can't be used inside 'use cache' or 'use cache: remote', because every visitor shares the result. Call it outside and pass the values you need as arguments, or use 'use cache: private'.`,
+  )
 }
 
 export function getCacheContext(): CacheScopeContext {

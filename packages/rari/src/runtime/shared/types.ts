@@ -57,10 +57,10 @@ export interface GlobalWithRari {
     headers?: () => ReadonlyHeaders
     useCacheDynamicDepth?: number
     useCacheBuildId?: string
-    useCachePrivateKey?: string
     pageCacheTags?: Set<string>
     invalidateUseCache?: (input: Readonly<{ tag?: string; path?: string }>) => Promise<void>
     markUseCacheDynamic?: () => void
+    assertRequestDataAllowed?: (api: string) => void
   }
   '~clientComponents'?: Record<string, ComponentInfo>
 }

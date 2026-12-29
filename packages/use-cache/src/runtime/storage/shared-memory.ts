@@ -94,10 +94,7 @@ export function isPlainData(value: unknown, ancestors = new Set<object>(), depth
 export class SharedMemoryCacheStorage implements CacheStorage {
   private readonly local: LruCache<string, StampedValue>
 
-  constructor(
-    private readonly valuePrefix = '',
-    maxEntries = 1000,
-  ) {
+  constructor(maxEntries = 1000) {
     this.local = new LruCache<string, StampedValue>(maxEntries)
   }
 
@@ -123,7 +120,7 @@ export class SharedMemoryCacheStorage implements CacheStorage {
     const { generation } = current
     const writeToken = encodeWriteToken(current)
     const version = String(current.revalidations)
-    const json = getSharedUseCacheOp('get')?.(this.valuePrefix + key)
+    const json = getSharedUseCacheOp('get')?.(key)
     if (typeof json === 'string') {
       const parsed = parseJson(json)
       if (parsed.ok && isStampedValue(parsed.value) && isCurrent(parsed.value, generation))
@@ -132,7 +129,7 @@ export class SharedMemoryCacheStorage implements CacheStorage {
           writeToken,
           version,
         })
-      getSharedUseCacheOp('set')?.(this.valuePrefix + key, '', 0)
+      getSharedUseCacheOp('set')?.(key, '', 0)
     }
 
     const entry = this.local.get(key)
@@ -152,12 +149,12 @@ export class SharedMemoryCacheStorage implements CacheStorage {
 
     const json = isPlainData(value) ? JSON.stringify(value) : undefined
     if (json === undefined) {
-      getSharedUseCacheOp('set')?.(this.valuePrefix + key, '', 0)
+      getSharedUseCacheOp('set')?.(key, '', 0)
       this.local.set(key, { ...stamp, value }, options.ttlMs)
     } else {
       this.local.delete(key)
       const stamped = `${JSON.stringify(stamp).slice(0, -1)},"value":${json}}`
-      getSharedUseCacheOp('set')?.(this.valuePrefix + key, stamped, options.ttlMs)
+      getSharedUseCacheOp('set')?.(key, stamped, options.ttlMs)
     }
     registerUseCacheEntryTags(key, stamp.tags)
 
@@ -165,8 +162,7 @@ export class SharedMemoryCacheStorage implements CacheStorage {
   }
 
   async delete(key: string): Promise<void> {
-    getSharedUseCacheOp('delete')?.(this.valuePrefix + key)
-    if (this.valuePrefix !== '') getSharedUseCacheOp('delete')?.(key)
+    getSharedUseCacheOp('delete')?.(key)
     this.local.delete(key)
 
     return Promise.resolve()

@@ -1,43 +1,51 @@
+import type { TestStorageBackend } from './test'
 import type { CacheStorage } from './types'
-import { createHash } from 'node:crypto'
 import { hasSharedUseCacheOps } from '@/runtime/shared/deno-ops'
+import { getRariGlobal } from '@/runtime/shared/rari-global'
 import { MemoryCacheStorage } from './memory'
+import { nullCacheStorage } from './null'
 import { createRedbCacheStorage, hasRedbOps } from './redb'
 import { createRedisCacheStorage, hasRedisOps } from './redis'
-import { getConfiguredRemoteHandler, getPrivateCachePartitionKey } from './remote-ops'
+import { getConfiguredRemoteHandler } from './remote-ops'
 import { SharedMemoryCacheStorage } from './shared-memory'
 import { getTestStorageBackend, TestCacheStorage } from './test'
 
-function createMemoryStorage(valuePrefix = ''): CacheStorage {
-  return hasSharedUseCacheOps()
-    ? new SharedMemoryCacheStorage(valuePrefix)
-    : new MemoryCacheStorage()
+function createMemoryStorage(): CacheStorage {
+  return hasSharedUseCacheOps() ? new SharedMemoryCacheStorage() : new MemoryCacheStorage()
 }
 
-function privateValuePrefix(partition: string): string {
-  return `private:${createHash('sha256').update(partition, 'utf8').digest('hex')}:`
+const privateStorageByRequest = new WeakMap<object, CacheStorage>()
+
+function privateStorageForCurrentRequest(): CacheStorage {
+  const request = getRariGlobal().requestStorage?.getStore()
+  if (!request) return nullCacheStorage
+
+  let storage = privateStorageByRequest.get(request)
+  if (!storage) {
+    storage = new MemoryCacheStorage()
+    privateStorageByRequest.set(request, storage)
+  }
+  return storage
 }
 
 let memoryStorage: CacheStorage | undefined
 let redbStorage: CacheStorage | undefined
 let redisStorage: CacheStorage | undefined
-const privateStorageByPartition = new Map<string, CacheStorage>()
+
+const testStorageByBackend = new Map<TestStorageBackend | undefined, CacheStorage>()
+
+function testStorage(): CacheStorage {
+  const backend = getTestStorageBackend()
+  const storage = testStorageByBackend.get(backend) ?? new TestCacheStorage()
+  testStorageByBackend.set(backend, storage)
+  return storage
+}
 
 const backends = {
-  test: (): CacheStorage => new TestCacheStorage(),
+  test: testStorage,
   redb: (): CacheStorage => (redbStorage ??= createRedbCacheStorage()),
   redis: (): CacheStorage => (redisStorage ??= createRedisCacheStorage()),
   memory: (): CacheStorage => (memoryStorage ??= createMemoryStorage()),
-  private: (): CacheStorage => {
-    const partition = getPrivateCachePartitionKey()
-    let storage = privateStorageByPartition.get(partition)
-    if (!storage) {
-      storage = createMemoryStorage(privateValuePrefix(partition))
-      privateStorageByPartition.set(partition, storage)
-    }
-
-    return storage
-  },
 }
 
 export function getConfiguredRemoteStorage(): CacheStorage | undefined {
@@ -50,7 +58,7 @@ export function getConfiguredRemoteStorage(): CacheStorage | undefined {
 }
 
 export function getStorage(kind: string): CacheStorage {
-  if (kind === 'private') return backends.private()
+  if (kind === 'private') return privateStorageForCurrentRequest()
 
   if (kind === 'remote') {
     const configured = getConfiguredRemoteStorage()
@@ -65,11 +73,6 @@ export function getAllUseCacheStorages(): CacheStorage[] {
   if (memoryStorage) storages.push(memoryStorage)
   if (redisStorage) storages.push(redisStorage)
   if (redbStorage) storages.push(redbStorage)
-  for (const storage of privateStorageByPartition.values()) storages.push(storage)
 
   return storages
-}
-
-export function resetPrivateStorageForTests(): void {
-  privateStorageByPartition.clear()
 }
