@@ -5,6 +5,8 @@ type Value = *mut c_void;
 type Info = *mut c_void;
 type Reference = *mut c_void;
 type Callback = unsafe extern "C" fn(Env, Info) -> Value;
+type Hook = unsafe extern "C" fn(*mut c_void);
+type AsyncHook = unsafe extern "C" fn(*mut c_void, *mut c_void);
 type Finalize = unsafe extern "C" fn(Env, *mut c_void, *mut c_void);
 
 const UINT32_ARRAY: i32 = 6;
@@ -42,6 +44,14 @@ unsafe extern "C" {
         hint: *mut c_void,
         result: *mut *mut c_void,
     ) -> i32;
+    fn napi_add_env_cleanup_hook(env: Env, hook: Hook, data: *mut c_void) -> i32;
+    fn napi_add_async_cleanup_hook(
+        env: Env,
+        hook: AsyncHook,
+        data: *mut c_void,
+        handle: *mut *mut c_void,
+    ) -> i32;
+    fn napi_remove_async_cleanup_hook(handle: *mut c_void) -> i32;
     fn napi_remove_wrap(env: Env, object: Value, data: *mut *mut c_void) -> i32;
     fn napi_create_reference(env: Env, value: Value, count: u32, result: *mut Reference) -> i32;
     fn napi_get_reference_value(env: Env, reference: Reference, result: *mut Value) -> i32;
@@ -139,6 +149,61 @@ unsafe extern "C" fn wrap_then_wrap(env: Env, info: Info) -> Value {
     null_mut()
 }
 
+struct Hooked {
+    env: Env,
+    log: String,
+    name: String,
+    then_hook: Option<String>,
+}
+
+unsafe extern "C" fn log_cleanup(data: *mut c_void) {
+    let mut hooked = unsafe { Box::from_raw(data.cast::<Hooked>()) };
+    let mut file = OpenOptions::new().create(true).append(true).open(&hooked.log).unwrap();
+    writeln!(file, "{}", hooked.name).unwrap();
+    if let Some(name) = hooked.then_hook.take() {
+        let env = hooked.env;
+        let another = Box::new(Hooked { env, log: hooked.log.clone(), name, then_hook: None });
+        unsafe { napi_add_env_cleanup_hook(env, log_cleanup, Box::into_raw(another).cast()) };
+    }
+}
+
+unsafe extern "C" fn log_async_cleanup(handle: *mut c_void, data: *mut c_void) {
+    unsafe {
+        log_cleanup(data);
+        napi_remove_async_cleanup_hook(handle);
+    }
+}
+
+unsafe fn hooked(env: Env, info: Info, then_hook: Option<String>) -> *mut c_void {
+    let [log, name] = unsafe { arguments(env, info) };
+    let (log, name) = unsafe { (text(env, log), text(env, name)) };
+    Box::into_raw(Box::new(Hooked { env, log, name, then_hook })).cast()
+}
+
+/// `hook(log, name)` appends `name` to the file `log` when the environment is cleaned up.
+unsafe extern "C" fn hook(env: Env, info: Info) -> Value {
+    unsafe { napi_add_env_cleanup_hook(env, log_cleanup, hooked(env, info, None)) };
+    null_mut()
+}
+
+/// Like `hook`, and the hook then adds one named `another`.
+unsafe extern "C" fn hook_then_hook(env: Env, info: Info) -> Value {
+    unsafe {
+        let data = hooked(env, info, Some("another".into()));
+        napi_add_env_cleanup_hook(env, log_cleanup, data);
+    }
+    null_mut()
+}
+
+/// Like `hook`, with an asynchronous hook that removes itself when done.
+unsafe extern "C" fn hook_async(env: Env, info: Info) -> Value {
+    let mut handle = null_mut();
+    unsafe {
+        napi_add_async_cleanup_hook(env, log_async_cleanup, hooked(env, info, None), &mut handle);
+    }
+    null_mut()
+}
+
 /// `overflow(buffer)` asks for a view whose size in bytes wraps around to 0.
 unsafe extern "C" fn overflow(env: Env, info: Info) -> Value {
     let mut view = null_mut();
@@ -155,6 +220,9 @@ unsafe extern "C" fn napi_register_module_v1(env: Env, exports: Value) -> Value 
         (c"wrap", wrap as Callback),
         (c"wrapThenUnwrap", wrap_then_unwrap),
         (c"wrapThenWrap", wrap_then_wrap),
+        (c"hook", hook),
+        (c"hookThenHook", hook_then_hook),
+        (c"hookAsync", hook_async),
         (c"overflow", overflow),
     ] {
         let mut function = null_mut();

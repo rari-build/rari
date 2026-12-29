@@ -95,9 +95,11 @@ struct AsyncCleanupHandle {
 }
 
 unsafe extern "C" fn async_cleanup_handler(arg: *mut c_void) {
+    // The addon owns the handle until it calls `napi_remove_async_cleanup_hook`,
+    // which it may do from inside the hook.
     unsafe {
-        let handle = Box::<AsyncCleanupHandle>::from_raw(arg.cast());
-        (handle.hook)(arg, handle.data);
+        let AsyncCleanupHandle { hook, data, .. } = *arg.cast::<AsyncCleanupHandle>();
+        hook(arg, data);
     }
 }
 
@@ -137,7 +139,7 @@ fn napi_remove_async_cleanup_hook(remove_handle: napi_async_cleanup_hook_handle)
 
     let env = unsafe { &mut *handle.env };
 
-    env.remove_cleanup_hook(async_cleanup_handler, remove_handle);
+    env.forget_cleanup_hook(async_cleanup_handler, remove_handle);
 
     napi_ok
 }
