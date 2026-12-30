@@ -33,6 +33,7 @@ export default defineConfig({
       'mdx': 'src/mdx/index.ts',
       'mdx/define': 'src/mdx/define.ts',
       'mdx/registry': 'src/mdx/registry.ts',
+      'cache': 'src/cache.ts',
       'headers': 'src/headers.ts',
       'runtime/call-server': 'src/runtime/actions/call-server.ts',
       'runtime/action-flight-refresh': 'src/runtime/actions/flight-refresh.ts',

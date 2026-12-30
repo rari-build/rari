@@ -1,5 +1,5 @@
 import { writeFile } from 'node:fs/promises'
-import { revalidateTag } from '@rari/use-cache/runtime/cache-wrapper'
+import { revalidateTag } from 'rari/cache'
 import { readRemote, RECORD_TAG, recordPath } from '@/app/use-cache-instances/record'
 
 export async function GET(_request: Request) {

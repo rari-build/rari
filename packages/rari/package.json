@@ -43,6 +43,10 @@
       "node": "./dist/index.mjs",
       "default": "./dist/index.mjs"
     },
+    "./cache": {
+      "types": "./dist/cache.d.mts",
+      "default": "./dist/cache.mjs"
+    },
     "./image": {
       "types": "./dist/image.d.mts",
       "default": "./dist/image.mjs"

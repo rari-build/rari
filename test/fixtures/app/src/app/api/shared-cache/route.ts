@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises'
 import process from 'node:process'
-import { revalidatePath, revalidateTag } from '@rari/use-cache/runtime/cache-wrapper'
+import { revalidatePath, revalidateTag } from 'rari/cache'
 import { recordPath, SHARED_TAG } from '@/app/shared-cache/record'
 
 const NOT_FOUND = 404
