@@ -1,3 +1,86 @@
+## [rari@0.19.0] - 2026-12-30
+
+## Highlights
+
+- **Fix: `use cache` could show one visitor's data to another.** This affects apps with `experimental.useCache` turned on. If yours is one of them, upgrade `rari` and `@rari/use-cache` together. In 0.15.0 to 0.18.4 it could happen when:
+  - a `'use cache'` or `'use cache: remote'` function read `cookies()` or `headers()`. The first visitor's result was stored and served to everyone.
+  - a `'use cache: private'` function read `headers()`. Visitors who sent no cookies shared one result.
+  - a cached function received a class instance or JSX. Different values could count as the same argument, so a call could return the result of an earlier one.
+- **Fix: image `remotePatterns` could be bypassed.** `*.example.com` also matched names like `evilexample.com`, and an allowed hostname could point the server at a private address on your network. Wildcards now match only `example.com` and its subdomains, and private addresses are refused.
+- **Fix: an exposed dev server could run code sent by others.** If you made the Vite dev server reachable from your network, for example with `--host`, anyone who could reach it could run code on your machine. rari's code-loading endpoints now accept only requests from its own Vite plugin.
+- **Fix: a fake `Host` header could change a cached page's links.** Without `origin` set, one request could put another site's address in the `og:url` and preview images served to later visitors. Cached pages are now kept separately for each host.
+- **Fix: old data could come back after a revalidation.** A cached function or page that read its data just before `revalidateTag`, but finished after it, could store the old value and keep serving it. Those results are now thrown away.
+- **`use cache` works in more places:** arrow functions, methods and functions inside other functions can now be cached, and the outer variables they use are part of the cache key. When a call can't be cached, the server logs a warning that says why.
+- **Old values are refreshed in the background:** after `revalidate` passes, the next call gets the old value right away while rari computes a new one. After `expire`, callers wait for a new value. A cached page is never kept longer than the data in it.
+- **Share caches between servers:** the page, layout, fetch, image and Open Graph caches can now live in Redis, so a page rendered by one server is served by the others, and `revalidateTag` reaches all of them. See [Sharing caches between servers](https://rari.build/docs/getting-started/deploying#sharing-caches-between-servers).
+- **Bring your own cache store:** write a handler with five methods, name it in `cache.handlers`, and use it for any of those layers or for `'use cache: remote'`. See [Custom cache handlers](https://rari.build/docs/getting-started/deploying#custom-cache-handlers).
+- **`rari/cache`:** `cacheLife`, `cacheTag`, `revalidateTag`, `revalidatePath`, `updateTag` and `connection` now have a short import. The new [Caching guide](https://rari.build/docs/getting-started/caching) covers all of them.
+- **`revalidateTag` refreshes `fetch` too:** responses fetched with `rari: { tags: ['posts'] }` are fetched again after `revalidateTag('posts')`.
+- **Faster repeat navigation:** in production, the browser can reuse a page it already loaded for the `stale` time of the cached data in it. Pages that read cookies or headers outside a private function are always fetched again.
+- **`React.cache` covers the whole request:** metadata, layouts and the page share results within one request, and never with another.
+- **The redb store works with several rendering workers:** before, only the first worker could open the file.
+- **Safer Node.js APIs:** sockets keep their buffers alive while reading and writing, native addons run their cleanup when the server stops, and module hooks can no longer load rari's internal modules. The runtime is also updated to `deno_core` 0.415.
+
+## Breaking Changes
+
+The first four only affect apps that use `experimental.useCache`.
+
+- **`cookies()` and `headers()` throw inside shared caches:** this applies to `'use cache'` and `'use cache: remote'`. Read them outside and pass in only the value you need, or use `'use cache: private'`.
+- **Private results last for one request:** `'use cache: private'` no longer keeps anything on the server between requests, so the function runs again on each one. To reuse work between requests, move the part that isn't personal into a `'use cache'` function.
+- **Directives that were ignored now count:** `'use cache'` on a nested function, arrow function or method used to do nothing, and now caches it. The build now fails if the function isn't `async` or uses `this`, or if the kind is misspelled, such as `'use cache: remtoe'`.
+- **Old values can be served after `revalidate`:** a result used to be recomputed before it was returned, after 15 minutes by default. Now calls get the old value, however old it is, until a refresh in the background succeeds. To set a limit, use `expire`, for example `cacheLife({ revalidate: 60, expire: 3600 })`.
+- **`cache.layers.fetch` follows its settings:** `handler` and `defaultTtlSecs` used to be ignored there. Check them if you had set them, because `noop` now turns the fetch cache off.
+- **Images on private addresses are refused:** the image optimizer no longer downloads from a hostname that resolves to a private or local address, such as an internal CDN or a Docker service, even if `remotePatterns` allows it. Serve those images from a public address or from `public/`.
+- **Set `origin` if your servers share a cache:** without it, pages are cached separately for each host, so servers reached at different addresses don't share them. Set `origin` in the plugin options or `RARI_ORIGIN` to your site's public address.
+- **`vm` ignores `cachedData`:** `vm.Script` and `vm.compileFunction` always compile from source and set `cachedDataRejected` to `true`, because running edited bytecode isn't safe. Your code still runs.
+
+### 🚀 Features
+
+- implement finalize_all function for proper cleanup of NAPI finalizers by @skiniks
+- add cleanup hooks for environment management and enhance async cleanup handling by @skiniks
+- add support for posting finalizers in the NAPI addon and enhance finalizer handling by @skiniks
+- implement request data isolation for private and shared caches by @skiniks
+- implement render cache and enhance caching functionality for nested functions by @skiniks
+- enhance render caching and metadata handling by @skiniks
+- complete 'use cache: private' and 'use cache: remote' by @skiniks
+- share caches between servers through Redis or a custom handler by @skiniks
+- add cache module and update imports to use 'rari/cache' by @skiniks
+
+### 🐛 Bug Fixes
+
+- stop serving stale cache entries after a revalidation by @skiniks
+- keep fresh cache entries when a stale one is rejected by @skiniks
+- keep socket buffers alive while reads and writes use them by @skiniks
+- add TLS certificate and key files for secure connections by @skiniks
+- refactor finalizer handling to process one at a time and improve cleanup logic by @skiniks
+- bundle rari/cache and keep cache handlers out of dev by @skiniks
+- give each set of cache handlers its own runtime and queue by @skiniks
+- address review findings on request isolation and cache lifetimes by @skiniks
+- run cached functions with the values from their call by @skiniks
+- follow reassigned helpers and keep router state current by @skiniks
+- update dependencies for improved stability and performance by @skiniks
+- update oxc and oxc_parser versions, enhance parsing options and transform functions by @skiniks
+- update Rust toolchain version and improve V8 snapshot generation process by @skiniks
+- harden image fetching, dev server endpoints and page cache keys by @skiniks
+- check image hosts behind proxies and escape query text in cache keys by @skiniks
+- limit the image host lookup before using a proxy by @skiniks
+- update optional dependencies to version 0.19.0
+
+### 📚 Documentation
+
+- add 0.19.0 release notes and ImageResponse image guidance by @skiniks
+
+### 🧪 Testing
+
+- prove the cache freshness and expiry rules with Anneal by @skiniks
+
+### ⚙️ Miscellaneous Tasks
+
+- update Deno crates to deno_core 0.415 by @skiniks
+- update dependencies by @skiniks
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.18.4...rari@0.19.0
 ## [rari@0.18.4] - 2026-12-18
 
 ### 🐛 Bug Fixes
