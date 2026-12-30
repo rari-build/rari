@@ -600,6 +600,8 @@ Remote images must use absolute URLs:
 <img src="/image.jpg" />
 ```
 
+Your server downloads these images itself, from any address it can reach, and `remotePatterns` doesn't apply here. If a URL comes from a user, such as a profile picture, check its hostname against a list you trust first.
+
 ### Optimize Text Length
 
 Keep text concise to ensure it fits within the image:
