@@ -17,7 +17,7 @@ use rari_ast::oxc::{
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
-    directive, hoist, id,
+    bindings, directive, hoist, id,
     transform::{Edit, TransformError},
 };
 
@@ -141,6 +141,8 @@ impl<'a> Visit<'a> for OuterBindingFinder {
 struct Captures {
     module: Vec<String>,
     local: Vec<String>,
+    /// Those that have to keep the value they had at the call.
+    snapshot: Vec<String>,
 }
 
 /// Collects the outer values a cached function reads. A local helper function can't be part
@@ -148,28 +150,12 @@ struct Captures {
 struct CaptureCollector<'s, 'a> {
     semantic: &'s Semantic<'a>,
     own_symbol: Option<SymbolId>,
-    outer_scope_node: NodeId,
+    node: &'s AstNode<'a>,
     seen: FxHashSet<SymbolId>,
     captures: Captures,
 }
 
 impl CaptureCollector<'_, '_> {
-    fn outer_symbols(&self, span: Span) -> Vec<SymbolId> {
-        let scoping = self.semantic.scoping();
-        self.semantic
-            .nodes()
-            .iter()
-            .filter_map(|node| match node.kind() {
-                AstKind::IdentifierReference(ident) if span.contains_inclusive(ident.span) => {
-                    let reference = scoping.get_reference(ident.reference_id.get()?);
-                    reference.symbol_id().filter(|_| reference.is_value())
-                }
-                _ => None,
-            })
-            .filter(|symbol| !span.contains_inclusive(scoping.symbol_span(*symbol)))
-            .collect()
-    }
-
     fn is_module_level(&self, symbol: SymbolId) -> bool {
         let scoping = self.semantic.scoping();
         scoping.symbol_scope_id(symbol) == scoping.root_scope_id()
@@ -177,12 +163,12 @@ impl CaptureCollector<'_, '_> {
 
     fn is_visible_to_cached_function(&self, symbol: SymbolId) -> bool {
         let scoping = self.semantic.scoping();
-        let scope = self.semantic.nodes().get_node(self.outer_scope_node).scope_id();
+        let scope = self.semantic.nodes().parent_node(self.node.id()).scope_id();
         scoping.find_binding(scope, scoping.symbol_ident(symbol)) == Some(symbol)
     }
 
     fn collect(&mut self, span: Span) {
-        for symbol in self.outer_symbols(span) {
+        for symbol in bindings::outer_symbols(self.semantic, span) {
             self.collect_symbol(symbol);
         }
     }
@@ -193,9 +179,14 @@ impl CaptureCollector<'_, '_> {
         }
         let name = self.semantic.scoping().symbol_name(symbol).to_string();
         if self.is_module_level(symbol) {
-            self.captures.module.push(name);
-        } else if !self.collect_helper(symbol) {
-            self.captures.local.push(name);
+            self.captures.module.push(name.clone());
+        } else if self.collect_helper(symbol) {
+            return;
+        } else {
+            self.captures.local.push(name.clone());
+        }
+        if bindings::needs_snapshot(self.semantic, self.node.kind().span(), symbol) {
+            self.captures.snapshot.push(name);
         }
     }
 
@@ -203,15 +194,20 @@ impl CaptureCollector<'_, '_> {
         let Some(helper) = local_function(self.semantic, symbol) else {
             return false;
         };
-        if matches!(helper, FunctionNode::Arrow(_)) && helper.outer_binding().is_some() {
+        if matches!(helper, FunctionNode::Arrow(_)) && helper.outer_binding().is_some()
+            || bindings::has_properties_in_use(self.semantic, symbol)
+        {
             return false;
         }
-        let read: Vec<SymbolId> = self
-            .outer_symbols(helper.span())
+        let read: Vec<SymbolId> = bindings::outer_symbols(self.semantic, helper.span())
             .into_iter()
             .filter(|outer| *outer != symbol)
             .collect();
-        if !read.iter().all(|outer| self.is_visible_to_cached_function(*outer)) {
+        let can_stand_in = |outer: &SymbolId| {
+            self.is_visible_to_cached_function(*outer)
+                && !bindings::may_change_during_call(self.semantic, self.node, *outer)
+        };
+        if !read.iter().all(can_stand_in) {
             return false;
         }
         for outer in read {
@@ -401,8 +397,14 @@ fn wrap_in_place(
     captures: &Captures,
 ) -> Vec<Edit> {
     let ref_id = hoist::js_string(ref_id);
+    let snapshot = captures.snapshot.join(", ");
+    let (keep, kept) = if snapshot.is_empty() {
+        (String::new(), String::new())
+    } else {
+        (format!("(({snapshot}) => "), format!(")({snapshot})"))
+    };
     let open = format!(
-        "(...$$cacheArgs) {}{{ try {{ return $$cache__({}, {ref_id}, {}, ($$module, ...$$rest) => ({}",
+        "(...$$cacheArgs) {}{{ try {{ return {keep}$$cache__({}, {ref_id}, {}, ($$module, ...$$rest) => ({}",
         if matches!(function, FunctionNode::Arrow(_)) { "=> " } else { "" },
         hoist::js_string(kind),
         function.param_count(),
@@ -413,7 +415,7 @@ fn wrap_in_place(
         let _ = write!(module, ", {name}");
     }
     let close = format!(
-        ")(...$$rest), [[{module}], ...$$cacheArgs], {{ name: {}, values: {{ {} }} }}); }} catch (e) {{ if (e !== null && typeof e === \"object\" && typeof e.then === \"function\") return await e; throw e; }} }}",
+        ")(...$$rest), [[{module}], ...$$cacheArgs], {{ name: {}, values: {{ {} }} }}){kept}; }} catch (e) {{ if (e !== null && typeof e === \"object\" && typeof e.then === \"function\") return await e; throw e; }} }}",
         hoist::js_string(name),
         captures.local.join(", "),
     );
@@ -559,7 +561,7 @@ pub fn wrap_nested_functions(
         let mut collector = CaptureCollector {
             semantic: &semantic,
             own_symbol: assigned_symbol(&semantic, node),
-            outer_scope_node: semantic.nodes().parent_id(node.id()),
+            node,
             seen: FxHashSet::default(),
             captures: Captures::default(),
         };

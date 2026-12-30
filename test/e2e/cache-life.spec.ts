@@ -11,8 +11,16 @@ async function wait(ms: number): Promise<void> {
   })
 }
 
+async function readHtml(request: APIRequestContext, path: string, headers = {}): Promise<string> {
+  const response = await request.get(path, { headers })
+  expect(response.status(), path).toBe(200)
+  const html = await response.text()
+  expect(valueIn(html), `the value in ${path}`).toBeDefined()
+  return html
+}
+
 async function read(request: APIRequestContext, path: string, headers = {}) {
-  return valueIn(await (await request.get(path, { headers })).text())
+  return valueIn(await readHtml(request, path, headers))
 }
 
 test.describe('cacheLife', () => {
@@ -31,7 +39,7 @@ test.describe('cacheLife', () => {
   })
 
   test('metadata and the page share a private result', async ({ request }) => {
-    const html = await (await request.get('/cache-life/private')).text()
+    const html = await readHtml(request, '/cache-life/private')
     expect(/<title[^>]*>([^<]+)</.exec(html)?.[1]).toBe(valueIn(html))
   })
 

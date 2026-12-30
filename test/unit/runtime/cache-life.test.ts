@@ -164,6 +164,62 @@ describe('cacheLife', () => {
     expect(rari.pageCacheLife).toEqual({ stale: 300, revalidate: 60, expire: 560 })
   })
 
+  describe('when computing takes a while', () => {
+    function slow(seconds: number, setLife: () => void): () => Promise<number> {
+      const load = counter(setLife)
+      return async () => {
+        const value = await load()
+        vi.setSystemTime(Date.now() + seconds * SECOND)
+        return value
+      }
+    }
+
+    it('counts that time as part of the lifetime', async () => {
+      const load = slow(5, () => {
+        cacheLife({ revalidate: 6, expire: 8 })
+      })
+      expect(await call('slow', load)).toBe(1)
+      vi.advanceTimersByTime(2 * SECOND)
+      expect(await call('slow', load)).toBe(1)
+      await settle()
+      vi.advanceTimersByTime(60 * SECOND)
+      const before = await call('slow', load)
+      vi.advanceTimersByTime(4 * SECOND)
+      expect(await call('slow', load)).not.toBe(before)
+    })
+
+    it('does not keep a value that expired before it was ready', async () => {
+      const load = slow(5, () => {
+        cacheLife({ revalidate: 1, expire: 3 })
+      })
+      expect(await call('expired-early', load)).toBe(1)
+      expect(await call('expired-early', load)).toBe(2)
+    })
+
+    it('gives a page only the time that is left', async () => {
+      const rari: { pageExpiresAt?: number } = {}
+      vi.stubGlobal('~rari', rari)
+      const startedAt = Date.now()
+      await call(
+        'slow-page',
+        slow(5, () => {
+          cacheLife({ revalidate: 60, expire: 600 })
+        }),
+      )
+      vi.unstubAllGlobals()
+      expect(rari.pageExpiresAt).toBe(startedAt + 60 * SECOND)
+    })
+
+    it('still keeps a function that calls a slow one', async () => {
+      const inner = slow(5, () => {
+        cacheLife({ revalidate: 1, expire: 600 })
+      })
+      const outer = async () => call('slow-inner', inner)
+      expect(await call('around-slow', outer)).toBe(1)
+      expect(await call('around-slow', outer)).toBe(1)
+    })
+  })
+
   it('rejects a profile name that does not exist', async () => {
     const load = counter(() => {
       cacheLife(castMock<'hours'>('hourly'))

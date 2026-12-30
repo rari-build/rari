@@ -1,7 +1,12 @@
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
-import { describe, expect, it } from 'vite-plus/test'
+import {
+  $$cache__ as realCache,
+  resetUseCacheBuildIdForTests,
+  setUseCacheBuildId,
+} from '@rari/use-cache/runtime/cache-wrapper'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 
 interface TransformAddon {
   transformUseCache: (
@@ -66,6 +71,143 @@ async function run(source: string): Promise<{ value: unknown; calls: CacheCall[]
   const main: unknown = new Function('$$cache__', `${code}\nreturn main()`)($$cache__)
   return { value: await main, calls }
 }
+
+function runForReal(source: string): unknown {
+  const { code } = loadAddon().transformUseCache(source, {
+    filename: 'nested.js',
+    hashSalt: crypto.randomUUID(),
+  })
+  // oxlint-disable-next-line typescript/no-implied-eval, typescript/no-unsafe-call, no-new-func runs the transform's own output
+  const main: unknown = new Function(
+    '$$cache__',
+    'registerServerReference',
+    `${code}\nreturn main()`,
+  )(realCache, () => {})
+  return main
+}
+
+describe.skipIf(found == null)('values that change around a cached function', () => {
+  beforeEach(() => {
+    setUseCacheBuildId('changing-values')
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    resetUseCacheBuildIdForTests()
+  })
+
+  const loadForEach = `
+    const pending = []
+    for (user of ['alice', 'bob']) pending.push(load())
+    const together = await Promise.all(pending)
+    user = 'alice'
+    return [...together, await load()]
+  `
+
+  it.each([
+    [
+      'a local variable',
+      `async function main() {
+      let user
+      const load = async () => { 'use cache'; return user }
+      ${loadForEach}
+    }`,
+    ],
+    [
+      'a default parameter',
+      `async function main() {
+      let user
+      const load = async (id = user) => { 'use cache'; return id }
+      ${loadForEach}
+    }`,
+    ],
+    [
+      'a variable that a helper reads',
+      `async function main() {
+      let user
+      const name = () => user
+      const load = async () => { 'use cache'; return name() }
+      ${loadForEach}
+    }`,
+    ],
+    [
+      'a module variable',
+      `
+      let user
+      const load = async () => { 'use cache'; return user }
+      async function main() { ${loadForEach} }
+    `,
+    ],
+    [
+      'a module variable in a top-level function',
+      `
+      let user
+      async function load(id = user) { 'use cache'; return id === user ? user : 'mixed' }
+      async function main() { ${loadForEach} }
+    `,
+    ],
+  ])('keeps results apart when they use %s', async (_name, source) => {
+    expect(await runForReal(source)).toEqual(['alice', 'bob', 'alice'])
+  })
+
+  it.each([
+    [
+      'local',
+      `async function main() {
+      let db
+      const connect = async () => { db ??= 'connected' }
+      const load = async () => { 'use cache'; await connect(); return db }
+      return load()
+    }`,
+    ],
+    [
+      'module',
+      `
+      let db
+      async function connect() { db ??= 'connected' }
+      async function load() { 'use cache'; await connect(); return db }
+      async function main() { return load() }
+    `,
+    ],
+  ])('sees a %s variable that it sets itself', async (_name, source) => {
+    expect(await runForReal(source)).toBe('connected')
+  })
+
+  it.each([
+    ['set', 'helper.value = user', 'helper.value'],
+    ['set through a type cast', '(helper).value = user', "helper['value']"],
+    [
+      'assigned',
+      'Object.assign(helper, { value: user })',
+      '(({ value }) => value)({ ...helper }) ?? helper?.value',
+    ],
+  ])('keeps results apart when a property of a helper is %s', async (_name, write, read) => {
+    const visitors = await runForReal(`
+      async function render(user) {
+        function helper() { return 0 }
+        ${write}
+        const load = async () => { 'use cache'; return ${read} }
+        return load()
+      }
+      async function main() { return [await render('alice'), await render('bob')] }
+    `)
+    expect(visitors).toEqual(['alice', 'bob'])
+  })
+
+  it('still caches a helper that reads a variable set before', async () => {
+    const result = await runForReal(`
+      async function main() {
+        let locale = 'en'
+        if (locale) locale = 'fr'
+        const label = () => locale
+        const load = async () => { 'use cache'; return [label(), Math.random()] }
+        const [first, second] = [await load(), await load()]
+        return { label: first[0], isCached: first[1] === second[1] }
+      }
+    `)
+    expect(result).toEqual({ label: 'fr', isCached: true })
+  })
+})
 
 describe.skipIf(found == null)('nested use cache functions', () => {
   it('keeps hoisting, defaults and captured variables working', async () => {

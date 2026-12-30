@@ -395,7 +395,7 @@ pub async fn op_redb_cache_read(
 
     run_redb(move || {
         let (version, hit) = read_stamped(&redb_state.database()?, &key)?;
-        Ok(RemoteRead { version: version.to_string(), hit })
+        Ok(RemoteRead { version: version.to_string(), since: None, hit })
     })
     .await
 }

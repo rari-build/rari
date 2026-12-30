@@ -29,12 +29,14 @@ async function tick(): Promise<void> {
 function createStore() {
   const entries = new Map<string, { value: string; tags: readonly string[] }>()
   const revalidated: string[] = []
+  const computedSince: number[] = []
   let version = 0
   let heldRead: Promise<void> | undefined
 
   return {
     entries,
     revalidated,
+    computedSince,
     /** Holds up the next read until the returned function is called. */
     holdNextRead: () => {
       let release = () => {}
@@ -51,14 +53,17 @@ function createStore() {
         const held = heldRead
         heldRead = undefined
         await held
-        return { version: String(version), hit: entries.get(key) ?? null }
+        const since = String(Date.now())
+        return { version: String(version), since, hit: entries.get(key) ?? null }
       },
       [CUSTOM_CACHE_OPS.write]: (
         key: string,
         value: string,
         _ttlMs: number,
         tags: readonly string[],
+        since: string,
       ) => {
+        computedSince.push(Number(since))
         entries.set(key, { value, tags })
       },
       [CUSTOM_CACHE_OPS.delete]: (key: string) => {
@@ -109,6 +114,15 @@ describe("'use cache: remote' with a custom handler", () => {
     await revalidateTag('posts')
     expect(store.revalidated).toEqual(['posts'])
     expect(await call('tagged', load)).toBe(2)
+  })
+
+  it('tells the handler when computing the value started', async () => {
+    const startedAt = Date.now()
+    await call('since', () => {
+      vi.setSystemTime(startedAt + 5000)
+      return 1
+    })
+    expect(store.computedSince).toEqual([startedAt])
   })
 
   it('never gives a cached function an old value that a page is reading', async () => {

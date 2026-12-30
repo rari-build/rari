@@ -742,7 +742,7 @@ pub async fn op_cache_remote_read(
     #[string] key: String,
 ) -> Result<RemoteRead, JsErrorBox> {
     let (version, hit) = redis_state(&state)?.read(&key).await.map_err(|e| js_error(&e))?;
-    Ok(RemoteRead { version: version.encode(), hit })
+    Ok(RemoteRead { version: version.encode(), since: None, hit })
 }
 
 #[op2]

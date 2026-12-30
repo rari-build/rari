@@ -200,16 +200,17 @@ impl CacheConfig {
             .collect()
     }
 
-    /// Layers whose handler can't be used fall back to memory.
-    fn is_kept_in_memory(&self, layer: &CacheLayerConfig) -> bool {
+    /// Layers whose handler can't be used fall back to memory, as all but `noop` do in development.
+    fn is_kept_in_memory(&self, layer: &CacheLayerConfig, is_production: bool) -> bool {
         match layer.handler.as_str() {
-            "redis" => layer.url.as_deref().is_none_or(|url| url.trim().is_empty()),
             "noop" => false,
+            _ if !is_production => true,
+            "redis" => layer.url.as_deref().is_none_or(|url| url.trim().is_empty()),
             name => !self.handlers.contains_key(name),
         }
     }
 
-    pub fn apply_total_byte_budget(&mut self) {
+    pub fn apply_total_byte_budget(&mut self, is_production: bool) {
         if self.max_bytes == 0 {
             return;
         }
@@ -218,7 +219,7 @@ impl CacheConfig {
         let mut unset: Vec<String> = Vec::new();
 
         for (name, layer) in &self.layers {
-            if !self.is_kept_in_memory(layer) {
+            if !self.is_kept_in_memory(layer, is_production) {
                 continue;
             }
             if layer.max_bytes == 0 {
@@ -548,13 +549,14 @@ impl Config {
         mode: Mode,
         base: Option<&Path>,
     ) -> Result<Self, ConfigError> {
-        let mut config = match Self::from_env_with_base(base) {
+        let mut config = match Self::read_env_with_base(base) {
             Ok(config) => config,
             Err(_) => Self::new(mode),
         };
         config.mode = mode;
         config.apply_mode_cache_control();
         config.sanitize_use_cache_for_mode();
+        config.cache.apply_total_byte_budget(mode == Mode::Production);
         if !config.server.js_pool_size_configured {
             config.server.js_pool_size = default_js_pool_size_for_mode(mode);
         }
@@ -601,6 +603,12 @@ impl Config {
     }
 
     pub fn from_env_with_base(base: Option<&Path>) -> Result<Self, ConfigError> {
+        let mut config = Self::read_env_with_base(base)?;
+        config.cache.apply_total_byte_budget(config.mode == Mode::Production);
+        Ok(config)
+    }
+
+    fn read_env_with_base(base: Option<&Path>) -> Result<Self, ConfigError> {
         let mut config = Self::default();
 
         if let Ok(origin) = env::var("RARI_ORIGIN") {
@@ -851,8 +859,6 @@ impl Config {
                             Err(e) => tracing::warn!("Failed to parse cache.handlers: {e}"),
                         }
                     }
-
-                    config.cache.apply_total_byte_budget();
                 }
 
                 if let Some(use_cache_data) = config_data.get("useCache") {
@@ -1566,7 +1572,7 @@ mod tests {
     #[test]
     fn test_cache_total_byte_budget_splits_unset_layers() {
         let mut cache = CacheConfig { max_bytes: 20 * 1024 * 1024, ..CacheConfig::default() };
-        cache.apply_total_byte_budget();
+        cache.apply_total_byte_budget(true);
 
         let share = (20 * 1024 * 1024) / 6;
         assert_eq!(cache.layer(CACHE_LAYER_RESPONSE).max_bytes, share);
@@ -1581,7 +1587,7 @@ mod tests {
     fn test_cache_total_byte_budget_respects_explicit_layer_caps() {
         let mut cache = CacheConfig { max_bytes: 10 * 1024 * 1024, ..CacheConfig::default() };
         cache.layers.get_mut(CACHE_LAYER_IMAGE).unwrap().max_bytes = 4 * 1024 * 1024;
-        cache.apply_total_byte_budget();
+        cache.apply_total_byte_budget(true);
 
         assert_eq!(cache.layer(CACHE_LAYER_IMAGE).max_bytes, 4 * 1024 * 1024);
         let share = (10 * 1024 * 1024 - 4 * 1024 * 1024) / 5;
@@ -1597,7 +1603,7 @@ mod tests {
         for handler in ["redis", "misspelled"] {
             let mut cache = CacheConfig { max_bytes: 12 * 1024 * 1024, ..CacheConfig::default() };
             cache.layers.get_mut(CACHE_LAYER_FETCH).unwrap().handler = handler.to_string();
-            cache.apply_total_byte_budget();
+            cache.apply_total_byte_budget(true);
             assert_eq!(cache.layer(CACHE_LAYER_FETCH).max_bytes, 2 * 1024 * 1024, "{handler}");
         }
     }
@@ -1608,12 +1614,31 @@ mod tests {
         let fetch = cache.layers.get_mut(CACHE_LAYER_FETCH).unwrap();
         fetch.handler = "redis".to_string();
         fetch.url = Some("redis://127.0.0.1:6379".to_string());
-        cache.apply_total_byte_budget();
+        cache.apply_total_byte_budget(true);
 
         let share = (12 * 1024 * 1024) / 5;
         assert_eq!(cache.layer(CACHE_LAYER_FETCH).handler, "redis");
         assert_eq!(cache.layer(CACHE_LAYER_FETCH).max_bytes, 0);
         assert_eq!(cache.layer(CACHE_LAYER_RESPONSE).max_bytes, share);
+    }
+
+    #[test]
+    fn test_cache_total_byte_budget_covers_redis_layers_only_in_development() {
+        let base = env::temp_dir().join(format!("rari-cache-budget-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(base.join("dist/server")).unwrap();
+        fs::write(
+            base.join("dist/server/config.json"),
+            r#"{"cache":{"maxBytes":12000,"layers":{"fetch":{"handler":"redis","url":"redis://127.0.0.1:6379"}}}}"#,
+        )
+        .unwrap();
+        let budget = |mode| {
+            let config = Config::load_from_env_with_base_for_mode(mode, Some(&base)).unwrap();
+            let bytes = |layer| config.cache.layer(layer).max_bytes;
+            (bytes(CACHE_LAYER_FETCH), bytes(CACHE_LAYER_RESPONSE))
+        };
+        let budgets = (budget(Mode::Development), budget(Mode::Production));
+        fs::remove_dir_all(&base).unwrap();
+        assert_eq!(budgets, ((2000, 2000), (0, 2400)));
     }
 
     #[test]
