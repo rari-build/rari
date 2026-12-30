@@ -58,12 +58,16 @@ fn params_text_without_this<'s>(
     (Some(this_text), &params[remaining_start..])
 }
 
-fn body_without_directives(source: &str, function: &Function<'_>) -> String {
+fn body_without_directives(source: &str, function: &Function<'_>, keep_strict: bool) -> String {
     let Some(body) = function.body.as_ref() else {
         return "{}".to_string();
     };
     let mut removals =
         directive::leading_framework_directive_spans(&body.directives, &body.statements);
+    if !keep_strict {
+        let strict = body.directives.iter().filter(|directive| directive.directive == "use strict");
+        removals.extend(strict.map(|directive| directive.span));
+    }
     removals.sort_by_key(|span| span.start);
     for span in &mut removals {
         let mut end = span.end as usize;
@@ -152,7 +156,9 @@ pub fn create_cache_declarations(input: CacheDeclarationInput<'_, '_>) -> Vec<St
     if let Some(return_type) = &function.return_type {
         inner.push_str(slice(source, return_type.span));
     }
-    let _ = write!(inner, " {};", body_without_directives(source, function));
+    // Modules are strict already, and the directive isn't allowed next to a destructured parameter.
+    let keep_strict = input.snapshot.is_empty();
+    let _ = write!(inner, " {};", body_without_directives(source, function, keep_strict));
 
     let name_define = format!(
         "Object.defineProperty({}, \"name\", {{\n    value: {}\n}});",
@@ -245,7 +251,7 @@ mod tests {
         let Some(Statement::FunctionDeclaration(function)) = ret.program.body.first() else {
             return;
         };
-        let body = body_without_directives(source, function);
+        let body = body_without_directives(source, function, true);
         assert!(body.contains("return 1"));
         assert!(!body.contains(r#""use cache""#));
         assert!(!body.contains(r#""use server""#));

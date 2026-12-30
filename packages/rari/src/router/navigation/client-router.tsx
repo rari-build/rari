@@ -354,12 +354,12 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
           key: historyKey,
         }
 
-        const routerState = navigationRouterState()
         const { response, url, revalidationMark } = await reusableResponsesRef.current.findOrFetch(
-          `${targetPath} ${routerState ?? ''}`,
+          () => `${targetPath} ${navigationRouterState() ?? ''}`,
           () => flightRouteCache.currentRevalidationMark(),
-          async () =>
-            fetch(fetchUrl, {
+          async () => {
+            const routerState = navigationRouterState()
+            return fetch(fetchUrl, {
               headers: {
                 'Accept': 'text/x-component',
                 'rari-navigation-id': String(navigationId),
@@ -367,7 +367,8 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
               },
               cache: 'no-store',
               signal: abortController.signal,
-            }),
+            })
+          },
         )
 
         if (!response.ok && response.status !== 404) {

@@ -169,6 +169,36 @@ describe.skipIf(found == null)('values that change around a cached function', ()
       async function main() { return load() }
     `,
     ],
+    [
+      'local',
+      `async function main() {
+      let db
+      let connect
+      connect = async () => { db ??= 'connected' }
+      const load = async () => { 'use cache'; await connect(); return db }
+      return load()
+    }`,
+    ],
+    [
+      'module',
+      `
+      let db
+      let connect
+      connect = async () => { db ??= 'connected' }
+      async function load() { 'use cache'; await connect(); return db }
+      async function main() { return load() }
+    `,
+    ],
+    [
+      'module',
+      `
+      let db
+      let client
+      if (!client) client = db ? null : { async connect() { db ??= 'connected' } }
+      async function load() { 'use cache'; await client.connect(); return db }
+      async function main() { return load() }
+    `,
+    ],
   ])('sees a %s variable that it sets itself', async (_name, source) => {
     expect(await runForReal(source)).toBe('connected')
   })
@@ -192,6 +222,30 @@ describe.skipIf(found == null)('values that change around a cached function', ()
       async function main() { return [await render('alice'), await render('bob')] }
     `)
     expect(visitors).toEqual(['alice', 'bob'])
+  })
+
+  it('keeps results apart when other code is assigned a function that sets the variable', async () => {
+    const source = `
+      let user
+      let result
+      const run = fn => fn()
+      async function load() { 'use cache'; return [user, typeof result][0] }
+      async function main() {
+        const pending = []
+        for (const name of ['alice', 'bob']) result = run(() => { user = name; pending.push(load()) })
+        return Promise.all(pending)
+      }
+    `
+    expect(await runForReal(source)).toEqual(['alice', 'bob'])
+  })
+
+  it("accepts 'use strict' in a function that uses a changing variable", async () => {
+    const source = `
+      let user
+      async function load() { 'use cache'; 'use strict'; return user }
+      async function main() { user = 'ada'; return load() }
+    `
+    expect(await runForReal(source)).toBe('ada')
   })
 
   it('still caches a helper that reads a variable set before', async () => {

@@ -47,12 +47,14 @@ export class ReusableResponses {
   }
 
   async findOrFetch(
-    key: string,
+    currentKey: () => string,
     currentMark: () => number,
     fetchResponse: () => Promise<Response>,
   ): Promise<NavigationResponse> {
-    const reused = await this.find(key, currentMark)
-    if (reused) return reused
+    const wantedKey = currentKey()
+    const reused = await this.find(wantedKey, currentMark)
+    const key = currentKey()
+    if (reused && key === wantedKey) return reused
 
     const revalidationMark = currentMark()
     const response = await fetchResponse()
