@@ -15,10 +15,10 @@ boxed_error = "0.2.3"
 brotli = { workspace = true, features = ["ffi-api"] }
 bytes = { workspace = true }
 deno_core = { workspace = true }
-deno_dotenv = "0.30.0"
+deno_dotenv = "0.31.0"
 deno_error = { workspace = true }
 deno_fs = { workspace = true }
-deno_inspector_server = "0.35.0"
+deno_inspector_server = "0.36.0"
 deno_io = { workspace = true }
 deno_native_certs = "0.3.1"
 deno_net = { workspace = true }
@@ -38,7 +38,7 @@ libnghttp2 = "1.68.0"
 libz-sys = { version = "1.1.33", default-features = false }
 log = { workspace = true }
 node_resolver = { workspace = true }
-node_shim = "0.36.0"
+node_shim = "0.37.0"
 rand = "0.10.5"
 rari_ast = { workspace = true, features = ["lex", "transpiling", "type_strip"] }
 rustls-tokio-stream = { workspace = true }
@@ -63,7 +63,7 @@ nix = { workspace = true, features = ["user"] }
 
 [target.'cfg(windows)'.dependencies]
 deno_whoami = "0.1.0"
-deno_subprocess_windows = "0.56.0"
+deno_subprocess_windows = "0.57.0"
 windows-sys = { workspace = true, features = [
   "Win32_Foundation",
   "Win32_Media",

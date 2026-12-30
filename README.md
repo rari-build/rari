@@ -44,8 +44,6 @@ Streaming first content, last byte and throughput come out about even. Full resu
 
 ## Sponsors
 
-Huge thanks to these companies for supporting rari:
-
 <div>
   <a href="https://namespace.so" target="_blank">
     <picture>

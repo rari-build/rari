@@ -1327,6 +1327,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn vm_never_runs_a_code_cache_from_the_caller() {
+        let value = JsExecutionRuntime::with_pool_size(None, 1)
+            .execute_script(
+                "vm_cached_data".into(),
+                r"(async () => {
+                    const vm = await import('node:vm');
+                    const cachedData = new vm.Script('1 + 1').createCachedData();
+                    const script = new vm.Script('1 + 1', { cachedData });
+                    const fn = vm.compileFunction('return 1 + 1', [], { cachedData });
+                    return {
+                        script: [script.cachedDataRejected, script.runInThisContext()],
+                        fn: [fn.cachedDataRejected, fn()],
+                        without: new vm.Script('1').cachedDataRejected,
+                    };
+                })()"
+                    .into(),
+            )
+            .await
+            .expect("vm script should run");
+        assert_eq!(
+            value,
+            serde_json::json!({ "script": [true, 2], "fn": [true, 2], "without": false })
+        );
+    }
+
+    #[tokio::test]
+    async fn module_hooks_cannot_reach_internal_modules() {
+        let value = JsExecutionRuntime::with_pool_size(None, 1)
+            .execute_script(
+                "module_hooks".into(),
+                r"(async () => {
+                    const { createRequire, registerHooks } = await import('node:module');
+                    const require = createRequire('file:///app/index.js');
+                    const load = (url) => {
+                        const hooks = registerHooks({
+                            resolve: (specifier, context, next) =>
+                                specifier === 'app' ? { url, shortCircuit: true } : next(specifier, context),
+                        });
+                        try {
+                            return typeof require('app');
+                        } catch (e) {
+                            return e.code;
+                        } finally {
+                            hooks.deregister();
+                        }
+                    };
+                    return { internal: load('node:internal/util'), builtin: load('node:path') };
+                })()"
+                    .into(),
+            )
+            .await
+            .expect("module hooks script should run");
+        assert_eq!(value, serde_json::json!({ "internal": "ENOENT", "builtin": "object" }));
+    }
+
+    #[tokio::test]
     async fn structured_clone_moves_transferred_buffers() {
         let result = JsExecutionRuntime::with_pool_size(None, 1)
             .execute_script(
