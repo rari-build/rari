@@ -199,7 +199,7 @@ impl<'a> ParsedSource<'a> {
             && program.source_type.is_module()
             && crate::parsed_source::compute_is_script_from_body(&program.body)
         {
-            transforms::CjsScriptExports::new(allocator).transform(&mut program);
+            transforms::CjsScriptExports::new(allocator, &program).transform(&mut program);
         }
 
         let transpile_options = resolve_transpile_options(self.media_type, transpile_options);
@@ -218,10 +218,10 @@ impl<'a> ParsedSource<'a> {
         }
 
         if transpile_options.var_decl_imports {
-            let mut strip_exports = transforms::StripExports::new(allocator);
+            let mut strip_exports = transforms::StripExports::new(allocator, &program);
             strip_exports.visit_program(&mut program);
 
-            let mut import_to_var = transforms::ImportDeclsToVarDecls::new(allocator);
+            let mut import_to_var = transforms::ImportDeclsToVarDecls::new(allocator, &program);
             import_to_var.visit_program(&mut program);
             scoping = build_scoping(&program, &self.specifier, self.text_info_lazy())?;
         }
@@ -237,7 +237,7 @@ impl<'a> ParsedSource<'a> {
 
         let has_jsx_transform = transpile_options.jsx.is_some();
         if transpile_options.var_decl_imports && has_jsx_transform {
-            let mut import_to_var = transforms::ImportDeclsToVarDecls::new(allocator);
+            let mut import_to_var = transforms::ImportDeclsToVarDecls::new(allocator, &program);
             import_to_var.visit_program(&mut program);
         }
 
@@ -407,11 +407,13 @@ fn build_transform_options(
         DecoratorsTranspileOption::None => DecoratorOptions::default(),
         DecoratorsTranspileOption::Ecma => DecoratorOptions {
             legacy: false,
+            lower: None,
             emit_decorator_metadata: false,
             strict_null_checks: true,
         },
         DecoratorsTranspileOption::LegacyTypeScript { emit_metadata } => DecoratorOptions {
             legacy: true,
+            lower: None,
             emit_decorator_metadata: *emit_metadata,
             strict_null_checks: true,
         },

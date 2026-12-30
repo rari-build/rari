@@ -20,8 +20,8 @@ pub struct ImportDeclsToVarDecls<'a> {
 }
 
 impl<'a> ImportDeclsToVarDecls<'a> {
-    pub fn new(allocator: &'a Allocator) -> Self {
-        Self { ast: AstBuilder::new(allocator) }
+    pub fn new(allocator: &'a Allocator, program: &Program<'a>) -> Self {
+        Self { ast: AstBuilder::from_program(allocator, program) }
     }
 }
 
@@ -231,8 +231,8 @@ pub struct StripExports<'a> {
 }
 
 impl<'a> StripExports<'a> {
-    pub fn new(allocator: &'a Allocator) -> Self {
-        Self { ast: AstBuilder::new(allocator) }
+    pub fn new(allocator: &'a Allocator, program: &Program<'a>) -> Self {
+        Self { ast: AstBuilder::from_program(allocator, program) }
     }
 }
 
@@ -356,8 +356,8 @@ pub struct CjsScriptExports<'a> {
 }
 
 impl<'a> CjsScriptExports<'a> {
-    pub fn new(allocator: &'a Allocator) -> Self {
-        Self { ast: AstBuilder::new(allocator) }
+    pub fn new(allocator: &'a Allocator, program: &Program<'a>) -> Self {
+        Self { ast: AstBuilder::from_program(allocator, program) }
     }
 
     pub fn transform(&self, program: &mut Program<'a>) {
@@ -418,28 +418,26 @@ mod test {
     #[track_caller]
     fn test_transform_import(src: &str, expected_output: &str) {
         let allocator = Allocator::default();
-        let mut transform = ImportDeclsToVarDecls::new(&allocator);
-        run_transform(&allocator, &mut transform, src, expected_output);
+        run_transform(&allocator, ImportDeclsToVarDecls::new, src, expected_output);
     }
 
     #[track_caller]
     fn test_transform_strip(src: &str, expected_output: &str) {
         let allocator = Allocator::default();
-        let mut transform = StripExports::new(&allocator);
-        run_transform(&allocator, &mut transform, src, expected_output);
+        run_transform(&allocator, StripExports::new, src, expected_output);
     }
 
     #[track_caller]
-    fn run_transform<'a>(
+    fn run_transform<'a, T: VisitMut<'a>>(
         allocator: &'a Allocator,
-        transform: &mut impl VisitMut<'a>,
+        create_transform: impl FnOnce(&'a Allocator, &Program<'a>) -> T,
         src: &str,
         expected_output: &str,
     ) {
         let source_type = SourceType::tsx();
         let src_in_arena = allocator.alloc_str(src);
         let mut ret = Parser::new(allocator, src_in_arena, source_type).parse();
-        transform.visit_program(&mut ret.program);
+        create_transform(allocator, &ret.program).visit_program(&mut ret.program);
         let output = Codegen::new().build(&ret.program).code;
         let output = output.trim_end();
         assert_eq!(output, expected_output);
