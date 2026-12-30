@@ -7,6 +7,7 @@ import {
 } from '@rari/use-cache/runtime/cache-wrapper'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { isThenable } from '../../helpers/is-thenable'
+import { castMock } from '../../helpers/mock-cast'
 
 async function call(id: string, fn: () => unknown, kind = 'default'): Promise<unknown> {
   try {
@@ -161,6 +162,13 @@ describe('cacheLife', () => {
     await call('page-time-left', load)
     vi.unstubAllGlobals()
     expect(rari.pageCacheLife).toEqual({ stale: 300, revalidate: 60, expire: 560 })
+  })
+
+  it('rejects a profile name that does not exist', async () => {
+    const load = counter(() => {
+      cacheLife(castMock<'hours'>('hourly'))
+    })
+    await expect(call('unknown-profile', load)).rejects.toThrow('no profile named "hourly"')
   })
 
   it('rejects an expire that is not longer than the given revalidate', async () => {
