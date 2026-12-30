@@ -184,7 +184,7 @@ impl<'a> ParsedSource<'a> {
         transpile_module_options: &TranspileModuleOptions,
         emit_options: &EmitOptions,
     ) -> Result<EmittedSourceText, TranspileError> {
-        let mut program = self.program.clone_in(allocator);
+        let mut program = self.program.clone_in_with_semantic_ids(allocator);
         let module_kind = transpile_module_options.module_kind.unwrap_or({
             if matches!(self.media_type, MediaType::Cjs | MediaType::Cts) {
                 ModuleKind::Cjs
@@ -1073,6 +1073,62 @@ function App() {
 }
 "#;
         assert_eq!(&code[..expected.len()], expected);
+    }
+
+    #[test]
+    fn comments_stay_with_the_code_they_belong_to() {
+        let source = "// about a
+import { a } from \"./a.ts\";
+// about e
+import \"./e.ts\";
+// about b
+export const b: number = a;
+/** about f */
+export function f() {
+  // inside f
+  return b;
+}
+// about g
+export default function g() {}
+// about c
+export { c } from \"./c.ts\";
+// about d
+export * from \"./d.ts\";
+";
+        let transpile = |var_decl_imports: bool| {
+            let allocator = Allocator::default();
+            let mut program = parse_program(
+                &allocator,
+                ParseParams {
+                    specifier: ModuleSpecifier::parse("https://deno.land/x/mod.ts").unwrap(),
+                    text: source.into(),
+                    media_type: MediaType::TypeScript,
+                    capture_tokens: false,
+                    maybe_source_type: None,
+                    scope_analysis: false,
+                },
+            )
+            .unwrap();
+            program
+                .transpile(
+                    &allocator,
+                    &TranspileOptions { var_decl_imports, ..Default::default() },
+                    &TranspileModuleOptions::default(),
+                    &EmitOptions { remove_comments: false, ..Default::default() },
+                )
+                .unwrap()
+                .text
+        };
+        let code = transpile(false);
+        for comment in [
+            "about a", "about e", "about b", "about f", "inside f", "about g", "about c", "about d",
+        ] {
+            assert!(code.contains(comment), "{comment} is missing from {code}");
+        }
+        let code = transpile(true);
+        for comment in ["about a", "about e", "inside f"] {
+            assert!(code.contains(comment), "{comment} is missing from {code}");
+        }
     }
 
     #[test]
