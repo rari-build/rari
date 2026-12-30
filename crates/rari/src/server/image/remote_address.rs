@@ -13,8 +13,10 @@ use reqwest::{
     dns::{Addrs, Name, Resolve, Resolving},
     redirect::Policy,
 };
-use tokio::net::lookup_host;
+use tokio::{net::lookup_host, time};
 use url::Url;
+
+const PROXY_LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub fn is_private_address(ip: IpAddr) -> bool {
     match ip {
@@ -77,12 +79,26 @@ impl Resolve for PublicResolver {
     }
 }
 
-async fn lookup_public(host: &str) -> io::Result<Result<Vec<SocketAddr>, PrivateAddress>> {
+type PublicLookup = io::Result<Result<Vec<SocketAddr>, PrivateAddress>>;
+
+async fn lookup_public(host: &str) -> PublicLookup {
     let addresses: Vec<SocketAddr> = lookup_host((host, 0)).await?.collect();
     if addresses.iter().any(|address| is_private_address(address.ip())) {
         return Ok(Err(PrivateAddress(host.to_string())));
     }
     Ok(Ok(addresses))
+}
+
+/// A network that only allows a proxy may have no working DNS, so a lookup that
+/// fails or takes too long leaves the decision to the proxy.
+async fn check_before_proxy(
+    lookup: impl Future<Output = PublicLookup>,
+    limit: Duration,
+) -> Result<(), PrivateAddress> {
+    match time::timeout(limit, lookup).await {
+        Ok(Ok(addresses)) => addresses.map(|_| ()),
+        Ok(Err(_)) | Err(_) => Ok(()),
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -123,12 +139,8 @@ impl RemoteImageClient {
             return Ok(self.direct.get(url).send().await?);
         }
 
-        // A network that only allows a proxy may have no DNS, so a failed
-        // lookup leaves the decision to the proxy.
-        if let Some(host) = url.domain()
-            && let Ok(addresses) = lookup_public(host).await
-        {
-            addresses?;
+        if let Some(host) = url.domain() {
+            check_before_proxy(lookup_public(host), PROXY_LOOKUP_TIMEOUT).await?;
         }
         Ok(self.proxied.get(url).send().await?)
     }
@@ -137,6 +149,11 @@ impl RemoteImageClient {
 #[cfg(test)]
 #[expect(clippy::expect_used)]
 mod tests {
+    use std::{
+        future,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+
     use reqwest::Proxy;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
@@ -190,60 +207,70 @@ mod tests {
         }
     }
 
-    async fn image_server() -> SocketAddr {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let address = listener.local_addr().expect("address");
-        tokio::spawn(async move {
-            while let Ok((mut stream, _)) = listener.accept().await {
-                let _ = stream.read(&mut [0; 1024]).await;
-                let _ = stream
-                    .write_all(
-                        b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\nimage",
-                    )
-                    .await;
-            }
-        });
-        address
+    struct TestProxy {
+        port: u16,
+        requests: Arc<AtomicUsize>,
     }
 
-    fn client_behind(proxy: &str, no_proxy: &str) -> RemoteImageClient {
-        let matcher =
-            Matcher::builder().http(proxy.to_string()).no(no_proxy.to_string()).build_lossy();
-        let proxied =
-            RemoteImageClient::builder().proxy(Proxy::http(proxy).expect("proxy address"));
-        RemoteImageClient::with_proxies(matcher, proxied).expect("client")
-    }
+    impl TestProxy {
+        async fn start() -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+            let port = listener.local_addr().expect("address").port();
+            let requests = Arc::new(AtomicUsize::new(0));
+            let counter = Arc::clone(&requests);
+            tokio::spawn(async move {
+                while let Ok((mut stream, _)) = listener.accept().await {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    let _ = stream.read(&mut [0; 1024]).await;
+                    let _ = stream.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+                }
+            });
+            Self { port, requests }
+        }
 
-    async fn is_fetched(client: &RemoteImageClient, url: &str) -> bool {
-        client.get(url.parse().expect("url")).await.is_ok()
+        async fn is_asked_for(&self, url: &str, no_proxy: &str) -> bool {
+            let address = format!("http://localhost:{}", self.port);
+            let matcher =
+                Matcher::builder().all(address.clone()).no(no_proxy.to_string()).build_lossy();
+            let proxied =
+                RemoteImageClient::builder().proxy(Proxy::all(&address).expect("proxy address"));
+            let client = RemoteImageClient::with_proxies(matcher, proxied).expect("client");
+
+            let _ = client.get(url.parse().expect("url")).await;
+            self.requests.load(Ordering::SeqCst) > 0
+        }
     }
 
     #[tokio::test]
     async fn a_proxy_is_not_asked_for_a_private_address() {
-        let client = client_behind(&format!("http://{}", image_server().await), "");
-        assert!(!is_fetched(&client, "http://localhost/a.png").await);
+        let proxy = TestProxy::start().await;
+        assert!(!proxy.is_asked_for("https://localhost/a.png", "").await);
     }
 
     #[tokio::test]
-    async fn a_proxy_on_a_private_address_still_serves_public_images() {
-        let port = image_server().await.port();
-        let client = client_behind(&format!("http://localhost:{port}"), "");
-        assert!(is_fetched(&client, "http://1.1.1.1/a.png").await);
+    async fn a_proxy_on_a_private_address_is_still_asked_for_public_images() {
+        let proxy = TestProxy::start().await;
+        assert!(proxy.is_asked_for("https://1.1.1.1/a.png", "").await);
     }
 
     #[tokio::test]
     async fn a_name_only_the_proxy_can_look_up_is_left_to_it() {
-        let client = client_behind(&format!("http://{}", image_server().await), "");
-        assert!(is_fetched(&client, "http://cdn.invalid/a.png").await);
+        let proxy = TestProxy::start().await;
+        assert!(proxy.is_asked_for("https://cdn.invalid/a.png", "").await);
     }
 
     #[tokio::test]
     async fn sharing_a_name_with_the_proxy_does_not_make_an_image_host_trusted() {
-        let port = image_server().await.port();
-        let proxy = format!("http://localhost:{port}");
-        let url = format!("http://localhost:{port}/a.png");
+        let proxy = TestProxy::start().await;
+        let url = format!("https://localhost:{}/a.png", proxy.port);
+        assert!(!proxy.is_asked_for(&url, "localhost").await);
+        assert!(!proxy.is_asked_for(&url, "").await);
+    }
 
-        assert!(!is_fetched(&client_behind(&proxy, "localhost"), &url).await);
-        assert!(!is_fetched(&client_behind(&proxy, ""), &url).await);
+    #[tokio::test]
+    async fn a_slow_lookup_does_not_hold_up_the_proxy() {
+        let limit = Duration::from_millis(10);
+        let check = check_before_proxy(future::pending(), limit);
+        assert!(time::timeout(Duration::from_secs(5), check).await.expect("bounded").is_ok());
     }
 }
