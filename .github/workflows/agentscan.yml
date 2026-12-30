@@ -1,0 +1,28 @@
+name: AgentScan
+
+on:
+  pull_request_target: # never check out the pull request here, this has write access
+    types:
+      - opened
+      - reopened
+  issues:
+    types:
+      - opened
+
+permissions: {}
+
+jobs:
+  agentscan:
+    name: Check the author's activity
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - name: AgentScan
+        uses: MatteoGabriele/agentscan-action@7ad606f1e21df2119da8be99b763f282a670a1c5 # v2.8.0
+        with:
+          scan-issues: true
+          trusted-author-associations: owner,member,collaborator,contributor
