@@ -1,3 +1,5 @@
+mod minify;
+
 use std::{
     env,
     fmt::Write,
@@ -16,7 +18,7 @@ use rari::runtime::{
 };
 use rari_ast::{
     ImportsNotUsedAsValues, MediaType, SourceMapOption, TranspileModuleOptions,
-    oxc::allocator::Allocator,
+    oxc::{allocator::Allocator, span::SourceType},
 };
 use rari_node::{ContextInitMode, VM_CONTEXT_INDEX, create_v8_context, init_global_template};
 use rustc_hash::FxHashSet;
@@ -103,6 +105,7 @@ fn main() {
                 && let Ok(source) = file.load()
             {
                 let source = maybe_transpile(file.specifier, &source);
+                let source = minify::minify_whitespace(file.specifier, &source, SourceType::mjs());
                 residual_esm.push((file.specifier, source));
             }
         }
@@ -111,6 +114,8 @@ fn main() {
                 && let Ok(source) = file.load()
             {
                 let source = maybe_transpile(file.specifier, &source);
+                let source =
+                    minify::minify_whitespace(file.specifier, &source, SourceType::script());
                 residual_js.push((file.specifier, source));
             }
         }
