@@ -174,17 +174,30 @@ pub struct CacheConfig {
     pub max_bytes: usize,
     #[serde(default = "default_cache_layers")]
     pub layers: FxHashMap<String, CacheLayerConfig>,
+    /// Bundled modules of the app's own cache handlers, relative to the build output.
+    #[serde(default)]
+    pub handlers: FxHashMap<String, String>,
 }
 
 impl Default for CacheConfig {
     fn default() -> Self {
-        Self { max_bytes: 0, layers: default_cache_layers() }
+        Self { max_bytes: 0, layers: default_cache_layers(), handlers: FxHashMap::default() }
     }
 }
 
 impl CacheConfig {
     pub fn layer(&self, name: &str) -> CacheLayerConfig {
         self.layers.get(name).cloned().unwrap_or_default()
+    }
+
+    /// The app's handlers that a layer or `useCache.remote` refers to.
+    pub fn used_handlers(&self, remote: Option<&CacheLayerConfig>) -> FxHashMap<String, String> {
+        self.layers
+            .values()
+            .chain(remote)
+            .filter_map(|layer| self.handlers.get_key_value(&layer.handler))
+            .map(|(name, bundle)| (name.clone(), bundle.clone()))
+            .collect()
     }
 
     pub fn apply_total_byte_budget(&mut self) {
@@ -196,7 +209,7 @@ impl CacheConfig {
         let mut unset: Vec<String> = Vec::new();
 
         for (name, layer) in &self.layers {
-            if !layer_participates_in_byte_budget(name, layer) {
+            if !layer_participates_in_byte_budget(layer) {
                 continue;
             }
             if layer.max_bytes == 0 {
@@ -246,8 +259,8 @@ impl CacheConfig {
     }
 }
 
-fn layer_participates_in_byte_budget(name: &str, layer: &CacheLayerConfig) -> bool {
-    name == CACHE_LAYER_FETCH || layer.handler == "memory"
+fn layer_participates_in_byte_budget(layer: &CacheLayerConfig) -> bool {
+    layer.handler == "memory"
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -827,6 +840,13 @@ impl Config {
                         }
                     }
 
+                    if let Some(handlers) = cache_data.get("handlers") {
+                        match serde_json::from_value(handlers.clone()) {
+                            Ok(handlers) => config.cache.handlers = handlers,
+                            Err(e) => tracing::warn!("Failed to parse cache.handlers: {e}"),
+                        }
+                    }
+
                     config.cache.apply_total_byte_budget();
                 }
 
@@ -859,9 +879,12 @@ impl Config {
                                         layer.url = trimmed_url.map(String::from);
                                         config.use_cache.remote = Some(layer);
                                     }
+                                    name if config.cache.handlers.contains_key(name) => {
+                                        config.use_cache.remote = Some(layer);
+                                    }
                                     _ => {
                                         tracing::warn!(
-                                            "Invalid useCache.remote: handler='{}' is not supported (allowed: test, redis, redb). Ignoring remote cache config.",
+                                            "Invalid useCache.remote: handler='{}' is not supported (allowed: redis, redb, or a name from cache.handlers). Ignoring remote cache config.",
                                             layer.handler
                                         );
                                     }
@@ -1565,14 +1588,14 @@ mod tests {
     }
 
     #[test]
-    fn test_cache_total_byte_budget_includes_non_memory_fetch() {
+    fn test_cache_total_byte_budget_skips_a_fetch_layer_outside_memory() {
         let mut cache = CacheConfig { max_bytes: 12 * 1024 * 1024, ..CacheConfig::default() };
         cache.layers.get_mut(CACHE_LAYER_FETCH).unwrap().handler = "redis".to_string();
         cache.apply_total_byte_budget();
 
-        let share = (12 * 1024 * 1024) / 6;
+        let share = (12 * 1024 * 1024) / 5;
         assert_eq!(cache.layer(CACHE_LAYER_FETCH).handler, "redis");
-        assert_eq!(cache.layer(CACHE_LAYER_FETCH).max_bytes, share);
+        assert_eq!(cache.layer(CACHE_LAYER_FETCH).max_bytes, 0);
         assert_eq!(cache.layer(CACHE_LAYER_RESPONSE).max_bytes, share);
     }
 

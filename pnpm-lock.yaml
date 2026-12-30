@@ -401,6 +401,31 @@ importers:
         specifier: catalog:build
         version: 1.11.0(@types/node@26.6.12)(@vitest/browser-preview@5.1.2)(@vitest/browser@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jiti@2.7.0)(playwright@1.66.0)(terser@5.51.4)(typescript@7.1.2)(vite@8.4.4(@types/node@26.6.12)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vitest@5.1.2)(yaml@2.9.1)
 
+  examples/custom-cache-handler:
+    dependencies:
+      rari:
+        specifier: workspace:*
+        version: link:../../packages/rari
+      react:
+        specifier: catalog:react
+        version: 19.3.1
+      react-dom:
+        specifier: catalog:react
+        version: 19.3.1(react@19.3.1)
+    devDependencies:
+      '@types/react':
+        specifier: catalog:react
+        version: 19.3.4
+      '@types/react-dom':
+        specifier: catalog:react
+        version: 19.3.0(@types/react@19.3.4)
+      typescript:
+        specifier: catalog:typescript
+        version: 7.1.2
+      vite:
+        specifier: catalog:build
+        version: 8.4.4(@types/node@26.6.12)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)
+
   examples/playground:
     dependencies:
       rari:

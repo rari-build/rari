@@ -31,7 +31,10 @@ use crate::{
     rendering::layout::LayoutRenderer,
     runtime::{
         JsExecutionRuntime,
-        ext::{deliver_remote_revalidations, follow_remote_revalidations},
+        ext::{
+            custom_cache::start_custom_handlers, deliver_remote_revalidations,
+            follow_remote_revalidations,
+        },
     },
     server::{
         actions::{handle_page_server_action, handle_server_action},
@@ -125,7 +128,15 @@ impl Server {
             .map_err(|_| RariError::configuration("Failed to set global config".to_string()))?;
 
         let fetch_layer = config.cache.layer(CACHE_LAYER_FETCH);
-        request_context::init_global_fetch_cache(fetch_layer.max_entries, fetch_layer.max_bytes)?;
+        if config.is_production() {
+            let mut env_vars: rustc_hash::FxHashMap<String, String> = env::vars().collect();
+            env_vars.insert("NODE_ENV".to_string(), config.mode.to_string());
+            let dist_root = env::current_dir()?.join(DEFAULT_DIST_ROOT);
+            let handlers = config.cache.used_handlers(config.use_cache.remote.as_ref());
+            start_custom_handlers(&handlers, &dist_root, env_vars).await?;
+        }
+        let cache_registry = Arc::new(CacheHandlerRegistry::from_env());
+        request_context::init_global_fetch_cache(&fetch_layer, &cache_registry)?;
 
         Self::log_cache_layer_budgets(&config);
 
@@ -199,23 +210,21 @@ impl Server {
 
         let project_root = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
 
-        let cache_registry = Arc::new(CacheHandlerRegistry::from_env());
-
         let response_layer = config.cache.layer(CACHE_LAYER_RESPONSE);
         let cache_config =
             response::CacheConfig::from_layer(&response_layer, config.is_production());
-        let response_handler =
-            cache_registry.resolve_configured(&response_layer.handler, &cache_config.memory);
+        let response_handler = match response_layer.handler.as_str() {
+            "memory" => cache_registry.resolve_configured("memory", &cache_config.memory),
+            _ => cache_registry.resolve_layer(CACHE_LAYER_RESPONSE, &response_layer),
+        };
         let response_cache =
             Arc::new(response::ResponseCache::new_with_handler(cache_config, response_handler));
 
         let image_layer = config.cache.layer(CACHE_LAYER_IMAGE);
-        let image_handler =
-            cache_registry.resolve_configured(&image_layer.handler, &image_layer.memory_config());
+        let image_handler = cache_registry.resolve_layer(CACHE_LAYER_IMAGE, &image_layer);
 
         let og_layer = config.cache.layer(CACHE_LAYER_OG);
-        let og_handler =
-            cache_registry.resolve_configured(&og_layer.handler, &og_layer.memory_config());
+        let og_handler = cache_registry.resolve_layer(CACHE_LAYER_OG, &og_layer);
 
         let og_generator = {
             let runtime = Arc::clone(&js_runtime);

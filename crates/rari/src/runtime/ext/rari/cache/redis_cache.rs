@@ -1,19 +1,29 @@
 use std::{
     cell::RefCell,
+    collections::VecDeque,
     fmt::Display,
     rc::Rc,
-    sync::{Arc, LazyLock},
+    sync::{Arc, LazyLock, OnceLock},
     time::{Duration, Instant},
 };
 
 use deno_core::{Extension, OpState, extension, op2};
 use deno_error::JsErrorBox;
+use futures::{future::join_all, join};
 use redis::{FromRedisValue, aio::MultiplexedConnection};
 use rustc_hash::FxHashMap;
-use tokio::{sync::Mutex, time};
+use tokio::{
+    runtime::Handle,
+    sync::{Mutex, Notify},
+    time,
+};
 use uuid::Uuid;
 
-use super::{MAX_REVALIDATED_TAGS, RemoteHit, RemoteRead, ttl_policy::ttl_ms_to_secs};
+use super::{
+    MAX_REVALIDATED_TAGS, RemoteHit, RemoteRead,
+    custom_cache::{CustomStore, custom_stores},
+    ttl_policy::ttl_ms_to_secs,
+};
 use crate::{
     runtime::{ext::ExtensionTrait, shared_use_cache},
     server::config::Config,
@@ -148,51 +158,103 @@ fn new_epoch() -> u64 {
     (random >> 12).max(1)
 }
 
-type RecordLocally = Box<dyn Fn(Option<Vec<String>>) + Send + Sync>;
+/// Returns this process's revalidation count once the tags are recorded.
+type RecordLocally = Box<dyn Fn(Option<Vec<String>>) -> u64 + Send + Sync>;
+
+const MAX_APPLIED_VERSIONS: usize = 1000;
 
 /// The Redis revalidations already copied into this process's own record, which the
 /// in-process caches check. `record` gets the changed tags, or `None` for every tag.
 struct LocalCopy {
-    applied: parking_lot::Mutex<Option<Version>>,
+    applied: parking_lot::Mutex<AppliedVersions>,
     record: RecordLocally,
 }
 
-static LOCAL_COPY: LazyLock<Arc<LocalCopy>> = LazyLock::new(|| {
-    Arc::new(LocalCopy::new(Box::new(|changed_tags| match changed_tags {
+/// Each Redis version with this process's revalidation count when it was applied,
+/// oldest first. It turns the count a render started at into a Redis version.
+#[derive(Default)]
+struct AppliedVersions(VecDeque<(u64, Version)>);
+
+impl AppliedVersions {
+    fn latest(&self) -> Option<&Version> {
+        self.0.back().map(|(_, version)| version)
+    }
+
+    fn push(&mut self, local_revalidations: u64, version: Version) {
+        if self.0.len() >= MAX_APPLIED_VERSIONS {
+            self.0.pop_front();
+        }
+        self.0.push_back((local_revalidations, version));
+    }
+
+    fn at(&self, local_revalidations: u64) -> Option<&Version> {
+        let newer = self.0.partition_point(|(applied_at, _)| *applied_at <= local_revalidations);
+        self.0.get(newer.checked_sub(1)?).map(|(_, version)| version)
+    }
+}
+
+fn record_in_process(changed_tags: Option<Vec<String>>) -> u64 {
+    match changed_tags {
         Some(tags) => shared_use_cache::revalidate_tags(tags),
         None => shared_use_cache::revalidate_every_tag(),
-    })))
-});
+    }
+    shared_use_cache::revalidations()
+}
+
+/// What this process knows about the revalidations of one Redis server.
+#[derive(Clone)]
+struct ServerRecord {
+    local_copy: Arc<LocalCopy>,
+    outbox: Arc<Outbox>,
+}
+
+static SERVER_RECORDS: LazyLock<parking_lot::Mutex<FxHashMap<String, ServerRecord>>> =
+    LazyLock::new(parking_lot::Mutex::default);
+
+fn server_record(url: &str) -> ServerRecord {
+    let mut records = SERVER_RECORDS.lock();
+    records
+        .entry(url.to_string())
+        .or_insert_with(|| ServerRecord {
+            local_copy: Arc::new(LocalCopy::new(Box::new(record_in_process))),
+            outbox: Arc::default(),
+        })
+        .clone()
+}
 
 impl LocalCopy {
     fn new(record: RecordLocally) -> Self {
-        Self { applied: parking_lot::Mutex::new(None), record }
+        Self { applied: parking_lot::Mutex::default(), record }
     }
 
     fn applied(&self) -> Option<Version> {
-        self.applied.lock().clone()
+        self.applied.lock().latest().cloned()
+    }
+
+    fn version_at(&self, local_revalidations: u64) -> Option<Version> {
+        self.applied.lock().at(local_revalidations).cloned()
     }
 
     fn apply(&self, version: Version, changed_tags: Option<Vec<String>>) {
         let mut applied = self.applied.lock();
-        (self.record)(changed_tags);
-        let is_older = applied.as_ref().is_some_and(|applied| {
+        let local_revalidations = (self.record)(changed_tags);
+        let is_older = applied.latest().is_some_and(|applied| {
             applied.epoch == version.epoch && applied.revalidations > version.revalidations
         });
         if !is_older {
-            *applied = Some(version);
+            applied.push(local_revalidations, version);
         }
     }
 
     fn apply_own(&self, version: Version, tags: Vec<String>) {
         let mut applied = self.applied.lock();
         let added = tags.len() as u64;
-        (self.record)(Some(tags));
-        let is_next = applied.as_ref().is_some_and(|applied| {
+        let local_revalidations = (self.record)(Some(tags));
+        let is_next = applied.latest().is_some_and(|applied| {
             applied.epoch == version.epoch && applied.revalidations + added == version.revalidations
         });
         if is_next {
-            *applied = Some(version);
+            applied.push(local_revalidations, version);
         }
     }
 }
@@ -201,8 +263,9 @@ impl LocalCopy {
 /// Redis before they are delivered, so an outage cannot hide a revalidation from
 /// the process that made it.
 #[derive(Default)]
-struct Outbox {
+pub struct Outbox {
     waiting: parking_lot::Mutex<Waiting>,
+    added: Notify,
 }
 
 #[derive(Default)]
@@ -212,15 +275,13 @@ struct Waiting {
     every_tag: bool,
 }
 
-struct Delivery {
-    up_to: u64,
-    tags: Option<Vec<String>>,
+pub struct Delivery {
+    pub up_to: u64,
+    pub tags: Option<Vec<String>>,
 }
 
-static OUTBOX: LazyLock<Arc<Outbox>> = LazyLock::new(Arc::default);
-
 impl Outbox {
-    fn queue(&self, tag: String, max_tags: usize) {
+    pub fn queue(&self, tag: String, max_tags: usize) {
         let mut waiting = self.waiting.lock();
         waiting.queued += 1;
         let queued = waiting.queued;
@@ -231,9 +292,14 @@ impl Outbox {
         if waiting.every_tag {
             waiting.tags.clear();
         }
+        self.added.notify_one();
     }
 
-    fn next_delivery(&self) -> Option<Delivery> {
+    pub async fn added(&self) {
+        self.added.notified().await;
+    }
+
+    pub fn next_delivery(&self) -> Option<Delivery> {
         let waiting = self.waiting.lock();
         if waiting.every_tag {
             return Some(Delivery { up_to: waiting.queued, tags: None });
@@ -242,7 +308,7 @@ impl Outbox {
         Some(Delivery { up_to: waiting.queued, tags: Some(tags) })
     }
 
-    fn confirm(&self, up_to: u64) {
+    pub fn confirm(&self, up_to: u64) {
         let mut waiting = self.waiting.lock();
         waiting.tags.retain(|_, queued| *queued > up_to);
         if waiting.queued == up_to {
@@ -250,6 +316,8 @@ impl Outbox {
         }
     }
 }
+
+type StoredEntry = (Vec<u8>, Vec<u8>);
 
 #[derive(Default)]
 struct ConnectionSlot {
@@ -281,12 +349,13 @@ impl RedisCacheState {
     }
 
     fn new(url: Option<String>, default_ttl_secs: u64) -> Self {
+        let ServerRecord { local_copy, outbox } = server_record(url.as_deref().unwrap_or_default());
         Self {
             url,
             default_ttl_secs,
             record_key: REVALIDATIONS_KEY.to_string(),
-            local_copy: Arc::clone(&LOCAL_COPY),
-            outbox: Arc::clone(&OUTBOX),
+            local_copy,
+            outbox,
             connection: Mutex::new(ConnectionSlot::default()),
         }
     }
@@ -371,19 +440,31 @@ impl RedisCacheState {
     }
 
     async fn read(&self, key: &str) -> Result<(Version, Option<RemoteHit>), RedisCacheError> {
-        self.deliver_revalidations().await?;
-        let (epoch, revalidations, tags, value): (String, u64, Option<Vec<u8>>, Option<Vec<u8>>) =
-            self.query(&self.script(READ_SCRIPT, &[key])).await?;
-        let version = Version { epoch, revalidations };
-        self.sync_local_copy(&version).await?;
-
-        let hit = tags.zip(value).and_then(|(tags, value)| {
+        let (version, hit) = self.read_entry(key).await?;
+        let hit = hit.and_then(|(tags, value)| {
             Some(RemoteHit {
                 tags: serde_json::from_slice(&tags).ok()?,
                 value: String::from_utf8(value).ok()?,
             })
         });
         Ok((version, hit))
+    }
+
+    pub(crate) async fn read_bytes(&self, key: &str) -> Result<Option<Vec<u8>>, RedisCacheError> {
+        let (_, hit) = self.read_entry(key).await?;
+        Ok(hit.map(|(_, value)| value))
+    }
+
+    async fn read_entry(
+        &self,
+        key: &str,
+    ) -> Result<(Version, Option<StoredEntry>), RedisCacheError> {
+        self.deliver_revalidations().await?;
+        let (epoch, revalidations, tags, value): (String, u64, Option<Vec<u8>>, Option<Vec<u8>>) =
+            self.query(&self.script(READ_SCRIPT, &[key])).await?;
+        let version = Version { epoch, revalidations };
+        self.sync_local_copy(&version).await?;
+        Ok((version, tags.zip(value)))
     }
 
     async fn write(
@@ -396,20 +477,47 @@ impl RedisCacheState {
     ) -> Result<(), RedisCacheError> {
         let ttl_secs =
             if ttl_ms == 0 { self.default_ttl_secs } else { u64::from(ttl_ms_to_secs(ttl_ms)) };
+        self.write_entry(key, value.as_bytes(), ttl_secs, tags, since).await.map(|_| ())
+    }
+
+    /// Stores what this process computed from data read when it had recorded
+    /// `local_revalidations`. Returns whether it is still current and was stored.
+    pub(crate) async fn write_computed(
+        &self,
+        key: &str,
+        value: &[u8],
+        ttl_secs: u64,
+        tags: &[String],
+        local_revalidations: u64,
+    ) -> Result<bool, RedisCacheError> {
+        match self.local_copy.version_at(local_revalidations) {
+            Some(since) => self.write_entry(key, value, ttl_secs, tags, &since).await,
+            None => Ok(false),
+        }
+    }
+
+    async fn write_entry(
+        &self,
+        key: &str,
+        value: &[u8],
+        ttl_secs: u64,
+        tags: &[String],
+        since: &Version,
+    ) -> Result<bool, RedisCacheError> {
         let mut cmd = self.script(WRITE_SCRIPT, &[key]);
         cmd.arg(&since.epoch)
             .arg(since.revalidations)
             .arg(serde_json::to_string(tags)?)
             .arg(value)
             .arg(ttl_secs);
-        self.query::<()>(&cmd).await
+        self.query(&cmd).await
     }
 
-    async fn delete(&self, key: &str) -> Result<(), RedisCacheError> {
+    pub(crate) async fn delete(&self, key: &str) -> Result<bool, RedisCacheError> {
         self.query(redis::cmd("DEL").arg(key)).await
     }
 
-    async fn revalidate_tag(&self, tag: String) -> Result<(), RedisCacheError> {
+    pub(crate) async fn revalidate_tag(&self, tag: String) -> Result<(), RedisCacheError> {
         if self.url.is_none() {
             return Err(RedisCacheError::NotConfigured);
         }
@@ -431,7 +539,9 @@ impl RedisCacheState {
                 let (epoch, revalidations) = self.query(&cmd).await?;
                 self.local_copy.apply_own(Version { epoch, revalidations }, tags);
             }
-            None => self.delete(&self.record_key).await?,
+            None => {
+                self.delete(&self.record_key).await?;
+            }
         }
         self.outbox.confirm(up_to);
         Ok(())
@@ -458,46 +568,127 @@ impl RedisCacheState {
     }
 }
 
-/// Keeps the in-process caches up to date with tags revalidated by other processes.
-/// The first sync runs before this returns, so it cannot discard what warmup stores.
-pub async fn follow_remote_revalidations() {
-    let uses_redis = Config::get()
-        .and_then(|config| config.use_cache.remote.as_ref())
-        .and_then(super::configured_remote_handler)
-        == Some("redis");
-    if !uses_redis {
-        return;
-    }
+/// One connection per Redis server, shared by every cache layer stored there.
+static LAYER_STORES: LazyLock<parking_lot::Mutex<FxHashMap<String, Arc<RedisCacheState>>>> =
+    LazyLock::new(parking_lot::Mutex::default);
+static SERVER_RUNTIME: OnceLock<Handle> = OnceLock::new();
 
-    let state = RedisCacheState::from_config();
-    let mut was_reachable = true;
-    let mut sync = async move || {
-        let result = state.version().await;
+pub fn layer_store(url: &str) -> Arc<RedisCacheState> {
+    let mut stores = LAYER_STORES.lock();
+    Arc::clone(
+        stores.entry(url.to_string()).or_insert_with(|| {
+            Arc::new(RedisCacheState::new(Some(url.to_string()), DEFAULT_TTL_SECS))
+        }),
+    )
+}
+
+fn layer_stores() -> Vec<Arc<RedisCacheState>> {
+    LAYER_STORES.lock().values().cloned().collect()
+}
+
+pub fn queue_for_layers(tag: &str) {
+    for store in layer_stores() {
+        store.outbox.queue(tag.to_string(), MAX_REVALIDATED_TAGS);
+    }
+    for store in custom_stores() {
+        store.queue_revalidation(tag);
+    }
+}
+
+async fn deliver_for_layers() {
+    let deliver = |store: Arc<RedisCacheState>| async move {
+        if let Err(error) = store.deliver_revalidations().await {
+            tracing::warn!("Redis did not confirm a tag revalidation, will retry: {error}");
+        }
+    };
+    let deliver_custom = |store: Arc<CustomStore>| async move { store.try_delivery().await };
+    join!(
+        join_all(layer_stores().into_iter().map(deliver)),
+        join_all(custom_stores().into_iter().map(deliver_custom)),
+    );
+}
+
+/// Waits until Redis has every tag queued for the cache layers, or cannot be reached.
+/// It runs on the server's runtime because the connections live there.
+#[op2]
+pub async fn op_use_cache_deliver_revalidations() {
+    let Some(runtime) = SERVER_RUNTIME.get() else { return };
+    if let Err(error) = runtime.spawn(deliver_for_layers()).await {
+        tracing::error!("Delivering tag revalidations to Redis failed: {error}");
+    }
+}
+
+fn followed_stores() -> Vec<Arc<RedisCacheState>> {
+    let mut stores = layer_stores();
+    let remote = Config::get()
+        .and_then(|config| config.use_cache.remote.as_ref())
+        .filter(|layer| super::configured_remote_handler(layer) == Some("redis"));
+    if remote.is_some() {
+        let state = RedisCacheState::from_config();
+        if !stores.iter().any(|store| store.url == state.url) {
+            stores.push(Arc::new(state));
+        }
+    }
+    stores
+}
+
+struct Follower {
+    store: Arc<RedisCacheState>,
+    was_reachable: bool,
+}
+
+impl Follower {
+    async fn sync(&mut self) {
+        let result = self.store.version().await;
         if let Err(error) = &result
-            && was_reachable
+            && self.was_reachable
         {
             tracing::warn!("Cannot read tag revalidations from Redis: {error}");
         }
-        was_reachable = result.is_ok();
-    };
-    sync().await;
-    tokio::spawn(async move {
+        self.was_reachable = result.is_ok();
+    }
+
+    async fn run(mut self) {
         loop {
-            time::sleep(SYNC_INTERVAL).await;
-            sync().await;
+            let _ = time::timeout(SYNC_INTERVAL, self.store.outbox.added()).await;
+            self.sync().await;
         }
+    }
+}
+
+/// Keeps the in-process caches up to date with tags revalidated by other processes.
+/// The first sync runs before this returns, so it cannot discard what warmup stores.
+pub async fn follow_remote_revalidations() {
+    let _ = SERVER_RUNTIME.set(Handle::current());
+    let first_syncs = followed_stores().into_iter().map(|store| async move {
+        let mut follower = Follower { store, was_reachable: true };
+        follower.sync().await;
+        follower
     });
+    for follower in join_all(first_syncs).await {
+        tokio::spawn(follower.run());
+    }
+    for store in custom_stores() {
+        tokio::spawn(store.follow_revalidations());
+    }
 }
 
 /// Gives revalidations still waiting for Redis a last chance when the server stops.
 pub async fn deliver_remote_revalidations() {
-    if OUTBOX.next_delivery().is_none() {
-        return;
-    }
-    if let Err(error) = RedisCacheState::from_config().deliver_revalidations().await {
+    let report = |error: &dyn Display| {
         tracing::error!(
-            "Redis never got some tag revalidations, so other instances may serve stale entries: {error}"
+            "Some tag revalidations were never stored, so other instances may serve stale entries: {error}"
         );
+    };
+    for store in followed_stores() {
+        if let Err(error) = store.deliver_revalidations().await {
+            report(&error);
+        }
+    }
+    for store in custom_stores() {
+        if let Err(error) = store.deliver_revalidations().await {
+            report(&error);
+        }
     }
 }
 
@@ -573,7 +764,7 @@ pub async fn op_cache_remote_delete(
     state: Rc<RefCell<OpState>>,
     #[string] key: String,
 ) -> Result<(), JsErrorBox> {
-    redis_state(&state)?.delete(&key).await.map_err(|e| js_error(&e))
+    redis_state(&state)?.delete(&key).await.map(|_| ()).map_err(|e| js_error(&e))
 }
 
 #[op2]
@@ -593,7 +784,7 @@ pub async fn op_cache_remote_revalidate_tag(
 
 #[cfg(test)]
 #[expect(clippy::expect_used)]
-mod tests {
+pub mod tests {
     use std::env;
 
     use super::*;
@@ -601,7 +792,7 @@ mod tests {
     const REDIS_URL_VAR: &str = "RARI_TEST_REDIS_URL";
 
     /// Skips without `RARI_TEST_REDIS_URL`. The server must be a scratch one.
-    fn instance(record_key: &str) -> Option<RedisCacheState> {
+    pub fn instance(record_key: &str) -> Option<RedisCacheState> {
         let Ok(url) = env::var(REDIS_URL_VAR) else {
             assert!(env::var("CI").is_err(), "{REDIS_URL_VAR} must be set in CI");
             tracing::warn!("skipped: {REDIS_URL_VAR} is not set");
@@ -609,7 +800,7 @@ mod tests {
         };
         Some(RedisCacheState {
             record_key: record_key.to_string(),
-            local_copy: Arc::new(LocalCopy::new(Box::new(|_| {}))),
+            local_copy: Arc::new(LocalCopy::new(Box::new(|_| 0))),
             outbox: Arc::default(),
             ..RedisCacheState::new(Some(url), 60)
         })
@@ -672,7 +863,11 @@ mod tests {
     fn recording(state: RedisCacheState) -> (RedisCacheState, Recorded) {
         let recorded = Recorded::default();
         let log = Arc::clone(&recorded);
-        let local_copy = LocalCopy::new(Box::new(move |changed| log.lock().push(changed)));
+        let local_copy = LocalCopy::new(Box::new(move |changed| {
+            let mut log = log.lock();
+            log.push(changed);
+            log.len() as u64
+        }));
         (RedisCacheState { local_copy: Arc::new(local_copy), ..state }, recorded)
     }
 
@@ -793,6 +988,51 @@ mod tests {
         let _: (String, u64) = state.query(&cmd).await.expect("overflow");
 
         assert_eq!(stored(&state, &key).await, None);
+    }
+
+    async fn computed(state: &RedisCacheState, key: &str, tag: &str, revalidations: u64) -> bool {
+        let tags = [tag.to_string()];
+        state.write_computed(key, b"\xff", 60, &tags, revalidations).await.expect("write")
+    }
+
+    #[tokio::test]
+    async fn a_value_computed_before_a_revalidation_applied_here_is_not_stored() {
+        let record = unique("record");
+        let (Some(state), Some(other)) = (instance(&record), instance(&record)) else { return };
+        let (state, recorded) = recording(state);
+        let (key, tag) = (unique("key"), unique("tag"));
+        assert!(!computed(&state, &key, &tag, 0).await, "no version is known yet");
+        state.version().await.expect("first sync");
+        let before = recorded.lock().len() as u64;
+        assert!(computed(&state, &key, &tag, before).await);
+        assert_eq!(other.read_bytes(&key).await.expect("read"), Some(b"\xff".to_vec()));
+
+        other.revalidate_tag(tag.clone()).await.expect("revalidate");
+        state.version().await.expect("sync");
+        let after = recorded.lock().len() as u64;
+
+        assert!(!computed(&state, &key, &tag, before).await);
+        assert_eq!(other.read_bytes(&key).await.expect("read"), None);
+        assert!(computed(&state, &key, &tag, after).await);
+    }
+
+    #[test]
+    fn a_local_count_maps_to_the_newest_version_applied_by_then() {
+        let version = |revalidations| Version { epoch: "1".to_string(), revalidations };
+        let mut applied = AppliedVersions::default();
+        assert_eq!(applied.at(5), None);
+        applied.push(2, version(10));
+        applied.push(4, version(11));
+
+        assert_eq!(applied.at(1), None);
+        assert_eq!(applied.at(3), Some(&version(10)));
+        assert_eq!(applied.at(4), Some(&version(11)));
+        assert_eq!(applied.at(9), Some(&version(11)));
+
+        for count in 5..5 + MAX_APPLIED_VERSIONS as u64 {
+            applied.push(count, version(count));
+        }
+        assert_eq!(applied.at(4), None, "forgotten, so nothing that old can be stored");
     }
 
     #[test]

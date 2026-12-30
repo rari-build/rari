@@ -71,8 +71,9 @@ mod node;
 mod node_crypto;
 mod node_sqlite;
 mod rari;
-pub(crate) use rari::cache::redis_cache::{
-    deliver_remote_revalidations, follow_remote_revalidations,
+pub(crate) use rari::cache::{
+    custom_cache, hashed_key, redis_cache,
+    redis_cache::{deliver_remote_revalidations, follow_remote_revalidations},
 };
 mod runtime;
 mod utilities;

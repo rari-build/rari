@@ -1,4 +1,18 @@
 // oxlint-disable typescript/prefer-readonly-parameter-types
+type CacheHandlerCall = { id: number; handler: string } & (
+  | { method: 'get' | 'delete'; key: string }
+  | {
+      method: 'set'
+      key: string
+      value: Uint8Array
+      tags: string[]
+      storedAt: number
+      expiresAt: number
+    }
+  | { method: 'revalidateTags'; tags: string[]; at: number }
+  | { method: 'lastRevalidated'; tags: string[] }
+)
+
 declare namespace Deno {
   namespace core {
     namespace ops {
@@ -54,6 +68,12 @@ declare namespace Deno {
         cached: boolean
         tags: string[]
       }>
+      function op_cache_handler_next(): Promise<CacheHandlerCall | null>
+      function op_cache_handler_reply(
+        id: number,
+        details: { found?: boolean; tags?: string[]; at?: number; error?: string },
+        value: Uint8Array,
+      ): void
       function op_bootstrap_no_color(): boolean
       function op_rari_has_node_modules_dir(): boolean
     }

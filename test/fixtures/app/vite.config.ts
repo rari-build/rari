@@ -20,6 +20,9 @@ export default defineConfig({
           '/use-cache-revalidate': 'no-store',
         },
       },
+      cache: {
+        handlers: { sqlite: '../../../examples/custom-cache-handler/src/cache-handler.ts' },
+      },
       experimental: {
         useCache: true,
         useCacheRemote: {

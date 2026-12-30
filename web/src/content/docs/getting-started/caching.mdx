@@ -35,7 +35,7 @@ You can also put the directive at the top of a file to cache every async functio
 |                          | `'use cache'`           | `'use cache: remote'`               | `'use cache: private'`                   |
 | ------------------------ | ----------------------- | ----------------------------------- | ---------------------------------------- |
 | Use it for               | Data everyone shares    | Shared data, across several servers | Data that belongs to one visitor         |
-| Stored in                | The server's memory     | Redis or redb                       | Nowhere on the server beyond the request |
+| Stored in                | The server's memory     | Redis, redb or your own handler     | Nowhere on the server beyond the request |
 | Shared between visitors  | Yes                     | Yes                                 | No                                       |
 | `cookies()`, `headers()` | Not allowed             | Not allowed                         | Allowed                                  |
 | Can call                 | `'use cache'`, `remote` | `'use cache'`, `remote`             | `'use cache'`, `private`                 |
@@ -69,6 +69,8 @@ rari({
   },
 })
 ```
+
+The handler can also be [one you write yourself](/docs/getting-started/deploying#custom-cache-handlers).
 
 Only values that survive `JSON.stringify` can be stored remotely.
 

@@ -26,6 +26,12 @@ use dashmap::DashMap;
 use lru::LruCache;
 use parking_lot::Mutex;
 
+use super::{custom::CustomCacheHandler, redis::RedisCacheHandler};
+use crate::{
+    runtime::{ext::custom_cache::watch_tags, shared_use_cache::ComputedSince},
+    server::config::CacheLayerConfig,
+};
+
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum CacheError {
@@ -56,6 +62,26 @@ pub trait CacheHandler: Send + Sync + fmt::Debug {
         ttl_secs: u64,
         tags: &[String],
     ) -> Result<SetOutcome, CacheError>;
+
+    /// Stores a value whose computation started at `_since`. A handler that shares entries with other
+    /// processes must not serve it if one of `tags` was revalidated since.
+    async fn set_computed(
+        &self,
+        key: &str,
+        value: Vec<u8>,
+        ttl_secs: u64,
+        tags: &[String],
+        _since: ComputedSince,
+    ) -> Result<SetOutcome, CacheError> {
+        self.set_with_tags(key, value, ttl_secs, tags).await
+    }
+
+    /// Whether other processes read and write the same entries. Such a handler checks
+    /// revalidated tags itself, and the revalidation counts inside its entries mean
+    /// nothing outside the process that stored them.
+    fn is_shared(&self) -> bool {
+        false
+    }
 
     async fn invalidate(&self, key: &str) -> Result<bool, CacheError>;
 
@@ -326,6 +352,7 @@ impl CacheHandler for MemoryCacheHandler {
             tag_count = tags.len(),
             "memory cache set_with_tags"
         );
+        watch_tags(tags);
         let _mutate = self.mutate.lock();
         let old_bytes = self.remove_entry(key).map(|e| e.bytes.len());
         let replaced = old_bytes.is_some();
@@ -597,6 +624,18 @@ impl CacheHandlerRegistry {
             });
             Arc::clone(&entry)
         })
+    }
+
+    pub fn resolve_layer(&self, name: &str, layer: &CacheLayerConfig) -> Arc<dyn CacheHandler> {
+        if self.get(&layer.handler).is_none()
+            && let Some(handler) = RedisCacheHandler::for_layer(name, layer)
+        {
+            return Arc::new(handler);
+        }
+        if let Some(handler) = CustomCacheHandler::for_layer(name, layer) {
+            return Arc::new(handler);
+        }
+        self.resolve_configured(&layer.handler, &layer.memory_config())
     }
 
     pub fn resolve_configured(

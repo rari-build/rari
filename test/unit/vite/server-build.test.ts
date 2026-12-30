@@ -754,6 +754,58 @@ export async function action() { return {} }`)
       )
     })
 
+    const buildWithHandlers = async (handlers: Readonly<Record<string, string>>) => {
+      const builderWithHandlers = new ServerComponentBuilder(mockProjectRoot, {
+        ...mockOptions,
+        cache: { layers: { response: { handler: 'store' } }, handlers },
+      })
+      builderWithHandlers.setViteBuilder(castMock<ViteBuilder>({ environments: {} }))
+      await builderWithHandlers.buildServerComponents()
+    }
+
+    it('should bundle cache handlers and point the server config at the bundles', async () => {
+      vi.mocked(fsSync.existsSync).mockReturnValue(true)
+
+      await buildWithHandlers({ store: './src/cache-handler.ts' })
+
+      expect(buildRscEntriesWithViteEnvironment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entries: [
+            expect.objectContaining({
+              componentId: 'cache-handlers/store',
+              filePath: path.resolve(mockProjectRoot, 'src/cache-handler.ts'),
+            }),
+          ],
+        }),
+      )
+      expect(fsSync.promises.writeFile).toHaveBeenCalledWith(
+        path.resolve(mockProjectRoot, mockOptions.outDir, 'server/cache-handlers/store.js'),
+        expect.any(String),
+        'utf-8',
+      )
+      expect(fsSync.promises.writeFile).toHaveBeenCalledWith(
+        expect.stringContaining('config.json'),
+        JSON.stringify({
+          cache: {
+            layers: { response: { handler: 'store' } },
+            handlers: { store: 'server/cache-handlers/store.js' },
+          },
+        }),
+        'utf-8',
+      )
+    })
+
+    it('should reject cache handlers that cannot be used', async () => {
+      await expect(buildWithHandlers({ store: './missing.ts' })).rejects.toThrow(
+        /cache\.handlers\.store: .*missing\.ts doesn't exist/,
+      )
+      vi.mocked(fsSync.existsSync).mockReturnValue(true)
+      for (const name of ['redis', '../store', ''])
+        await expect(buildWithHandlers({ [name]: './handler.ts' })).rejects.toThrow(
+          `"${name}" can't be used as a name`,
+        )
+    })
+
     it('should remove server config when no options provided', async () => {
       vi.mocked(fsSync.existsSync).mockReturnValue(true)
 

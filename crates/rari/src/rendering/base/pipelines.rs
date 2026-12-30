@@ -1,6 +1,5 @@
 use std::sync::{Arc, OnceLock};
 
-use deno_core::FastString;
 use tokio::sync::OnceCell;
 
 use super::constants::{
@@ -9,29 +8,16 @@ use super::constants::{
 };
 use crate::{
     error::RariError,
-    runtime::{JsExecutionRuntime, transpile::maybe_transpile_source},
+    runtime::{
+        JsExecutionRuntime,
+        transpile::{TranspiledScript, transpiled},
+    },
 };
-
-type TranspiledScript = OnceLock<Result<String, String>>;
 
 static FLIGHT_RENDERER_JS: TranspiledScript = OnceLock::new();
 static ROUTE_COMPOSER_JS: TranspiledScript = OnceLock::new();
 static STREAMING_FIZZ_JS: TranspiledScript = OnceLock::new();
 static ACTION_JS: TranspiledScript = OnceLock::new();
-
-fn transpiled(
-    cell: &'static TranspiledScript,
-    name: &'static str,
-    source: &'static str,
-) -> Result<&'static str, RariError> {
-    cell.get_or_init(|| {
-        maybe_transpile_source(&FastString::from_static(name), FastString::from_static(source))
-            .map(|(code, _)| code.to_string())
-            .map_err(|e| e.to_string())
-    })
-    .as_deref()
-    .map_err(|e| RariError::internal(format!("Failed to transpile {name}: {e}")))
-}
 
 #[derive(Clone, Copy)]
 enum PipelineScripts {

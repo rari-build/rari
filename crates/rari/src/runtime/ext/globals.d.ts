@@ -211,6 +211,9 @@ interface GlobalThis {
         readonly pathname?: string
       }>,
     ) => Promise<Uint8Array | null>
+    startCacheHandlers?: (
+      modules: Readonly<Record<string, string>>,
+    ) => Promise<{ ready: boolean; error?: string }>
     composeRoute?: (
       options: Readonly<{
         readonly pageElement: unknown

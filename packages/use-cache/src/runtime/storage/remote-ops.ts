@@ -129,13 +129,13 @@ export function hasRemoteOps(ops: RemoteCacheOps) {
   return Object.values(ops).every(name => typeof getDenoCoreOp(String(name)) === 'function')
 }
 
-export type RemoteCacheHandler = 'redis' | 'redb' | 'test'
+const REMOTE_CACHE_HANDLERS = ['redis', 'redb', 'custom', 'test'] as const
+
+export type RemoteCacheHandler = (typeof REMOTE_CACHE_HANDLERS)[number]
 
 export function getConfiguredRemoteHandler(): RemoteCacheHandler | undefined {
   const fn = getDenoCoreOp('op_use_cache_remote_handler')
   if (typeof fn !== 'function') return undefined
   const handler = fn()
-  if (handler === 'redis' || handler === 'redb' || handler === 'test') return handler
-
-  return undefined
+  return REMOTE_CACHE_HANDLERS.find(known => known === handler)
 }

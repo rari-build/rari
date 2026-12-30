@@ -2,6 +2,7 @@ import type { TestStorageBackend } from './test'
 import type { CacheStorage } from './types'
 import { hasSharedUseCacheOps } from '@/runtime/shared/deno-ops'
 import { getRariGlobal } from '@/runtime/shared/rari-global'
+import { createCustomCacheStorage, hasCustomOps } from './custom'
 import { MemoryCacheStorage } from './memory'
 import { nullCacheStorage } from './null'
 import { createRedbCacheStorage, hasRedbOps } from './redb'
@@ -31,6 +32,7 @@ function privateStorageForCurrentRequest(): CacheStorage {
 let memoryStorage: CacheStorage | undefined
 let redbStorage: CacheStorage | undefined
 let redisStorage: CacheStorage | undefined
+let customStorage: CacheStorage | undefined
 
 const testStorageByBackend = new Map<TestStorageBackend | undefined, CacheStorage>()
 
@@ -45,6 +47,7 @@ const backends = {
   test: testStorage,
   redb: (): CacheStorage => (redbStorage ??= createRedbCacheStorage()),
   redis: (): CacheStorage => (redisStorage ??= createRedisCacheStorage()),
+  custom: (): CacheStorage => (customStorage ??= createCustomCacheStorage()),
   memory: (): CacheStorage => (memoryStorage ??= createMemoryStorage()),
 }
 
@@ -53,6 +56,7 @@ export function getConfiguredRemoteStorage(): CacheStorage | undefined {
   if (handler === 'test') return getTestStorageBackend() !== undefined ? backends.test() : undefined
   if (handler === 'redb' && hasRedbOps()) return backends.redb()
   if (handler === 'redis' && hasRedisOps()) return backends.redis()
+  if (handler === 'custom' && hasCustomOps()) return backends.custom()
 
   return undefined
 }
@@ -73,6 +77,7 @@ export function getAllUseCacheStorages(): CacheStorage[] {
   if (memoryStorage) storages.push(memoryStorage)
   if (redisStorage) storages.push(redisStorage)
   if (redbStorage) storages.push(redbStorage)
+  if (customStorage) storages.push(customStorage)
 
   return storages
 }

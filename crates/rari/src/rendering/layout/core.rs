@@ -32,7 +32,8 @@ use crate::{
         JsExecutionRuntime,
         factory::{JsRuntimeInterface, PooledRuntime, RequestStream, StreamingSlotGuard},
         ops::{self as runtime_ops},
-        shared_use_cache, with_render_cache,
+        shared_use_cache::{self, ComputedSince},
+        with_render_cache,
     },
     server::{
         cache::{
@@ -41,7 +42,7 @@ use crate::{
             },
             response::RouteCachePolicy,
         },
-        config::{CacheLayerConfig, Config},
+        config::{CACHE_LAYER_LAYOUT, CacheLayerConfig, Config},
         middleware::request_context::{PageLife, RequestContext},
         routing::app_router::AppRouteMatch,
     },
@@ -258,7 +259,7 @@ impl LayoutHtmlCache {
     }
 
     pub fn from_config(layer: &CacheLayerConfig, registry: &CacheHandlerRegistry) -> Self {
-        let handler = registry.resolve_configured(&layer.handler, &layer.memory_config());
+        let handler = registry.resolve_layer(CACHE_LAYER_LAYOUT, layer);
         Self::with_ttl(handler, layer.default_ttl_secs)
     }
 
@@ -284,6 +285,7 @@ impl LayoutHtmlCache {
 
     async fn get_entry(&self, key: u64) -> Option<(String, Vec<String>, Option<PageLife>)> {
         let ns_key = Self::namespaced(key);
+        let revalidations_before_read = shared_use_cache::revalidations();
         let bytes = match self.handler.get(&ns_key).await {
             Ok(Some(b)) => b,
             Ok(None) => return None,
@@ -295,7 +297,9 @@ impl LayoutHtmlCache {
         let newline = bytes.iter().position(|&b| b == b'\n')?;
         let LayoutEntryHeader { tags, revalidations, data_expires_at } =
             serde_json::from_slice(&bytes[..newline]).ok()?;
-        if !shared_use_cache::tags_unchanged_since(&tags, revalidations) {
+        let checked_at =
+            if self.handler.is_shared() { revalidations_before_read } else { revalidations };
+        if !shared_use_cache::tags_unchanged_since(&tags, checked_at) {
             return None;
         }
         match String::from_utf8(bytes[newline + 1..].to_vec()) {
@@ -329,8 +333,8 @@ impl LayoutHtmlCache {
         tags: &[String],
         route_max_age_secs: Option<u64>,
     ) -> Result<(), CacheError> {
-        let revalidations = shared_use_cache::revalidations();
-        self.insert_rendered_since(key, html, tags, route_max_age_secs, None, revalidations).await
+        let since = ComputedSince::now();
+        self.insert_rendered_since(key, html, tags, route_max_age_secs, None, since).await
     }
 
     pub(crate) async fn insert_rendered_since(
@@ -340,7 +344,7 @@ impl LayoutHtmlCache {
         tags: &[String],
         route_max_age_secs: Option<u64>,
         data_max_age_secs: Option<u64>,
-        revalidations: u64,
+        since: ComputedSince,
     ) -> Result<(), CacheError> {
         let ttl_secs = [route_max_age_secs, data_max_age_secs]
             .into_iter()
@@ -352,14 +356,14 @@ impl LayoutHtmlCache {
         }
         let header = LayoutEntryHeader {
             tags: tags.to_vec(),
-            revalidations,
+            revalidations: since.revalidations,
             data_expires_at: data_max_age_secs.map(|max_age| unix_seconds() + max_age),
         };
         let mut value =
             serde_json::to_vec(&header).map_err(|e| CacheError::Serialize(e.to_string()))?;
         value.push(b'\n');
         value.extend_from_slice(html.as_bytes());
-        self.handler.set_with_tags(&Self::namespaced(key), value, ttl_secs, tags).await?;
+        self.handler.set_computed(&Self::namespaced(key), value, ttl_secs, tags, since).await?;
         Ok(())
     }
 
@@ -940,9 +944,9 @@ impl LayoutRenderer {
     ) -> Result<RenderResult, RariError> {
         let cookie_header = request_context.as_deref().and_then(|ctx| ctx.cookie_header.as_deref());
         let cache_key = utils::generate_cache_key(route_match, context, cookie_header);
-        let revalidations_at_start = request_context
+        let computed_since = request_context
             .as_deref()
-            .map_or_else(shared_use_cache::revalidations, RequestContext::revalidations_at_start);
+            .map_or_else(ComputedSince::now, RequestContext::computed_since);
         let layout_cache_enabled =
             should_use_layout_html_cache(context, request_context.as_deref());
 
@@ -1620,7 +1624,7 @@ impl LayoutRenderer {
                         &layout_cache_tags,
                         route_max_age,
                         data_max_age,
-                        revalidations_at_start,
+                        computed_since,
                     )
                     .await;
             }
@@ -2051,9 +2055,10 @@ mod tests {
         let render_started = shared_use_cache::revalidations();
         shared_use_cache::revalidate_tags(tags.clone());
 
-        for (since, expected) in
+        for (revalidations, expected) in
             [(render_started, None), (shared_use_cache::revalidations(), Some("html"))]
         {
+            let since = ComputedSince { revalidations, at_ms: 0 };
             cache
                 .insert_rendered_since(7, "html".to_string(), &tags, None, None, since)
                 .await
