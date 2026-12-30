@@ -21,6 +21,11 @@ use crate::{
         routing::{ApiRouteHandler, AppIconEntry, AppRouter},
     },
 };
+#[cfg(test)]
+use crate::{
+    runtime::JsExecutionRuntime,
+    server::cache::{handler::MemoryCacheHandler, response::CacheConfig},
+};
 
 /// Single-entry cache for the production fallback HTML shell.
 ///
@@ -95,6 +100,31 @@ pub struct ServerState {
     pub image_optimizer: Option<Arc<ImageOptimizer>>,
     pub cache_registry: Arc<CacheHandlerRegistry>,
     pub image_handler: Arc<dyn CacheHandler>,
+}
+
+#[cfg(test)]
+impl ServerState {
+    pub(crate) fn for_tests(config: Config) -> Self {
+        let render_engine = RenderEngine::new(Arc::new(JsExecutionRuntime::new(None)));
+
+        Self {
+            pipelines: Arc::clone(&render_engine.pipelines),
+            renderer: Arc::new(Mutex::new(render_engine)),
+            config: Arc::new(config),
+            app_router: None,
+            api_route_handler: None,
+            html_cache: FallbackHtmlCache::default(),
+            layout_html_cache: Arc::new(LayoutHtmlCache::new()),
+            response_cache: Arc::new(ResponseCache::new(CacheConfig::default())),
+            static_fast_cache: Arc::new(StaticFastCache::new()),
+            og_generator: None,
+            app_icons: Arc::new(Vec::new()),
+            project_root: PathBuf::from("."),
+            image_optimizer: None,
+            cache_registry: Arc::new(CacheHandlerRegistry::default_with_memory()),
+            image_handler: Arc::new(MemoryCacheHandler::default()),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]

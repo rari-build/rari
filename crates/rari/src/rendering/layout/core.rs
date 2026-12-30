@@ -943,7 +943,13 @@ impl LayoutRenderer {
         metadata_rx: Option<oneshot::Receiver<Option<PageMetadata>>>,
     ) -> Result<RenderResult, RariError> {
         let cookie_header = request_context.as_deref().and_then(|ctx| ctx.cookie_header.as_deref());
-        let cache_key = utils::generate_cache_key(route_match, context, cookie_header);
+        let header = |name: &str| context.headers.get(name).map(String::as_str);
+        let origin = match Config::get() {
+            Some(config) => config.origin_partition(header),
+            None => header("host").map(str::to_string),
+        };
+        let cache_key =
+            utils::generate_cache_key(route_match, context, cookie_header, origin.as_deref());
         let computed_since = request_context
             .as_deref()
             .map_or_else(ComputedSince::now, RequestContext::computed_since);

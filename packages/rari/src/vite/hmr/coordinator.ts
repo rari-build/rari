@@ -1,5 +1,6 @@
 import type { ViteDevServer } from 'vite-plus'
 import type { ComponentRebuildResult, ServerComponentBuilder } from '../server/build'
+import type { RariDevServer } from '../server/rari-dev-server'
 import path from 'node:path'
 import process from 'node:process'
 import { throwIfNotOk } from '@/shared/utils/http'
@@ -48,9 +49,11 @@ function isHmrLogType(value: string): value is HmrLogType {
   return value === 'info' || value === 'success' || value === 'warning' || value === 'error'
 }
 
+type RariServerConnection = Readonly<Pick<RariDevServer, 'url' | 'requestHeaders'>>
+
 export class HMRCoordinator {
   private readonly serverComponentBuilder: ServerComponentBuilder
-  private readonly getServerUrl: () => string | null
+  private readonly server: RariServerConnection
   private readonly pendingUpdates = new Map<string, NodeJS.Timeout>()
   private readonly pendingFiles = new Set<string>()
   private batchTimer: NodeJS.Timeout | null = null
@@ -63,10 +66,10 @@ export class HMRCoordinator {
   constructor(
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types ServerComponentBuilder is a stateful builder with internal mutable caches
     builder: ServerComponentBuilder,
-    getServerUrl: () => string | null,
+    server: RariServerConnection,
   ) {
     this.serverComponentBuilder = builder
-    this.getServerUrl = getServerUrl
+    this.server = server
     this.errorHandler = new HMRErrorHandler({
       maxErrors: 5,
       resetTimeout: 30000,
@@ -290,14 +293,12 @@ export class HMRCoordinator {
     const relativeBundlePath = this.relativeBundlePathInsideProject(bundlePath)
 
     try {
-      const serverUrl = this.getServerUrl()
+      const serverUrl = this.server.url
       if (serverUrl == null) throw new Error('The rari server is not running')
 
       const response = await fetch(`${serverUrl}/_rari/hmr`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: this.server.requestHeaders,
         body: JSON.stringify({
           action: 'reload-component',
           component_id: componentId,

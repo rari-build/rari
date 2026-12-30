@@ -136,6 +136,7 @@ for (const { name, handler, isAvailable } of BACKENDS)
       remoteRecord = join(app, 'remote-record.txt')
       await writeFile(remoteRecord, 'initial')
       const envFor = (server: string) => ({
+        RARI_ORIGIN: 'https://shared-cache.example',
         CACHE_DATABASE: join(app, 'cache.db'),
         USE_CACHE_INSTANCES_RECORD: remoteRecord,
         SHARED_CACHE_RECORD: record,

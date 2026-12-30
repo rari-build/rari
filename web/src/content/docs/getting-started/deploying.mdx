@@ -39,14 +39,15 @@ On `SIGTERM` or `SIGINT`, the server stops accepting connections and lets in-fli
 
 ## Environment Variables
 
-| Variable                | Description                                                               | Default                                                         |
-| ----------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `PORT`                  | Server port                                                               | `3000`                                                          |
-| `NODE_ENV`              | Environment mode                                                          | `production` once `dist/` exists, otherwise `development`       |
-| `RUST_LOG`              | Rust runtime log level (`error`, `warn`, `info`, `debug`, `trace`)        | `error` in production, `info` in development                    |
-| `RARI_HOST`             | Server bind address                                                       | `127.0.0.1` (`0.0.0.0` on Railway, Render, and Fly.io)          |
-| `RARI_SHUTDOWN_TIMEOUT` | Seconds to let in-flight requests finish after `SIGTERM` or `SIGINT`      | `30`                                                            |
-| `RARI_JS_POOL_SIZE`     | Number of rendering workers (see [Rendering workers](#rendering-workers)) | CPU cores available, up to 8, in production; `1` in development |
+| Variable                | Description                                                                                        | Default                                                                    |
+| ----------------------- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `PORT`                  | Server port                                                                                        | `3000`                                                                     |
+| `NODE_ENV`              | Environment mode                                                                                   | `production` once `dist/` exists, otherwise `development`                  |
+| `RUST_LOG`              | Rust runtime log level (`error`, `warn`, `info`, `debug`, `trace`)                                 | `error` in production, `info` in development                               |
+| `RARI_HOST`             | Server bind address                                                                                | `127.0.0.1` (`0.0.0.0` on Railway, Render, and Fly.io)                     |
+| `RARI_ORIGIN`           | Your site's public address, such as `https://example.com`, used for absolute URLs in page metadata | The `Host` of each request, with cached pages kept separately for each one |
+| `RARI_SHUTDOWN_TIMEOUT` | Seconds to let in-flight requests finish after `SIGTERM` or `SIGINT`                               | `30`                                                                       |
+| `RARI_JS_POOL_SIZE`     | Number of rendering workers (see [Rendering workers](#rendering-workers))                          | CPU cores available, up to 8, in production; `1` in development            |
 
 Command-line flags win over environment variables. Most hosting platforms set `PORT` automatically.
 

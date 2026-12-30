@@ -47,7 +47,7 @@ use crate::{
             utils::{
                 self,
                 http::{
-                    extract_headers, extract_search_params, get_content_type,
+                    extract_headers, extract_search_params, extracted_header, get_content_type,
                     merge_vary_with_accept,
                 },
                 path_validation::validate_safe_path,
@@ -147,11 +147,11 @@ pub async fn handle_app_route(
     let cookie_header = request_cookie_header(&headers);
     let query_params_for_cache = route_query_params_for_cache(&query_params);
     let query_params_ref = query_params_for_cache.as_ref();
+    let origin = state.config.origin_partition(|name| extracted_header(&headers, name));
+    let origin = origin.as_deref();
+    let fast_key = response_cache_key(path, query_params_ref, None, None, origin);
 
     if matches!(render_mode, RenderMode::Ssr) && can_use_static_fast_cache(cookie_header) {
-        let fast_key =
-            response::ResponseCache::generate_static_fast_cache_key(path, query_params_ref, None);
-
         if let Some(prebuilt) = state.static_fast_cache.get(&fast_key) {
             if let Some(client_etag) = headers.get("if-none-match").and_then(|v| v.to_str().ok())
                 && client_etag == prebuilt.etag
@@ -280,7 +280,8 @@ pub async fn handle_app_route(
                 )
                 .await;
             }
-            let cache_key = response_cache_key(path, query_params_ref, Some("rsc"), cookie_header);
+            let cache_key =
+                response_cache_key(path, query_params_ref, Some("rsc"), cookie_header, origin);
 
             if context.template_navigation_id.is_none()
                 && let Some(cached) = state.response_cache.get(&cache_key).await
@@ -427,7 +428,7 @@ pub async fn handle_app_route(
             }
         }
         RenderMode::Ssr => {
-            let cache_key = response_cache_key(path, query_params_ref, None, cookie_header);
+            let cache_key = response_cache_key(path, query_params_ref, None, cookie_header, origin);
 
             let client_etag = headers.get("if-none-match").and_then(|v| v.to_str().ok());
 
@@ -859,11 +860,6 @@ pub async fn handle_app_route(
                 });
 
                 if can_use_static_fast_cache(cookie_header) {
-                    let fast_key = response::ResponseCache::generate_static_fast_cache_key(
-                        path,
-                        query_params_ref,
-                        None,
-                    );
                     response::insert_static_fast_cache(
                         &state.static_fast_cache,
                         &fast_key,

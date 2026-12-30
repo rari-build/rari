@@ -67,14 +67,16 @@ pub fn response_cache_key(
     query_params_ref: Option<&FxHashMap<String, String>>,
     render_mode: Option<&str>,
     cookie_header: Option<&str>,
+    origin: Option<&str>,
 ) -> String {
     let cache_cookie = response_cache_cookie_partition(cookie_header);
-    response::ResponseCache::generate_cache_key_with_mode(
+    let key = response::ResponseCache::generate_cache_key_with_mode(
         path,
         query_params_ref,
         render_mode,
         cache_cookie.as_deref(),
-    )
+    );
+    response::ResponseCache::append_origin_partition(key, origin)
 }
 
 pub fn rsc_vary_header(cookie_header: Option<&str>, router_state_sensitive: bool) -> String {
@@ -154,10 +156,15 @@ pub async fn decompress_bytes(data: &Bytes, encoding: CompressionEncoding) -> Re
 #[cfg(test)]
 #[expect(clippy::expect_used)]
 mod tests {
+    use axum::http::header::HOST;
     use rustc_hash::FxHashMap;
 
     use super::*;
-    use crate::server::{cache::response, host::utils::http::extract_search_params};
+    use crate::server::{
+        cache::response,
+        config::{Config, Mode},
+        host::utils::http::{extract_headers, extract_search_params, extracted_header},
+    };
 
     #[test]
     fn test_route_query_params_for_cache_strips_tracking() {
@@ -178,6 +185,38 @@ mod tests {
         let key =
             response::ResponseCache::generate_static_fast_cache_key("/", Some(&filtered), None);
         assert_eq!(key, "/?page=2");
+    }
+
+    #[test]
+    fn pages_are_kept_apart_by_the_host_their_urls_come_from() {
+        let mut config = Config::new(Mode::Production);
+        let key = |config: &Config, headers: &HeaderMap| {
+            let origin = config.origin_partition(|name| extracted_header(headers, name));
+            response_cache_key("/about", None, None, None, origin.as_deref())
+        };
+        let shop = HeaderMap::from_iter([(HOST, HeaderValue::from_static("shop.example"))]);
+        let other = HeaderMap::from_iter([(HOST, HeaderValue::from_static("other.example"))]);
+
+        assert_ne!(key(&config, &shop), key(&config, &other));
+        assert!(response::ResponseCache::cache_key_matches_route(&key(&config, &shop), "/about"));
+
+        config.server.origin = Some("https://shop.example".to_string());
+        assert_eq!(key(&config, &shop), "/about");
+        assert_eq!(key(&config, &other), "/about");
+    }
+
+    #[test]
+    fn a_repeated_host_header_is_keyed_by_the_value_the_page_uses() {
+        let config = Config::new(Mode::Production);
+        let mut headers = HeaderMap::new();
+        headers.append(HOST, HeaderValue::from_static("shop.example"));
+        headers.append(HOST, HeaderValue::from_static("attacker.example"));
+
+        let rendered = extract_headers(&headers);
+        assert_eq!(
+            config.origin_partition(|name| extracted_header(&headers, name)),
+            config.base_url(|name| rendered.get(name).map(String::as_str)),
+        );
     }
 
     #[test]

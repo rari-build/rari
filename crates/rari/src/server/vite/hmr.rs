@@ -3,7 +3,12 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use axum::{extract::State, http::StatusCode, response::Json};
+use axum::{
+    Extension,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::Json,
+};
 use cow_utils::CowUtils;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -25,7 +30,10 @@ use crate::{
                 validate_safe_path,
             },
         },
-        vite::rsc::{DistReloadOutcome, reload_component_from_dist},
+        vite::{
+            dev_token::DevToken,
+            rsc::{DistReloadOutcome, reload_component_from_dist},
+        },
     },
 };
 
@@ -61,6 +69,14 @@ pub enum HmrRequest {
     },
 }
 
+impl HmrRequest {
+    /// The page itself sends these, and it can't hold the token. They only
+    /// reload what the project has already built.
+    fn is_sent_by_the_browser(&self) -> bool {
+        matches!(self, Self::Register { .. } | Self::Invalidate { .. })
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[non_exhaustive]
 pub struct HmrResponse {
@@ -74,8 +90,14 @@ pub struct HmrResponse {
 #[axum::debug_handler]
 pub async fn handle_hmr_action(
     State(state): State<ServerState>,
+    Extension(token): Extension<DevToken>,
+    headers: HeaderMap,
     Json(request): Json<HmrRequest>,
 ) -> Result<Json<Value>, StatusCode> {
+    if !request.is_sent_by_the_browser() {
+        token.check(&headers)?;
+    }
+
     match request {
         HmrRequest::Register { file_path } => handle_register(state, file_path).await,
         HmrRequest::Invalidate { component_id, file_path } => {

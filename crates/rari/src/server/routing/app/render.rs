@@ -261,28 +261,7 @@ async fn inject_og_image_into_metadata(
 }
 
 fn get_base_url_from_context(context: &LayoutRenderContext, config: &Config) -> Option<String> {
-    if let Some(origin) = config.server.origin.as_deref().map(str::trim).filter(|o| !o.is_empty()) {
-        return Some(origin.trim_end_matches('/').to_string());
-    }
-
-    let host = context.headers.get("host")?;
-    let forwarded = context
-        .headers
-        .get("x-forwarded-proto")
-        .or_else(|| context.headers.get("x-forwarded-protocol"))
-        .map(String::as_str)
-        .unwrap_or("");
-    let protocol = if forwarded.eq_ignore_ascii_case("https") {
-        "https"
-    } else if forwarded.eq_ignore_ascii_case("http") {
-        "http"
-    } else if config.is_production() {
-        "https"
-    } else {
-        "http"
-    };
-
-    Some(format!("{protocol}://{host}"))
+    config.base_url(|name| context.headers.get(name).map(String::as_str))
 }
 
 fn layout_cookie_header(context: &LayoutRenderContext) -> Option<&str> {
@@ -1024,22 +1003,9 @@ mod tests {
     };
 
     use rustc_hash::FxHashMap;
-    use tokio::sync::Mutex;
 
     use super::*;
-    use crate::{
-        RenderEngine,
-        rendering::layout::LayoutHtmlCache,
-        runtime::JsExecutionRuntime,
-        server::{
-            FallbackHtmlCache,
-            cache::{
-                handler::{CacheHandlerRegistry, MemoryCacheHandler},
-                response::{CacheConfig, ResponseCache, StaticFastCache},
-            },
-            config::Mode,
-        },
-    };
+    use crate::server::{FallbackHtmlCache, config::Mode};
 
     #[test]
     fn test_og_base_url_prefers_configured_origin() {
@@ -1088,33 +1054,9 @@ mod tests {
         html_cache: FallbackHtmlCache,
         public_dir: path::PathBuf,
     ) -> ServerState {
-        let runtime = Arc::new(JsExecutionRuntime::new(None));
-        let render_engine = RenderEngine::new(Arc::clone(&runtime));
-        let pipelines = Arc::clone(&render_engine.pipelines);
-        let renderer = Arc::new(Mutex::new(render_engine));
-        let cache_registry = Arc::new(CacheHandlerRegistry::default_with_memory());
-        let image_handler = Arc::new(MemoryCacheHandler::default());
-
         let mut config = Config::new(Mode::Production);
         config.static_files.prod_public_dir = public_dir;
-
-        ServerState {
-            renderer,
-            pipelines,
-            config: Arc::new(config),
-            app_router: None,
-            api_route_handler: None,
-            html_cache,
-            layout_html_cache: Arc::new(LayoutHtmlCache::new()),
-            response_cache: Arc::new(ResponseCache::new(CacheConfig::default())),
-            static_fast_cache: Arc::new(StaticFastCache::new()),
-            og_generator: None,
-            app_icons: Arc::new(Vec::new()),
-            project_root: path::PathBuf::from("."),
-            image_optimizer: None,
-            cache_registry,
-            image_handler,
-        }
+        ServerState { html_cache, ..ServerState::for_tests(config) }
     }
 
     #[tokio::test]

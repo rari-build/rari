@@ -2115,7 +2115,7 @@ ${clientTransformedCode}`
 
           devServerComponentBuilder = builder
 
-          hmrCoordinator ??= new HMRCoordinator(builder, () => rariServer.url)
+          hmrCoordinator ??= new HMRCoordinator(builder, rariServer)
 
           if (fs.existsSync(srcDir)) {
             const scanResult = scanDirectory(srcDir, builder, Object.values(resolvedAlias))
@@ -2147,9 +2147,7 @@ ${clientTransformedCode}`
 
                 const registerResponse = await fetch(`${baseUrl}/_rari/register`, {
                   method: 'POST',
-                  headers: {
-                    'Content-Type': 'application/json',
-                  },
+                  headers: rariServer.requestHeaders,
                   body: JSON.stringify({
                     component_id: component.id,
                     component_code: component.code,
@@ -2188,9 +2186,7 @@ ${clientTransformedCode}`
               try {
                 await fetch(`${baseUrl}/_rari/register-client`, {
                   method: 'POST',
-                  headers: {
-                    'Content-Type': 'application/json',
-                  },
+                  headers: rariServer.requestHeaders,
                   body: JSON.stringify({
                     component_id: componentName,
                     file_path: relativePath,
@@ -2301,9 +2297,7 @@ ${clientTransformedCode}`
               try {
                 const registerResponse = await fetch(`${baseUrl}/_rari/register`, {
                   method: 'POST',
-                  headers: {
-                    'Content-Type': 'application/json',
-                  },
+                  headers: rariServer.requestHeaders,
                   body: JSON.stringify({
                     component_id: component.id,
                     component_code: component.code,
