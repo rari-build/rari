@@ -8,7 +8,11 @@ export function proxy(request: RariRequest) {
   if (normalizedPath === '/docs' || normalizedPath === '/getting-started')
     return RariResponse.redirect(new URL('/docs/getting-started', request.url), 308)
 
-  if (['/sponsors', '/enterprise', '/enterprise/sponsors'].includes(normalizedPath))
+  if (
+    normalizedPath === '/sponsors' ||
+    normalizedPath === '/enterprise' ||
+    normalizedPath === '/enterprise/sponsors'
+  )
     return RariResponse.redirect(new URL('/partners', request.url), 308)
 
   return RariResponse.next()

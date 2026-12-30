@@ -28,7 +28,19 @@ describe('analyzeProxySource', () => {
       {
         source: '/sponsors',
         type: 'redirect',
-        destination: '/enterprise/sponsors',
+        destination: '/partners',
+        permanent: true,
+      },
+      {
+        source: '/enterprise',
+        type: 'redirect',
+        destination: '/partners',
+        permanent: true,
+      },
+      {
+        source: '/enterprise/sponsors',
+        type: 'redirect',
+        destination: '/partners',
         permanent: true,
       },
     ])
