@@ -126,6 +126,7 @@ catalogs:
   testing:
     '@playwright/test': ^1.66.0
     '@vitest/coverage-v8': 5.1.2
+    happy-dom: ^21.0.4
   typescript:
     '@types/node': ^26.6.12
     typescript: ^7.1.2

@@ -44,6 +44,9 @@ export default defineConfig({
       'virtual:rari-image-config': fileURLToPath(
         new URL('./packages/rari/src/image/virtual-image-config-stub.ts', import.meta.url),
       ),
+      'virtual:react-flight-client': fileURLToPath(
+        new URL('./test/helpers/react-flight-client.ts', import.meta.url),
+      ),
       'rari/image/runtime-config': fileURLToPath(
         new URL('./packages/rari/src/image/runtime-config.ts', import.meta.url),
       ),
@@ -76,7 +79,7 @@ export default defineConfig({
   },
   test: {
     globals: true,
-    include: ['test/**/*.test.ts'],
+    include: ['test/**/*.test.{ts,tsx}'],
     setupFiles: ['./test/setup.ts'],
     fakeTimers: {
       fakeNodeBuiltins: true,
