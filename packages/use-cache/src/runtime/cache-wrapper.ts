@@ -19,6 +19,7 @@ import {
 } from './context/cache-context'
 import {
   cacheLifeToFreshUntil,
+  cacheLifeToStartedAt,
   cacheLifeToTtlMs,
   effectiveCacheLife,
   remainingCacheLife,
@@ -54,6 +55,8 @@ interface CachedResult {
   readonly value: unknown
   readonly tags: readonly string[]
   readonly life: CacheLifeProfile
+  /** When the lifetime started. */
+  readonly startedAt: number
   /** An old value that is being refreshed, so nothing made from it may be kept. */
   readonly isOld?: boolean
 }
@@ -170,8 +173,8 @@ async function run<Args extends unknown[]>(
   args: Args,
 ): Promise<CachedResult> {
   const value = await fn(...args)
-  const { life, innerLife, tags } = getCacheContext()
-  return { value, tags, life: effectiveCacheLife(life, innerLife) }
+  const { life, innerLife, tags, startedAt } = getCacheContext()
+  return { value, tags, startedAt, life: effectiveCacheLife(life, innerLife) }
 }
 
 async function computeAndStore<Args extends unknown[]>(
@@ -182,11 +185,11 @@ async function computeAndStore<Args extends unknown[]>(
   fn: CacheableFunction<Args>,
   args: Args,
 ): Promise<CachedResult> {
-  const startedAt = Date.now()
   const result = await run(fn, args)
-  const { value, tags, life } = result
+  const { value, tags, life, startedAt } = result
   const lastsForRequest = kind === 'private'
-  const ttlMs = lastsForRequest ? Infinity : cacheLifeToTtlMs(life)
+  const computingMs = Date.now() - startedAt
+  const ttlMs = lastsForRequest ? Infinity : cacheLifeToTtlMs(life) - computingMs
   const freshUntil = lastsForRequest ? Infinity : cacheLifeToFreshUntil(life, startedAt)
 
   if (ttlMs > 0)
@@ -237,13 +240,13 @@ async function readOrCompute<Args extends unknown[]>(
     if (isNested) return compute()
     refreshInBackground(key, compute)
   }
+  const { value, tags = [], life } = entry
   return {
     isOld,
-    value: entry.value,
-    tags: entry.tags ?? [],
-    life: entry.life
-      ? remainingCacheLife(entry.life.profile, entry.life.freshUntil, Date.now())
-      : effectiveCacheLife(undefined, undefined),
+    value,
+    tags,
+    life: life?.profile ?? effectiveCacheLife(undefined, undefined),
+    startedAt: life ? cacheLifeToStartedAt(life.profile, life.freshUntil) : Date.now(),
   }
 }
 
@@ -281,6 +284,13 @@ async function joinOrStart<Args extends unknown[]>(
   return call.promise
 }
 
+/** Such a function reads the variables around it as they are now, so it can't wait for a key. */
+function usesLocalFunction(locals: LocalValues | undefined): boolean {
+  return Object.values(locals?.values ?? {}).some(
+    value => typeof value === 'function' && !('$$typeof' in value),
+  )
+}
+
 export function $$cache__<Args extends unknown[]>(
   kind: string,
   id: string,
@@ -295,14 +305,24 @@ export function $$cache__<Args extends unknown[]>(
   assertNestingAllowed(caller, kind, name)
   if (kind === 'private') markUseCacheDynamicContext()
 
-  const promise = cacheKey(buildId, kind, id, name, args, locals).then(async key => {
-    const { value, tags, life, isOld } =
-      key === undefined
-        ? await runWithCacheContext(kind, async () => run(fn, args))
-        : await joinOrStart(kind, getStorage(kind), key, caller !== undefined, fn, args)
+  const runUncached = async () => runWithCacheContext(kind, async () => run(fn, args))
+  const runCached = async () => {
+    const key = await cacheKey(buildId, kind, id, name, args, locals)
+    if (key === undefined) return runUncached()
+    return joinOrStart(kind, getStorage(kind), key, caller !== undefined, fn, args)
+  }
+  const isUncacheable = usesLocalFunction(locals)
+  if (isUncacheable) {
+    const { passed } = splitCapturedValues(id, args)
+    warnNotCached(id, name, passed, locals).catch(() => {})
+  }
+
+  const promise = (isUncacheable ? runUncached() : runCached()).then(result => {
+    const { value, tags, life, startedAt, isOld } = result
     passTagsToCaller(caller, tags)
-    passLifeToCaller(caller, life)
-    if (!caller && cacheLifeToTtlMs(life) === 0) markUseCacheDynamicContext()
+    passLifeToCaller(caller, life, startedAt)
+    if (!caller && cacheLifeToTtlMs(remainingCacheLife(life, startedAt, Date.now())) === 0)
+      markUseCacheDynamicContext()
     if (isOld === true) {
       markUseCacheDynamicContext()
       markReadsRequestData()

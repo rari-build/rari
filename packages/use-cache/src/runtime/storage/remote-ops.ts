@@ -18,7 +18,10 @@ export interface RemoteCacheOps {
 }
 
 interface RemoteRead {
+  /** Changes when something is revalidated. */
   readonly version: string
+  /** What writes need to know about when computing started, if that isn't the version. */
+  readonly since?: string | null
   readonly hit?: { readonly value: string; readonly tags: readonly string[] } | null
 }
 
@@ -69,8 +72,8 @@ export class RemoteOpsCacheStorage implements CacheStorage {
     }
     if (!isRemoteRead(result)) return UNREADABLE
 
-    const { version, hit } = result
-    return { entry: hit ? this.parse(key, hit) : null, writeToken: version, version }
+    const { version, since, hit } = result
+    return { entry: hit ? this.parse(key, hit) : null, writeToken: since ?? version, version }
   }
 
   private parse(key: string, hit: NonNullable<RemoteRead['hit']>): CacheStorageEntry | null {

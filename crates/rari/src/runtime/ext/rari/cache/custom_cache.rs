@@ -500,17 +500,26 @@ fn use_cache_key(key: &str) -> String {
     super::hashed_key(USE_CACHE_SCOPE, key)
 }
 
+/// Calls that find the same version can share a result.
+fn version() -> String {
+    ComputedSince::now().revalidations.to_string()
+}
+
 #[op2]
 #[serde]
 pub async fn op_custom_cache_read(#[string] key: String) -> Result<RemoteRead, CustomCacheError> {
     let (store, _) = remote_store()?;
-    let version = unix_millis().to_string();
+    let started = ComputedSince::now();
     let hit = store.read(&use_cache_key(&key)).await?;
     let hit = hit.and_then(|(value, mut tags)| {
         tags.retain(|tag| tag != USE_CACHE_SCOPE);
         Some(RemoteHit { value: String::from_utf8(value).ok()?, tags })
     });
-    Ok(RemoteRead { version, hit })
+    Ok(RemoteRead {
+        version: started.revalidations.to_string(),
+        since: Some(started.at_ms.to_string()),
+        hit,
+    })
 }
 
 #[op2]
@@ -536,7 +545,7 @@ pub async fn op_custom_cache_delete(#[string] key: String) -> Result<(), CustomC
 #[op2]
 #[string]
 pub fn op_custom_cache_version() -> String {
-    ComputedSince::now().at_ms.to_string()
+    version()
 }
 
 #[op2]
@@ -629,6 +638,22 @@ mod tests {
 
     async fn has(store: &CustomStore, key: &str) -> bool {
         store.read(key).await.expect("read").is_some()
+    }
+
+    #[tokio::test]
+    async fn calls_can_share_a_result_until_something_is_revalidated() {
+        let mut is_shared = false;
+        // Other tests may revalidate something at any time.
+        for _ in 0..200 {
+            let before = version();
+            time::sleep(Duration::from_millis(3)).await;
+            is_shared |= version() == before;
+        }
+        assert!(is_shared);
+
+        let before = version();
+        shared_use_cache::revalidate_tags(["tag".to_string()]);
+        assert_ne!(version(), before);
     }
 
     #[tokio::test]

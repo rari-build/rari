@@ -64,13 +64,18 @@ export function cacheLifeToFreshUntil({ revalidate }: CacheLifeProfile, now: num
   return now + Math.min((revalidate ?? DEFAULT_PROFILE.revalidate) * 1000, ONE_YEAR_MS)
 }
 
-/** What is left of a stored value's lifetime. */
+/** When computing a stored value started, which is when its lifetime did. */
+export function cacheLifeToStartedAt(profile: CacheLifeProfile, freshUntil: number): number {
+  return freshUntil - cacheLifeToFreshUntil(profile, 0)
+}
+
+/** What is left at some time of a lifetime that started earlier. */
 export function remainingCacheLife(
   profile: CacheLifeProfile,
-  freshUntil: number,
-  now: number,
+  startedAt: number,
+  at: number,
 ): CacheLifeProfile {
-  const age = (cacheLifeToFreshUntil(profile, now) - freshUntil) / 1000
+  const age = (at - startedAt) / 1000
   if (!Number.isFinite(age) || age <= 0) return profile
 
   const { stale, revalidate = DEFAULT_PROFILE.revalidate, expire } = profile

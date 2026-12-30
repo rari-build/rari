@@ -1,14 +1,18 @@
-use std::{error, fmt, panic};
+use std::{cell::OnceCell, error, fmt, panic};
 
 use rari_ast::oxc::{
     allocator::Allocator,
-    ast::ast::{Declaration, ExportDefaultDeclarationKind, Function, Program, Statement},
+    ast::ast::{
+        Declaration, ExportDefaultDeclarationKind, Function, Program, Statement,
+        VariableDeclarationKind,
+    },
     parser::Parser,
+    semantic::{Semantic, SemanticBuilder},
     span::{GetSpan, SourceType, Span},
 };
 use rustc_hash::FxHashSet;
 
-use crate::{closure, directive, hoist, id, nested};
+use crate::{bindings, closure, directive, hoist, id, nested};
 
 const DEFAULT_EXPORT_BINDING: &str = "$$RSC_SERVER_CACHE_DEFAULT_EXPORT";
 
@@ -59,6 +63,42 @@ enum ExportShape {
     None,
     Named,
     Default,
+}
+
+/// Module variables that can be assigned again.
+fn reassignable_idents(program: &Program<'_>) -> FxHashSet<String> {
+    program
+        .body
+        .iter()
+        .filter(|stmt| {
+            let declaration = match stmt {
+                Statement::ExportDeclaration(export) => Some(&export.declaration),
+                _ => stmt.as_declaration(),
+            };
+            matches!(
+                declaration,
+                Some(Declaration::VariableDeclaration(variable))
+                    if matches!(
+                        variable.kind,
+                        VariableDeclarationKind::Let | VariableDeclarationKind::Var
+                    )
+            )
+        })
+        .flat_map(closure::collect_module_level_idents)
+        .collect()
+}
+
+fn names_to_snapshot(semantic: &Semantic<'_>, function: Span, names: &[String]) -> Vec<String> {
+    let scoping = semantic.scoping();
+    names
+        .iter()
+        .filter(|name| {
+            scoping
+                .get_root_binding(name.as_str().into())
+                .is_some_and(|symbol| bindings::needs_snapshot(semantic, function, symbol))
+        })
+        .cloned()
+        .collect()
 }
 
 struct CacheCandidate<'p, 'a> {
@@ -155,14 +195,30 @@ impl<'s> TransformVisitor<'s> {
             self.edits.push(Edit { span, text: String::new() });
         }
 
+        let reassignable = reassignable_idents(program);
+        let semantic = OnceCell::new();
+        let snapshot_of = |function: Span, names: &[String]| {
+            if !names.iter().any(|name| reassignable.contains(name)) {
+                return Vec::new();
+            }
+            let semantic = semantic.get_or_init(|| {
+                SemanticBuilder::new().with_build_nodes(true).build(program).semantic
+            });
+            names_to_snapshot(semantic, function, names)
+        };
+
         for stmt in &program.body {
-            if let Some(text) = self.maybe_transform_item(stmt) {
+            if let Some(text) = self.maybe_transform_item(stmt, &snapshot_of) {
                 self.edits.push(Edit { span: stmt.span(), text });
             }
         }
     }
 
-    fn maybe_transform_item(&mut self, stmt: &Statement<'_>) -> Option<String> {
+    fn maybe_transform_item(
+        &mut self,
+        stmt: &Statement<'_>,
+        snapshot_of: &impl Fn(Span, &[String]) -> Vec<String>,
+    ) -> Option<String> {
         let candidate = candidate(stmt)?;
         let function = candidate.function;
         let body = function.body.as_ref()?;
@@ -194,6 +250,8 @@ impl<'s> TransformVisitor<'s> {
             Some(&candidate.local_binding_name),
         );
 
+        let snapshot = snapshot_of(function.span, &closure_vars);
+
         let export_name = &candidate.reference_export_name;
         let ref_id = id::generate_reference_id(self.hash_salt, self.filename, export_name, true);
         let cache_name = id::generate_cache_export_name(self.index, export_name);
@@ -205,6 +263,7 @@ impl<'s> TransformVisitor<'s> {
             function_name: &candidate.local_binding_name,
             export_name,
             closure_vars: &closure_vars,
+            snapshot: &snapshot,
             ref_id: &ref_id,
             cache_kind: &cache_kind,
             cache_name: &cache_name,
@@ -420,6 +479,37 @@ mod tests {
         );
         assert!(!code.contains("'use cache'"), "{code}");
         assert_eq!(code.lines().count(), 5, "{code}");
+    }
+
+    #[test]
+    fn helpers_with_properties_stay_in_the_key() {
+        for (statement, value) in [
+            ("(helper as any).value = user", "helper"),
+            ("helper!['value'] = user", "helper"),
+            ("const { value } = helper", "helper"),
+            ("helper.call(null)", "user"),
+        ] {
+            let code = transformed(&format!(
+                "async function render(user) {{\n  function helper() {{ return user }}\n  {statement}\n  return async () => {{ 'use cache'; return helper() }}\n}}"
+            ));
+            assert!(code.contains(&format!("values: {{ {value} }}")), "{code}");
+        }
+    }
+
+    #[test]
+    fn functions_run_with_the_values_from_the_call() {
+        let code =
+            transformed("let user\nasync function load() { 'use cache'; return user }\nuser = 1");
+        assert!(code.contains("async function load([, user])"), "{code}");
+
+        let code =
+            transformed("const user = 1\nasync function load() { 'use cache'; return user }");
+        assert!(code.contains("async function load($$ACTION_BOUND_ARGS)"), "{code}");
+
+        let code = transformed(
+            "let user\nconst load = async () => { 'use cache'; return user }\nuser = 1",
+        );
+        assert!(code.contains("return ((user) => $$cache__("), "{code}");
     }
 
     #[test]

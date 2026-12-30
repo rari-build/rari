@@ -1,10 +1,11 @@
 import type { CacheLifeProfile } from './cache-life'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { getRariGlobal } from '@/runtime/shared/rari-global'
-import { normalizeCacheLife, shortestCacheLife } from './cache-life'
+import { normalizeCacheLife, remainingCacheLife, shortestCacheLife } from './cache-life'
 
 export interface CacheScopeContext {
   readonly kind: string
+  readonly startedAt: number
   life?: CacheLifeProfile
   innerLife?: CacheLifeProfile
   tags: string[]
@@ -16,7 +17,10 @@ const storage = new AsyncLocalStorage<CacheScopeContext>()
 
 export async function runWithCacheContext<T>(kind: string, fn: () => T | Promise<T>): Promise<T> {
   const shared = kind !== 'private'
-  return Promise.resolve(storage.run({ kind, tags: [], shared, reactCache: new Map() }, fn))
+  const startedAt = Date.now()
+  return Promise.resolve(
+    storage.run({ kind, startedAt, tags: [], shared, reactCache: new Map() }, fn),
+  )
 }
 
 function directiveText(kind: string): string {
@@ -98,15 +102,19 @@ export function passLifeToCaller(
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types the caller's lifetime is shortened in place
   caller: CacheScopeContext | undefined,
   life: CacheLifeProfile,
+  startedAt: number,
 ): void {
   if (caller) {
-    caller.innerLife = shortestCacheLife(caller.innerLife, life)
+    const left = remainingCacheLife(life, startedAt, caller.startedAt)
+    caller.innerLife = shortestCacheLife(caller.innerLife, left)
     return
   }
   const rari = getRariGlobal()
-  rari.pageCacheLife = shortestCacheLife(rari.pageCacheLife, life)
-  const { revalidate = 0, expire = revalidate } = life
-  const expiresAt = Date.now() + Math.min(revalidate, expire) * 1000
+  const now = Date.now()
+  const left = remainingCacheLife(life, startedAt, now)
+  rari.pageCacheLife = shortestCacheLife(rari.pageCacheLife, left)
+  const { revalidate = 0, expire = revalidate } = left
+  const expiresAt = now + Math.min(revalidate, expire) * 1000
   rari.pageExpiresAt = Math.min(rari.pageExpiresAt ?? Infinity, expiresAt)
 }
 

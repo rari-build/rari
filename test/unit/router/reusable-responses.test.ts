@@ -17,7 +17,7 @@ describe('reusable navigation responses', () => {
   })
 
   async function textOf(responses: ReusableResponses, key: string, mark = 0) {
-    return (await responses.find(key, mark))?.response.text()
+    return (await responses.find(key, () => mark))?.response.text()
   }
 
   it('are reused until the stale time passes', async () => {
@@ -59,16 +59,47 @@ describe('reusable navigation responses', () => {
     const responses = new ReusableResponses()
     responses.remember('/revalidated', unfinished(), 0)
     responses.remember('/expired', unfinished(), 0)
-    expect(await responses.find('/revalidated', 1)).toBeUndefined()
+    expect(await responses.find('/revalidated', () => 1)).toBeUndefined()
     vi.advanceTimersByTime(60_000)
-    expect(await responses.find('/expired', 0)).toBeUndefined()
+    expect(await responses.find('/expired', () => 0)).toBeUndefined()
   }, 1000)
+
+  it('are fetched again when something is revalidated while waiting for them', async () => {
+    let finish = () => {}
+    const slow = new Response(
+      new ReadableStream({
+        start: controller => {
+          controller.enqueue(new TextEncoder().encode('old'))
+          finish = () => {
+            controller.close()
+          }
+        },
+      }),
+      { headers: { 'x-rari-stale-time': '60' } },
+    )
+    const responses = new ReusableResponses()
+    responses.remember('/a', slow, 0)
+
+    let mark = 0
+    const found = responses.findOrFetch(
+      '/a',
+      () => mark,
+      async () => Promise.resolve(page('new', 60)),
+    )
+    mark = 1
+    finish()
+
+    const { response, revalidationMark } = await found
+    expect(await response.text()).toBe('new')
+    expect(revalidationMark).toBe(1)
+    expect(await textOf(responses, '/a', 1)).toBe('new')
+  })
 
   it('are fetched once and then reused', async () => {
     const responses = new ReusableResponses()
     const fetchPage = vi.fn(async () => Promise.resolve(page('a', 60)))
     for (let i = 0; i < 2; i++) {
-      const { response } = await responses.findOrFetch('/a', 0, fetchPage)
+      const { response } = await responses.findOrFetch('/a', () => 0, fetchPage)
       expect(await response.text()).toBe('a')
     }
     expect(fetchPage).toHaveBeenCalledOnce()

@@ -13,6 +13,8 @@ interface StoredResponse {
 export interface NavigationResponse {
   readonly response: Response
   readonly url: string
+  /** The revalidation mark when the response was requested. */
+  readonly revalidationMark: number
 }
 
 async function readBody(response: Response): Promise<ArrayBuffer | null> {
@@ -46,29 +48,30 @@ export class ReusableResponses {
 
   async findOrFetch(
     key: string,
-    revalidationMark: number,
+    currentMark: () => number,
     fetchResponse: () => Promise<Response>,
   ): Promise<NavigationResponse> {
-    const reused = await this.find(key, revalidationMark)
+    const reused = await this.find(key, currentMark)
     if (reused) return reused
 
+    const revalidationMark = currentMark()
     const response = await fetchResponse()
     this.remember(key, response, revalidationMark)
-    return { response, url: response.url }
+    return { response, url: response.url, revalidationMark }
   }
 
-  async find(key: string, revalidationMark: number): Promise<NavigationResponse | undefined> {
+  async find(key: string, currentMark: () => number): Promise<NavigationResponse | undefined> {
     const stored = this.entries.get(key)
     if (!stored) return undefined
 
     const isUsable = () =>
-      Date.now() < stored.expiresAt && stored.revalidationMark === revalidationMark
+      Date.now() < stored.expiresAt && stored.revalidationMark === currentMark()
     const body = isUsable() ? await stored.body : null
     if (body === null || !isUsable()) {
       if (this.entries.get(key) === stored) this.entries.delete(key)
       return undefined
     }
-    const { headers, status, url } = stored
-    return { response: new Response(body, { headers, status }), url }
+    const { headers, status, url, revalidationMark } = stored
+    return { response: new Response(body, { headers, status }), url, revalidationMark }
   }
 }

@@ -1,6 +1,7 @@
 #[macro_use]
 extern crate napi_derive;
 
+mod bindings;
 pub mod closure;
 pub mod directive;
 pub mod hoist;

@@ -96,6 +96,7 @@ pub struct CacheDeclarationInput<'a, 'f> {
     pub function_name: &'a str,
     pub export_name: &'a str,
     pub closure_vars: &'a [String],
+    pub snapshot: &'a [String],
     pub ref_id: &'a str,
     pub cache_kind: &'a str,
     pub cache_name: &'a str,
@@ -121,13 +122,13 @@ pub fn create_cache_declarations(input: CacheDeclarationInput<'_, '_>) -> Vec<St
         if !params.is_empty() {
             params.push_str(", ");
         }
-        params.push_str("$$ACTION_BOUND_ARGS");
+        params.push_str(&bound_args_param(input.closure_vars, input.snapshot));
         if !original_params.trim().is_empty() {
             params.push_str(", ");
             params.push_str(original_params);
         }
     } else {
-        params.push_str("$$ACTION_BOUND_ARGS");
+        params.push_str(&bound_args_param(input.closure_vars, input.snapshot));
         let original_params = params_text(source, function);
         if !original_params.trim().is_empty() {
             params.push_str(", ");
@@ -175,6 +176,18 @@ pub fn create_cache_declarations(input: CacheDeclarationInput<'_, '_>) -> Vec<St
     );
 
     vec![inner, name_define, wrapper, register]
+}
+
+/// Takes the captured values that have to stay as they were at the call out of the bound ones.
+fn bound_args_param(closure_vars: &[String], snapshot: &[String]) -> String {
+    let Some(last) = closure_vars.iter().rposition(|name| snapshot.contains(name)) else {
+        return "$$ACTION_BOUND_ARGS".to_string();
+    };
+    let kept = closure_vars[..=last]
+        .iter()
+        .map(|name| if snapshot.contains(name) { name.as_str() } else { "" })
+        .collect::<Vec<_>>();
+    format!("[, {}]", kept.join(", "))
 }
 
 fn try_body(cache_name: &str, has_bound_args: bool, args_name: &str, indent: usize) -> String {
@@ -254,6 +267,7 @@ mod tests {
             function_name: "f",
             export_name: "f",
             closure_vars: &["captured".to_string()],
+            snapshot: &[],
             ref_id: "id",
             cache_kind: "default",
             cache_name: "cache",
@@ -264,6 +278,17 @@ mod tests {
                 .contains("function f(this: { value: number }, $$ACTION_BOUND_ARGS, a: number)")
         );
         assert!(!declarations[0].contains("/* comment */"));
+    }
+
+    #[test]
+    fn only_values_that_have_to_stay_the_same_are_taken_from_the_bound_ones() {
+        let vars = ["a", "b", "c"].map(str::to_string);
+        let param = |snapshot: &[&str]| {
+            bound_args_param(&vars, &snapshot.iter().map(ToString::to_string).collect::<Vec<_>>())
+        };
+        assert_eq!(param(&[]), "$$ACTION_BOUND_ARGS");
+        assert_eq!(param(&["b"]), "[, , b]");
+        assert_eq!(param(&["a", "c"]), "[, a, , c]");
     }
 
     #[test]

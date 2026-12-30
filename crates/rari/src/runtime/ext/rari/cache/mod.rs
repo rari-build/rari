@@ -23,7 +23,10 @@ pub struct RemoteHit {
 
 #[derive(Debug, serde::Serialize)]
 pub struct RemoteRead {
+    /// Changes when something is revalidated.
     pub version: String,
+    /// What writes need to know about when computing started, if that isn't the version.
+    pub since: Option<String>,
     pub hit: Option<RemoteHit>,
 }
 

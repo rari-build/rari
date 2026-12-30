@@ -355,10 +355,9 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
         }
 
         const routerState = navigationRouterState()
-        const revalidationMark = flightRouteCache.currentRevalidationMark()
-        const { response, url } = await reusableResponsesRef.current.findOrFetch(
+        const { response, url, revalidationMark } = await reusableResponsesRef.current.findOrFetch(
           `${targetPath} ${routerState ?? ''}`,
-          revalidationMark,
+          () => flightRouteCache.currentRevalidationMark(),
           async () =>
             fetch(fetchUrl, {
               headers: {
