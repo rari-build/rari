@@ -212,6 +212,7 @@ interface GlobalThis {
       }>,
     ) => Promise<Uint8Array | null>
     startCacheHandlers?: (
+      host: number,
       modules: Readonly<Record<string, string>>,
     ) => Promise<{ ready: boolean; error?: string }>
     composeRoute?: (

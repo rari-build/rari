@@ -102,9 +102,10 @@
     }
   }
 
-  async function serve(handlers: ReadonlyMap<string, Handler>) {
+  async function serve(host: number, handlers: ReadonlyMap<string, Handler>) {
     const { op_cache_handler_next: next } = Deno.core.ops
-    for (let call = await next(); call != null; call = await next()) void answer(handlers, call)
+    for (let call = await next(host); call != null; call = await next(host))
+      void answer(handlers, call)
   }
 
   async function load(modules: Readonly<Record<string, string>>) {
@@ -120,9 +121,9 @@
 
   let started: ReturnType<Start> | undefined
 
-  async function start(modules: Readonly<Record<string, string>>) {
+  async function start(host: number, modules: Readonly<Record<string, string>>) {
     try {
-      void serve(await load(modules))
+      void serve(host, await load(modules))
       return { ready: true }
     } catch (error) {
       started = undefined
@@ -131,5 +132,5 @@
   }
 
   const rari = (g['~rari'] ??= {})
-  rari.startCacheHandlers ??= async modules => (started ??= start(modules))
+  rari.startCacheHandlers ??= async (host, modules) => (started ??= start(host, modules))
 })()

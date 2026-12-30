@@ -68,7 +68,7 @@ declare namespace Deno {
         cached: boolean
         tags: string[]
       }>
-      function op_cache_handler_next(): Promise<CacheHandlerCall | null>
+      function op_cache_handler_next(host: number): Promise<CacheHandlerCall | null>
       function op_cache_handler_reply(
         id: number,
         details: { found?: boolean; tags?: string[]; at?: number; error?: string },
