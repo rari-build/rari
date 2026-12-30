@@ -114,27 +114,193 @@ describe('bare early returns', () => {
   })
 })
 
-describe('getProxyRuntimeWarning', () => {
-  function warningFor(...statements: readonly string[]) {
-    return getProxyRuntimeWarning('src/proxy.ts', proxyWith(...statements))
-  }
+function bodyOf(...statements: readonly string[]): string {
+  return `export function proxy(request) {\n${statements.join('\n')}\n}\n`
+}
 
-  it('names the path test that needs JavaScript', () => {
-    expect(warningFor("if (pathname.startsWith('/old'))", redirectTo('/new'))).toContain(
-      'src/proxy.ts runs JavaScript on every request it matches, because it uses `.startsWith()`',
-    )
+const PATHNAME = 'const { pathname } = request.rariUrl'
+const NEXT = 'return RariResponse.next()'
+
+describe('proxies a static rule would change', () => {
+  it.each([
+    [
+      'a relative destination',
+      [PATHNAME, `if (['/a/b'].includes(pathname)) ${redirectTo('new')}`, NEXT],
+    ],
+    [
+      'another base URL',
+      [
+        PATHNAME,
+        "if (pathname === '/a') return RariResponse.redirect(new URL('/new', 'https://auth.example'), 308)",
+        NEXT,
+      ],
+    ],
+    [
+      'a protocol-relative destination',
+      [PATHNAME, `if (pathname === '/a') ${redirectTo('//b.dev')}`, NEXT],
+    ],
+    [
+      'a destination the URL parser rewrites',
+      [PATHNAME, `if (pathname === '/a') ${redirectTo('/b/../c')}`, NEXT],
+    ],
+    [
+      'a destination that only adds a slash',
+      [PATHNAME, `if (pathname === '/a') ${redirectTo('/a/')}`, NEXT],
+    ],
+    [
+      'a transformed path',
+      [
+        PATHNAME,
+        'const normalizedPath = pathname.toLowerCase()',
+        `if (['/a'].includes(normalizedPath)) ${redirectTo('/new')}`,
+        NEXT,
+      ],
+    ],
+    ['an unknown path variable', [`if (pathname === '/a') ${redirectTo('/new')}`, NEXT]],
+    [
+      'an interpolated path',
+      [PATHNAME, `if (pathname === \`/old/\${request.method}\`) ${redirectTo('/new')}`, NEXT],
+    ],
+    [
+      'a source with a trailing slash',
+      [PATHNAME, `if (pathname === '/a/') ${redirectTo('/new')}`, NEXT],
+    ],
+    [
+      'the root compared without its slash',
+      [
+        "const path = request.rariUrl.pathname.replace(/\\/$/, '')",
+        `if (path === '/') ${redirectTo('/new')}`,
+        NEXT,
+      ],
+    ],
+    [
+      'an enclosing condition',
+      [
+        PATHNAME,
+        `if (request.method === 'GET') { if (['/a'].includes(pathname)) ${redirectTo('/new')} }`,
+        NEXT,
+      ],
+    ],
+    [
+      'an earlier response',
+      [
+        PATHNAME,
+        "if (request.method !== 'GET') return new Response(null, { status: 405 })",
+        `if (pathname === '/a') ${redirectTo('/new')}`,
+        NEXT,
+      ],
+    ],
+    [
+      'an early return without a final one',
+      [
+        PATHNAME,
+        "if (request.method !== 'GET') return",
+        `if (pathname === '/a') ${redirectTo('/new')}`,
+      ],
+    ],
+    [
+      'an else branch',
+      [PATHNAME, `if (pathname === '/a') ${redirectTo('/new')}`, `else ${redirectTo('/b')}`],
+    ],
+    [
+      'a side effect',
+      [PATHNAME, 'track(pathname)', `if (pathname === '/a') ${redirectTo('/new')}`, NEXT],
+    ],
+    [
+      'a status the server would change',
+      [
+        PATHNAME,
+        "if (pathname === '/a') return RariResponse.redirect(new URL('/new', request.url), 301)",
+        NEXT,
+      ],
+    ],
+    [
+      'a changed request',
+      [
+        PATHNAME,
+        `if (pathname === '/a') ${redirectTo('/new')}`,
+        "return RariResponse.next({ request: { headers: { a: 'b' } } })",
+      ],
+    ],
+  ])('stays in JavaScript with %s', (_name, statements) => {
+    expect(analyzeProxySource(bodyOf(...statements))).toMatchObject(RUNTIME)
   })
 
-  it('explains redirects that are not plain path checks', () => {
-    expect(warningFor(`if (isOld(pathname)) ${redirectTo('/new')}`)).toContain(
-      'some of its redirects or rewrites are not plain path checks',
+  it('stays in JavaScript when the module runs code or fails to parse', () => {
+    const proxy = bodyOf(PATHNAME, `if (pathname === '/a') ${redirectTo('/new')}`, NEXT)
+
+    expect(analyzeProxySource(`setup()\n${proxy}`)).toMatchObject(RUNTIME)
+    expect(analyzeProxySource(`const URL = Other\n${proxy}`)).toMatchObject(RUNTIME)
+    expect(analyzeProxySource(`${proxy}\nconst = `)).toMatchObject(RUNTIME)
+    expect(analyzeProxySource('export const other = 1')).toMatchObject(RUNTIME)
+  })
+})
+
+describe('proxies that match their static rules', () => {
+  it.each([
+    ['a destructured path', PATHNAME, 'pathname'],
+    ['a renamed path', 'const { pathname: path } = request.rariUrl', 'path'],
+    ['a path from the request URL', 'const { pathname } = new URL(request.url)', 'pathname'],
+    [
+      'a path without its trailing slash',
+      "const path = request.rariUrl.pathname.replace(/\\/$/, '')",
+      'path',
+    ],
+  ])('extracts %s', (_name, binding, ref) => {
+    const code = bodyOf(binding, `if (${ref} === '/a') ${redirectTo('/new?from=a')}`, NEXT)
+
+    expect(analyzeProxySource(code)).toEqual({
+      requiresRuntime: false,
+      rules: [rule('/a', '/new?from=a')],
+    })
+  })
+
+  it('extracts typed arrow functions, rewrites and external redirects', () => {
+    const code = `
+      import type { RariRequest } from 'rari'
+      import { RariResponse } from 'rari'
+      // RariResponse.redirect(new URL('/ignored', request.url))
+      export const proxy = async (request: RariRequest) => {
+        const { pathname }: { pathname: string } = request.rariUrl
+        if ('/a' === pathname) {
+          return RariResponse.rewrite(new URL('/b', request.url))
+        }
+        if (pathname === '/c') return RariResponse.redirect(new URL('https://x.dev/d', request.url))
+        return RariResponse.next()
+      }
+    `
+
+    expect(analyzeProxySource(code)).toEqual({
+      requiresRuntime: false,
+      rules: [
+        { source: '/a', type: 'rewrite', destination: '/b' },
+        { source: '/c', type: 'redirect', destination: 'https://x.dev/d', permanent: false },
+      ],
+    })
+  })
+})
+
+describe('getProxyRuntimeWarning', () => {
+  function warningFor(...statements: readonly string[]) {
+    return getProxyRuntimeWarning('src/proxy.ts', bodyOf(PATHNAME, ...statements, NEXT))
+  }
+
+  it('points at the first line that needs JavaScript', () => {
+    const redirect = `if (pathname === '/a') ${redirectTo('/new')}`
+
+    expect(
+      warningFor(redirect, `if (pathname.startsWith('/old')) ${redirectTo('/new')}`),
+    ).toContain('src/proxy.ts runs JavaScript on every request it matches, because of line 4')
+    expect(warningFor('if (blocked(pathname)) return RariResponse.next()', redirect)).toContain(
+      'because of line 3',
     )
   })
 
   it.each([
-    ['static proxies', "if (['/a'].includes(pathname))"],
-    ['proxies that read the request', "if (request.cookies.has('a') && pathname.startsWith('/a'))"],
+    ['static proxies', "['/a'].includes(pathname)"],
+    ['proxies that read cookies', "request.cookies.has('a') && pathname.startsWith('/a')"],
+    ['proxies that read the method', "request.method === 'GET' && pathname === '/a'"],
   ])('stays quiet for %s', (_name, condition) => {
-    expect(warningFor(condition, redirectTo('/new'))).toBeUndefined()
+    expect(warningFor(`if (${condition}) ${redirectTo('/new')}`)).toBeUndefined()
   })
 })
