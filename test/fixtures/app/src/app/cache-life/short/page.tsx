@@ -1,4 +1,4 @@
-import { cacheLife } from '@rari/use-cache/runtime/cache-wrapper'
+import { cacheLife } from 'rari/cache'
 
 async function load() {
   'use cache'

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import process from 'node:process'
-import { cacheLife, cacheTag } from '@rari/use-cache/runtime/cache-wrapper'
+import { cacheLife, cacheTag } from 'rari/cache'
 
 export const SHARED_TAG = 'shared-cache'
 

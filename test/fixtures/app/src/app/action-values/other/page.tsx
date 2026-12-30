@@ -1,5 +1,5 @@
 import type { Metadata } from 'rari'
-import { cacheTag } from '@rari/use-cache/runtime/cache-wrapper'
+import { cacheTag } from 'rari/cache'
 
 // oxlint-disable-next-line typescript/require-await async is required for the 'use cache' transform
 async function getTargetValue() {

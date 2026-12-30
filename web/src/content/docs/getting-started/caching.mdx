@@ -5,7 +5,16 @@ export const description = "Cache slow functions in your rari application with t
 
 Add `'use cache'` to an async function and rari remembers its result. Later calls with the same arguments get the remembered value instead of running the function again.
 
-`'use cache'` is experimental. Turn it on in your Vite config:
+`'use cache'` is experimental. Install its package:
+
+```package-managers
+pnpm: pnpm add @rari/use-cache
+npm: npm install @rari/use-cache
+yarn: yarn add @rari/use-cache
+bun: bun add @rari/use-cache
+```
+
+Then turn it on in your Vite config:
 
 ```ts title="vite.config.ts"
 import { rari } from 'rari/vite'
@@ -29,6 +38,8 @@ export default async function ProductsPage() {
 ```
 
 You can also put the directive at the top of a file to cache every async function it exports.
+
+The functions on this page that control caching (`cacheLife`, `cacheTag`, `revalidateTag`, `revalidatePath`, `updateTag` and `connection`) come from `rari/cache`. `cookies` and `headers` come from `rari/headers`.
 
 ## Choosing a directive
 
@@ -79,7 +90,7 @@ Only values that survive `JSON.stringify` can be stored remotely.
 Call `cacheLife` inside a cached function to set its lifetime, with a named profile or your own values in seconds:
 
 ```tsx
-import { cacheLife } from '@rari/use-cache/runtime/cache-wrapper'
+import { cacheLife } from 'rari/cache'
 
 async function getStats() {
   'use cache'
@@ -115,7 +126,7 @@ The page cache follows the same lifetimes: a cached page is never kept longer th
 Tag a result, then revalidate the tag when its data changes:
 
 ```tsx
-import { cacheTag, revalidateTag } from '@rari/use-cache/runtime/cache-wrapper'
+import { cacheTag, revalidateTag } from 'rari/cache'
 
 async function getPosts() {
   'use cache'

@@ -1,6 +1,6 @@
 'use server'
 
-import { revalidatePath, revalidateTag } from '@rari/use-cache/runtime/cache-wrapper'
+import { revalidatePath, revalidateTag } from 'rari/cache'
 import { cookies } from 'rari/headers'
 
 function describeValue(value: unknown): string {
