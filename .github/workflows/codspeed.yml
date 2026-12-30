@@ -51,7 +51,7 @@ jobs:
 
   request-benchmarks:
     name: Run request benchmarks
-    runs-on: ubuntu-latest
+    runs-on: codspeed-macro-x64-ryzen-9950x-ubuntu-24-04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -88,10 +88,10 @@ jobs:
         run: cargo install cargo-codspeed --locked
 
       - name: Build the benchmarks
-        run: cargo codspeed build -p rari
+        run: cargo codspeed build -m walltime -p rari
 
       - name: Run the benchmarks
         uses: CodSpeedHQ/action@01e9a8a1ba73bc29137fe35fcee980e6c565fe16 # v5.8.3
         with:
-          mode: simulation
+          mode: walltime
           run: cargo codspeed run -p rari
