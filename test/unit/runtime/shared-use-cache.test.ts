@@ -19,6 +19,33 @@ function installSharedOps(): void {
   Reflect.set(globalThis, 'Deno', { core: { ops: createSharedOps() } })
 }
 
+describe('entries stored by another isolate', () => {
+  afterEach(() => {
+    Reflect.deleteProperty(globalThis, 'Deno')
+  })
+
+  it('are dropped when they are not readable', async () => {
+    const ops = createSharedOps()
+    Reflect.set(globalThis, 'Deno', { core: { ops } })
+    ops.op_use_cache_shared_set('key', '{"value":1}', 1000)
+
+    expect(await new SharedMemoryCacheStorage().read('key')).toBeNull()
+    expect(ops.op_use_cache_shared_get('key')).toBeNull()
+  })
+
+  it('are watched from the moment their value started being computed', async () => {
+    const register = vi.fn()
+    const ops = { ...createSharedOps(), op_use_cache_tags_register: register }
+    Reflect.set(globalThis, 'Deno', { core: { ops } })
+    await new SharedMemoryCacheStorage().write('key', 1, {
+      ttlMs: 1000,
+      tags: ['posts'],
+      startedAt: 1234,
+    })
+    expect(register).toHaveBeenCalledWith('key', ['posts'], 1234)
+  })
+})
+
 describe('isPlainData', () => {
   it('accepts values that survive a JSON round trip', () => {
     for (const value of [null, 'a', 0, -1.5, true, [], {}, [1, 'a', { b: [null] }]])

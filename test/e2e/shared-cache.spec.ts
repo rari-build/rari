@@ -34,8 +34,12 @@ async function readFetched({ url }: Instance) {
 }
 
 async function readPage({ url }: Instance, id: string) {
-  const html = await (await fetch(`${url}/shared-cache/${id}`)).text()
-  return /record=.*? render=[^;]*/.exec(html)?.[0]
+  const response = await fetch(`${url}/shared-cache/${id}`)
+  const html = await response.text()
+  const page = /record=.*? render=[^;]*/.exec(html)?.[0]
+  if (!response.ok || page === undefined)
+    throw new Error(`/shared-cache/${id} answered ${response.status} without the page: ${html}`)
+  return page
 }
 
 async function update({ url, recentLog }: Instance, value: string, query = '') {
@@ -102,7 +106,7 @@ for (const { name, handler, isAvailable } of BACKENDS)
     const readSharedPage = async (id: string) => {
       const read = async () => {
         const page = await readPage(first, id)
-        return page !== undefined && page === (await readPage(second, id)) ? page : ''
+        return page === (await readPage(second, id)) ? page : ''
       }
       await expect.poll(read, { message: 'both serve one render' }).not.toBe('')
       return read()

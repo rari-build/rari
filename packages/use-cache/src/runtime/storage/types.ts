@@ -10,6 +10,8 @@ export interface CacheWriteOptions {
   readonly tags?: readonly string[]
   readonly life?: CacheEntryLife
   readonly writeToken?: string
+  /** When computing the value started, in milliseconds since 1970. */
+  readonly startedAt?: number
 }
 
 export interface CacheReadForWrite {

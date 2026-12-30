@@ -243,8 +243,12 @@ pub fn op_use_cache_tags_unchanged(
 }
 
 #[op2]
-pub fn op_use_cache_tags_register(#[string] key: &str, #[serde] tags: Vec<String>) {
-    custom_cache::watch_tags(&tags);
+pub fn op_use_cache_tags_register(
+    #[string] key: &str,
+    #[serde] tags: Vec<String>,
+    #[number] computed_since_ms: u64,
+) {
+    custom_cache::watch_tags(&tags, computed_since_ms);
     STORE.lock().register_tags(key, tags);
 }
 

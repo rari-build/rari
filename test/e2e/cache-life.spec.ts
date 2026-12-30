@@ -24,6 +24,17 @@ test.describe('cacheLife', () => {
     }
   })
 
+  test('a slow page is kept no longer than its data', async ({ request }) => {
+    const first = await read(request, '/cache-life/slow-page')
+    await wait(1700)
+    expect(await read(request, '/cache-life/slow-page')).not.toBe(first)
+  })
+
+  test('metadata and the page share a private result', async ({ request }) => {
+    const html = await (await request.get('/cache-life/private')).text()
+    expect(/<title[^>]*>([^<]+)</.exec(html)?.[1]).toBe(valueIn(html))
+  })
+
   test('an old value is served at once and refreshed in the background', async ({ request }) => {
     const headers = { 'x-test-id': crypto.randomUUID() }
     const first = await read(request, '/cache-life/swr', headers)
@@ -60,6 +71,20 @@ test.describe('cacheLife stale time in the browser', () => {
 
     await page.reload()
     await expect(page.getByTestId('value')).not.toHaveText(first)
+  })
+
+  test('fetches again after a refresh', async ({ page }) => {
+    const first = await open(page, 'private')
+    await page.getByRole('button', { name: 'refresh', exact: true }).click()
+    await expect(page.getByTestId('value')).not.toHaveText(first)
+    await home(page)
+    expect(await open(page, 'private')).not.toBe(first)
+  })
+
+  test('fetches again when only the metadata reads cookies', async ({ page }) => {
+    const first = await open(page, 'visitor-metadata')
+    await home(page)
+    expect(await open(page, 'visitor-metadata')).not.toBe(first)
   })
 
   test('fetches again when the page itself reads cookies', async ({ page }) => {

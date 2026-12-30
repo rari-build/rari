@@ -298,16 +298,43 @@ fn wrap_nested_functions(
     source: &str,
     filename: &str,
     hash_salt: &str,
+    program: &Program<'_>,
 ) -> Result<Option<String>, TransformError> {
-    let allocator = Allocator::default();
-    let program = parse(&allocator, source)?;
+    if !source.contains("cache") {
+        return Ok(None);
+    }
     let top_level = program
         .body
         .iter()
         .filter_map(|stmt| candidate(stmt).map(|candidate| candidate.function.span))
         .collect();
-    let edits = nested::wrap_nested_functions(source, filename, hash_salt, &program, &top_level)?;
+    let edits = nested::wrap_nested_functions(source, filename, hash_salt, program, &top_level)?;
     Ok((!edits.is_empty()).then(|| apply_edits(source, edits)))
+}
+
+fn transform_top_level(
+    source: &str,
+    filename: &str,
+    hash_salt: &str,
+    program: &Program<'_>,
+    has_nested: bool,
+) -> TransformOutput {
+    let mut visitor = TransformVisitor::new(source, filename, hash_salt);
+    visitor.visit_program(program);
+
+    let removes_file_directive = has_nested && visitor.file_cache_kind.is_some();
+    let code = if visitor.has_cache_fns || removes_file_directive {
+        apply_edits(source, visitor.edits)
+    } else {
+        source.to_string()
+    };
+
+    TransformOutput {
+        code,
+        needs_react_cache: visitor.needs_react_cache,
+        needs_cache_wrapper: visitor.needs_cache_wrapper || has_nested,
+        needs_register_ref: visitor.needs_register_ref,
+    }
 }
 
 /// Transforms source code to add cache functionality.
@@ -317,28 +344,15 @@ pub fn transform_source(
     hash_salt: &str,
 ) -> Result<TransformOutput, TransformError> {
     let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
-        let wrapped = wrap_nested_functions(source, filename, hash_salt)?;
-        let has_nested = wrapped.is_some();
-        let source = wrapped.as_deref().unwrap_or(source);
-
         let allocator = Allocator::default();
         let program = parse(&allocator, source)?;
-        let mut visitor = TransformVisitor::new(source, filename, hash_salt);
-        visitor.visit_program(&program);
-
-        let removes_file_directive = has_nested && visitor.file_cache_kind.is_some();
-        let code = if visitor.has_cache_fns || removes_file_directive {
-            apply_edits(source, visitor.edits)
-        } else {
-            source.to_string()
+        let Some(wrapped) = wrap_nested_functions(source, filename, hash_salt, &program)? else {
+            return Ok(transform_top_level(source, filename, hash_salt, &program, false));
         };
 
-        Ok(TransformOutput {
-            code,
-            needs_react_cache: visitor.needs_react_cache,
-            needs_cache_wrapper: visitor.needs_cache_wrapper || has_nested,
-            needs_register_ref: visitor.needs_register_ref,
-        })
+        let allocator = Allocator::default();
+        let program = parse(&allocator, &wrapped)?;
+        Ok(transform_top_level(&wrapped, filename, hash_salt, &program, true))
     }));
 
     match result {
@@ -414,6 +428,18 @@ mod tests {
             "async function Page(user) {\n const label = x => user + x;\n const load = async id => { 'use cache'; return label(id) };\n return load(1) }",
         );
         assert!(code.contains("values: { user }"), "{code}");
+    }
+
+    #[test]
+    fn module_variables_read_by_local_helpers_are_in_the_key() {
+        for helper in
+            ["const name = () => user;", "const read = () => user; const name = () => read();"]
+        {
+            let code = transformed(&format!(
+                "let user = 'a';\nasync function Page() {{ {helper}\n const load = async () => {{ 'use cache'; return name() }};\n return load() }}",
+            ));
+            assert!(code.contains(", user], ...$$cacheArgs]"), "{code}");
+        }
     }
 
     #[test]

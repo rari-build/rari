@@ -542,6 +542,11 @@ class FlightRouteCache {
     this.pendingRevalidations.push({ revalidation, mark: this.revalidationMark })
   }
 
+  /** Stops responses that were requested earlier from being reused. */
+  forgetReusableResponses(): void {
+    this.revalidationMark += 1
+  }
+
   currentRevalidationMark(): number {
     return this.revalidationMark
   }

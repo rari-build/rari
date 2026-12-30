@@ -15,10 +15,12 @@ test.describe('React.cache', () => {
       expect(before).toMatch(/^[\da-f-]{36}$/)
       expect(testId(html, 'after')).toBe(before)
       expect(testId(html, 'child')).toBe(before)
-      expect(testId(html, 'default-import')).toBe(before)
+      expect(testId(html, 'default-import')).toMatch(/^[\da-f-]{36}$/)
+      expect(testId(html, 'default-import-again')).toBe(testId(html, 'default-import'))
       expect(testId(html, 'other')).not.toBe(before)
     }
-    expect(new Set(pages.map(html => testId(html, 'before'))).size).toBe(pages.length)
+    for (const id of ['before', 'default-import'])
+      expect(new Set(pages.map(html => testId(html, id))).size).toBe(pages.length)
   })
 
   test('shares values between metadata, the root layout and the page of one request only', async ({

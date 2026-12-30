@@ -139,7 +139,7 @@ interface GlobalThis {
         cacheable: boolean
         dynamic: boolean
         cacheTags: string[]
-        pageLife: { maxAge: number; stale: number } | undefined
+        pageLife: { maxAge?: number; stale: number } | undefined
       }>
     }
     injectMetadataIntoDocument?: (element: unknown, metadata: unknown) => unknown
@@ -162,8 +162,9 @@ interface GlobalThis {
     headers?: () => unknown
     pageCacheTags?: Set<string>
     pageCacheLife?: { stale?: number; revalidate?: number; expire?: number }
+    pageExpiresAt?: number
     readsRequestData?: boolean
-    pageLife?: () => { maxAge: number; stale: number } | undefined
+    pageLife?: () => { maxAge?: number; stale: number } | undefined
     useCacheBuildId?: string
     useCacheDynamicDepth?: number
     markUseCacheDynamic?: () => void

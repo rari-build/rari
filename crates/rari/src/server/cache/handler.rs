@@ -28,7 +28,10 @@ use parking_lot::Mutex;
 
 use super::{custom::CustomCacheHandler, redis::RedisCacheHandler};
 use crate::{
-    runtime::{ext::custom_cache::watch_tags, shared_use_cache::ComputedSince},
+    runtime::{
+        ext::custom_cache::watch_tags,
+        shared_use_cache::{ComputedSince, unix_millis},
+    },
     server::config::CacheLayerConfig,
 };
 
@@ -338,6 +341,18 @@ impl CacheHandler for MemoryCacheHandler {
         self.set_with_tags(key, value, ttl_secs, &[]).await
     }
 
+    async fn set_computed(
+        &self,
+        key: &str,
+        value: Vec<u8>,
+        ttl_secs: u64,
+        tags: &[String],
+        since: ComputedSince,
+    ) -> Result<SetOutcome, CacheError> {
+        watch_tags(tags, since.at_ms);
+        self.set_with_tags(key, value, ttl_secs, tags).await
+    }
+
     async fn set_with_tags(
         &self,
         key: &str,
@@ -352,7 +367,7 @@ impl CacheHandler for MemoryCacheHandler {
             tag_count = tags.len(),
             "memory cache set_with_tags"
         );
-        watch_tags(tags);
+        watch_tags(tags, unix_millis());
         let _mutate = self.mutate.lock();
         let old_bytes = self.remove_entry(key).map(|e| e.bytes.len());
         let replaced = old_bytes.is_some();

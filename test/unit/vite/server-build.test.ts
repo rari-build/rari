@@ -795,6 +795,34 @@ export async function action() { return {} }`)
       )
     })
 
+    it('should write the other files that a cache handler needs', async () => {
+      vi.mocked(fsSync.existsSync).mockReturnValue(true)
+      vi.mocked(buildRscEntriesWithViteEnvironment).mockResolvedValueOnce({
+        outputs: new Map([
+          ['cache-handlers/store', { code: 'export default {}', cssAssetSources: [] }],
+        ]),
+        extraFiles: [{ fileName: 'assets/store.wasm', code: 'binary' }],
+      })
+
+      await buildWithHandlers({ store: './src/cache-handler.ts' })
+
+      expect(fsSync.promises.writeFile).toHaveBeenCalledWith(
+        expect.stringMatching(/assets[\\/]store\.wasm$/),
+        'binary',
+      )
+    })
+
+    it('should fail when a cache handler produces no output', async () => {
+      vi.mocked(fsSync.existsSync).mockReturnValue(true)
+      vi.mocked(buildRscEntriesWithViteEnvironment).mockResolvedValueOnce({
+        outputs: new Map(),
+        extraFiles: [],
+      })
+      await expect(buildWithHandlers({ store: './src/cache-handler.ts' })).rejects.toThrow(
+        'cache.handlers.store: the build produced no output',
+      )
+    })
+
     it('should reject cache handlers that cannot be used', async () => {
       await expect(buildWithHandlers({ store: './missing.ts' })).rejects.toThrow(
         /cache\.handlers\.store: .*missing\.ts doesn't exist/,

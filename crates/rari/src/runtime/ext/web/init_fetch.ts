@@ -419,6 +419,10 @@ async function cachedFetch(
 
   if (!shouldCache(input, init, meta)) return originalFetch(input, init)
 
+  // The op joins requests that run together itself, and has to see each one's tags.
+  if (typeof Deno.core.ops.op_fetch_with_cache === 'function')
+    return fetchWithRustCache(input, init, meta)
+
   const cacheKey = generateCacheKey(input, init)
   const inFlight = requestDedupeMap.get(cacheKey)
 
@@ -427,9 +431,7 @@ async function cachedFetch(
     return response.clone()
   }
 
-  const hasRustOp = typeof Deno.core.ops.op_fetch_with_cache === 'function'
-
-  const promise = hasRustOp ? fetchWithRustCache(input, init, meta) : originalFetch(input, init)
+  const promise = originalFetch(input, init)
   requestDedupeMap.set(cacheKey, promise)
   try {
     return await promise

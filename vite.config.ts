@@ -48,7 +48,7 @@ export default defineConfig({
         new URL('./packages/rari/src/image/runtime-config.ts', import.meta.url),
       ),
       '@rari/use-cache/runtime/cache-wrapper': fileURLToPath(
-        new URL('./packages/use-cache/dist/runtime/cache-wrapper.mjs', import.meta.url),
+        new URL('./packages/use-cache/src/runtime/cache-wrapper.ts', import.meta.url),
       ),
       '@rari/use-cache-darwin-arm64': fileURLToPath(
         new URL('./packages/use-cache-darwin-arm64', import.meta.url),

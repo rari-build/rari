@@ -305,7 +305,7 @@ impl LayoutHtmlCache {
         match String::from_utf8(bytes[newline + 1..].to_vec()) {
             Ok(html) => {
                 let remaining = data_expires_at.map(|expires_at| PageLife {
-                    max_age: expires_at.saturating_sub(unix_seconds()),
+                    max_age: Some(Duration::from_secs(expires_at.saturating_sub(unix_seconds()))),
                     stale: 0,
                 });
                 Some((html, tags, remaining))
@@ -388,7 +388,7 @@ fn wrap_streaming_script(script: &str) -> String {
             const body = async () => await ({script});
             if (storage && typeof storage.run === 'function') {{
                 return await storage.run(
-                    {{ ...storage.getStore(), requestId: __RARI_REQUEST_ID__, streamId: __RARI_STREAM_ID__ }},
+                    {{ pageState: {{}}, ...storage.getStore(), requestId: __RARI_REQUEST_ID__, streamId: __RARI_STREAM_ID__ }},
                     body,
                 );
             }}
@@ -1593,7 +1593,8 @@ impl LayoutRenderer {
             };
 
             let (html, mut is_dynamic_render, mut page_cache_tags, page_life) = html;
-            let mut data_max_age = page_life.map(|life| life.max_age);
+            let mut data_max_age =
+                page_life.and_then(|life| life.max_age).map(|max_age| max_age.as_secs());
             if let Some(ctx) = request_context.as_deref() {
                 ctx.record_page_life(page_life);
                 data_max_age = ctx.page_max_age();

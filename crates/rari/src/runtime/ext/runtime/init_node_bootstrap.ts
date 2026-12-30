@@ -26,6 +26,7 @@ interface RariRequestStore {
   streamId?: string
   capturedElement?: unknown
   state?: Record<string, unknown>
+  pageState?: Record<string, unknown>
   renderCache?: Map<unknown, unknown>
 }
 
@@ -39,6 +40,7 @@ const REQUEST_SCOPED_KEYS = [
   'useCacheDynamicDepth',
   'pageCacheTags',
   'pageCacheLife',
+  'pageExpiresAt',
   'readsRequestData',
   'actionPostUrl',
   'isActionRefreshCompose',
@@ -46,17 +48,31 @@ const REQUEST_SCOPED_KEYS = [
   'actionRefreshSearch',
 ] as const
 
+/** What rendering a page finds out about it, which even scripts that belong to no request keep apart. */
+const PAGE_KEYS: ReadonlySet<string> = new Set([
+  'useCacheDynamicDepth',
+  'pageCacheTags',
+  'pageCacheLife',
+  'pageExpiresAt',
+  'readsRequestData',
+])
+
+function stateFor(key: string): Record<string, unknown> | undefined {
+  const store = requestStorage.getStore()
+  return store?.state ?? (PAGE_KEYS.has(key) ? store?.pageState : undefined)
+}
+
 for (const key of REQUEST_SCOPED_KEYS) {
   let shared: unknown = Reflect.get(rari, key)
   Object.defineProperty(rari, key, {
     configurable: false,
     enumerable: true,
     get() {
-      const state = requestStorage.getStore()?.state
+      const state = stateFor(key)
       return state ? state[key] : shared
     },
     set(value: unknown) {
-      const state = requestStorage.getStore()?.state
+      const state = stateFor(key)
       if (state) state[key] = value
       else shared = value
     },
@@ -65,12 +81,11 @@ for (const key of REQUEST_SCOPED_KEYS) {
 
 rari.pageLife = () => {
   const life = rari.pageCacheLife
-  if (!life) return undefined
+  if (!life) return rari.readsRequestData === true ? { stale: 0 } : undefined
 
-  const { stale = 0, revalidate = 0, expire = revalidate } = life
   return {
-    maxAge: Math.min(revalidate, expire),
-    stale: rari.readsRequestData === true ? 0 : stale,
+    maxAge: Math.max((rari.pageExpiresAt ?? 0) - Date.now(), 0) / 1000,
+    stale: rari.readsRequestData === true ? 0 : (life.stale ?? 0),
   }
 }
 
@@ -100,6 +115,7 @@ rari.runWithRenderCache = (requestId: string, run: () => unknown) =>
   requestStorage.run(
     {
       requestId: '',
+      pageState: {},
       renderCache: requestId === '' ? new Map<unknown, unknown>() : renderCacheFor(requestId),
     },
     run,

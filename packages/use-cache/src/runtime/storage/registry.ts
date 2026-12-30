@@ -18,9 +18,12 @@ function createMemoryStorage(): CacheStorage {
 const privateStorageByRequest = new WeakMap<object, CacheStorage>()
 
 function privateStorageForCurrentRequest(): CacheStorage {
-  const request = getRariGlobal().requestStorage?.getStore()
-  if (!request) return nullCacheStorage
+  const rari = getRariGlobal()
+  const script = rari.requestStorage?.getStore()
+  if (!script) return nullCacheStorage
 
+  /** Metadata and the page are separate scripts, which only share the render cache. */
+  const request = rari.renderCache?.() ?? script
   let storage = privateStorageByRequest.get(request)
   if (!storage) {
     storage = new MemoryCacheStorage()

@@ -106,7 +106,7 @@ export class RemoteOpsCacheStorage implements CacheStorage {
     const stored = `{${life}"value":${serialized}}`
     try {
       await getDenoCoreOp(this.ops.write)?.(key, stored, options.ttlMs, tags, computedSince)
-      registerUseCacheEntryTags(key, tags)
+      registerUseCacheEntryTags(key, tags, options.startedAt)
     } catch (err) {
       console.error(`[rari] ${this.ops.write} write failed for key="${key}":`, err)
     }

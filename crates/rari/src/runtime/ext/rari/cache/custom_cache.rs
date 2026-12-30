@@ -111,6 +111,14 @@ static NEXT_CALL_ID: AtomicU32 = AtomicU32::new(0);
 #[derive(Default)]
 struct OpenCalls(FxHashMap<u32, oneshot::Sender<Reply>>);
 
+impl OpenCalls {
+    /// Also forgets calls that timed out, as a handler that hangs never answers them.
+    fn add(&mut self, id: u32, reply: oneshot::Sender<Reply>) {
+        self.0.retain(|_, waiting| !waiting.is_closed());
+        self.0.insert(id, reply);
+    }
+}
+
 #[op2]
 #[serde]
 pub async fn op_cache_handler_next(state: Rc<RefCell<OpState>>, #[smi] host: u32) -> Option<Call> {
@@ -126,7 +134,7 @@ pub async fn op_cache_handler_next(state: Rc<RefCell<OpState>>, #[smi] host: u32
     if !state.has::<OpenCalls>() {
         state.put(OpenCalls::default());
     }
-    state.borrow_mut::<OpenCalls>().0.insert(call.id, reply);
+    state.borrow_mut::<OpenCalls>().add(call.id, reply);
     Some(call)
 }
 
@@ -239,12 +247,12 @@ pub fn custom_stores() -> Vec<Arc<CustomStore>> {
 
 /// Remembers tags of what this process keeps in memory, so that it notices when
 /// another process revalidates them.
-pub fn watch_tags(tags: &[String]) {
+pub fn watch_tags(tags: &[String], computed_since_ms: u64) {
     if tags.is_empty() {
         return;
     }
     for store in STORES.lock().values() {
-        store.watch(tags);
+        store.watch(tags, computed_since_ms);
     }
 }
 
@@ -256,6 +264,8 @@ pub struct CustomStore {
     watched: parking_lot::Mutex<LruCache<String, ()>>,
     applied: parking_lot::Mutex<FxHashMap<String, u64>>,
     checked_at: AtomicU64,
+    /// When computing the oldest value started whose tags were not watched before.
+    unchecked_since: AtomicU64,
     paused_at: parking_lot::Mutex<Option<Instant>>,
 }
 
@@ -269,6 +279,7 @@ impl CustomStore {
             watched: parking_lot::Mutex::new(LruCache::new(MAX_WATCHED_TAGS)),
             applied: parking_lot::Mutex::default(),
             checked_at: AtomicU64::new(unix_millis()),
+            unchecked_since: AtomicU64::new(u64::MAX),
             paused_at: parking_lot::Mutex::new(None),
         }
     }
@@ -278,12 +289,22 @@ impl CustomStore {
         self.scopes.lock().insert(scope.to_string());
     }
 
-    fn watch(&self, tags: &[String]) {
+    /// A tag that no longer fits counts as revalidated, because this process would not
+    /// notice if another one revalidated it.
+    fn watch(&self, tags: &[String], computed_since_ms: u64) {
+        let mut dropped = Vec::new();
         let mut watched = self.watched.lock();
         for tag in tags {
-            if !watched.promote(tag) {
-                watched.put(tag.clone(), ());
+            if !watched.promote(tag)
+                && let Some((oldest, ())) = watched.push(tag.clone(), ())
+            {
+                dropped.push(oldest);
             }
+        }
+        drop(watched);
+        self.unchecked_since.fetch_min(computed_since_ms, Ordering::AcqRel);
+        if !dropped.is_empty() {
+            shared_use_cache::revalidate_tags(dropped);
         }
     }
 
@@ -323,7 +344,7 @@ impl CustomStore {
             return Ok(None);
         }
         let tags = details.tags.unwrap_or_default();
-        self.watch(&tags);
+        self.watch(&tags, unix_millis());
         Ok(Some((value.split_off(EXPIRES_AT_BYTES), tags)))
     }
 
@@ -335,7 +356,7 @@ impl CustomStore {
         tags: Vec<String>,
         computed_since_ms: u64,
     ) -> Result<(), CustomCacheError> {
-        self.watch(&tags);
+        self.watch(&tags, computed_since_ms);
         let ttl_ms = u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX);
         let expires_at = unix_millis().saturating_add(ttl_ms).min(MAX_SAFE_INTEGER);
         let mut stored = Vec::with_capacity(EXPIRES_AT_BYTES + value.len());
@@ -414,8 +435,16 @@ impl CustomStore {
     async fn sync(&self) -> Result<(), CustomCacheError> {
         self.deliver_revalidations().await?;
         let now = unix_millis();
-        let since = self.checked_at.load(Ordering::Acquire).min(now).saturating_sub(LOOK_BACK_MS);
-        let revalidated = self.revalidated_since(since).await?;
+        let unchecked_since = self.unchecked_since.swap(u64::MAX, Ordering::AcqRel);
+        let checked_at = self.checked_at.load(Ordering::Acquire);
+        let since = checked_at.min(unchecked_since).min(now).saturating_sub(LOOK_BACK_MS);
+        let revalidated = match self.revalidated_since(since).await {
+            Ok(revalidated) => revalidated,
+            Err(error) => {
+                self.unchecked_since.fetch_min(unchecked_since, Ordering::AcqRel);
+                return Err(error);
+            }
+        };
         let mut applied = self.applied.lock();
         applied.retain(|_, at| *at >= since);
         let changed: Vec<String> = revalidated
@@ -686,7 +715,7 @@ mod tests {
         let (_dir, store) = store().await;
         let tags: Vec<String> = (0..50).map(|index| format!("elsewhere-{index}")).collect();
         let unwatched = ["elsewhere-unwatched".to_string()];
-        watch_tags(&tags);
+        watch_tags(&tags, unix_millis());
         let before = shared_use_cache::revalidations();
         store.sync().await.expect("sync");
         assert!(shared_use_cache::tags_unchanged_since(&tags, before));
@@ -702,6 +731,52 @@ mod tests {
         let applied = shared_use_cache::revalidations();
         store.sync().await.expect("sync");
         assert!(shared_use_cache::tags_unchanged_since(&tags, applied), "applied only once");
+    }
+
+    #[tokio::test]
+    async fn revalidations_during_a_long_computation_are_noticed() {
+        let (_dir, store) = store().await;
+        let tag = ["revalidated-while-computing".to_string()];
+        let at = unix_millis() - 6 * LOOK_BACK_MS;
+        let revalidate = Method::RevalidateTags { tags: tag.to_vec(), at };
+        store.call(revalidate).await.expect("other process");
+        let before = shared_use_cache::revalidations();
+        store.sync().await.expect("sync");
+        assert!(shared_use_cache::tags_unchanged_since(&tag, before), "not watched yet");
+
+        write(&store, "key", &tag[0], at - 1).await;
+        store.sync().await.expect("sync");
+        assert!(!shared_use_cache::tags_unchanged_since(&tag, before));
+    }
+
+    #[test]
+    fn calls_nobody_waits_for_are_forgotten() {
+        let mut open = OpenCalls::default();
+        let (reply, timed_out) = oneshot::channel();
+        open.add(1, reply);
+        let (reply, _waiting) = oneshot::channel();
+        open.add(2, reply);
+        drop(timed_out);
+        let (reply, _also_waiting) = oneshot::channel();
+        open.add(3, reply);
+        let mut ids: Vec<u32> = open.0.into_keys().collect();
+        ids.sort_unstable();
+        assert_eq!(ids, [2, 3]);
+    }
+
+    #[tokio::test]
+    async fn entries_with_a_tag_that_is_no_longer_watched_are_not_served() {
+        let (_dir, store) = store().await;
+        let first = ["unwatched-first".to_string()];
+        let rest: Vec<String> =
+            (0..MAX_WATCHED_TAGS.get()).map(|index| format!("unwatched-{index}")).collect();
+        let before = shared_use_cache::revalidations();
+        store.watch(&first, unix_millis());
+        store.watch(&rest[1..], unix_millis());
+        assert!(shared_use_cache::tags_unchanged_since(&first, before));
+        store.watch(&rest[..1], unix_millis());
+        assert!(!shared_use_cache::tags_unchanged_since(&first, before));
+        assert!(shared_use_cache::tags_unchanged_since(&rest, before));
     }
 
     #[tokio::test]

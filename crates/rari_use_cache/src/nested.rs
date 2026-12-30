@@ -4,8 +4,9 @@ use rari_ast::oxc::{
     ast::{
         AstKind,
         ast::{
-            ArrowFunctionBody, ArrowFunctionExpression, ClassBody, Directive, Expression, Function,
-            FunctionBody, IdentifierReference, Program, Statement, Super, ThisExpression,
+            ArrowFunctionBody, ArrowFunctionExpression, ClassBody, Declaration, Directive,
+            ExportDefaultDeclarationKind, Expression, Function, FunctionBody, IdentifierReference,
+            Program, Statement, Super, ThisExpression,
         },
     },
     ast_visit::{Visit, walk},
@@ -182,15 +183,19 @@ impl CaptureCollector<'_, '_> {
 
     fn collect(&mut self, span: Span) {
         for symbol in self.outer_symbols(span) {
-            if Some(symbol) == self.own_symbol || !self.seen.insert(symbol) {
-                continue;
-            }
-            let name = self.semantic.scoping().symbol_name(symbol).to_string();
-            if self.is_module_level(symbol) {
-                self.captures.module.push(name);
-            } else if !self.collect_helper(symbol) {
-                self.captures.local.push(name);
-            }
+            self.collect_symbol(symbol);
+        }
+    }
+
+    fn collect_symbol(&mut self, symbol: SymbolId) {
+        if Some(symbol) == self.own_symbol || !self.seen.insert(symbol) {
+            return;
+        }
+        let name = self.semantic.scoping().symbol_name(symbol).to_string();
+        if self.is_module_level(symbol) {
+            self.captures.module.push(name);
+        } else if !self.collect_helper(symbol) {
+            self.captures.local.push(name);
         }
     }
 
@@ -201,21 +206,16 @@ impl CaptureCollector<'_, '_> {
         if matches!(helper, FunctionNode::Arrow(_)) && helper.outer_binding().is_some() {
             return false;
         }
-        let locals: Vec<SymbolId> = self
+        let read: Vec<SymbolId> = self
             .outer_symbols(helper.span())
             .into_iter()
-            .filter(|outer| *outer != symbol && !self.is_module_level(*outer))
+            .filter(|outer| *outer != symbol)
             .collect();
-        if !locals.iter().all(|local| self.is_visible_to_cached_function(*local)) {
+        if !read.iter().all(|outer| self.is_visible_to_cached_function(*outer)) {
             return false;
         }
-        for local in locals {
-            if Some(local) == self.own_symbol || !self.seen.insert(local) {
-                continue;
-            }
-            if !self.collect_helper(local) {
-                self.captures.local.push(self.semantic.scoping().symbol_name(local).to_string());
-            }
+        for outer in read {
+            self.collect_symbol(outer);
         }
         true
     }
@@ -430,6 +430,76 @@ fn wrap_in_place(
     edits
 }
 
+/// Finds functions the top-level transform can't handle by itself: nested cached functions
+/// and ones that have to be reported as errors.
+struct SpecialCaseFinder<'t> {
+    top_level: &'t FxHashSet<Span>,
+    found: bool,
+}
+
+impl SpecialCaseFinder<'_> {
+    fn is_plain_top_level(&self, function: FunctionNode<'_>) -> bool {
+        function.is_async() && !function.is_generator() && self.top_level.contains(&function.span())
+    }
+
+    fn check(&mut self, function: FunctionNode<'_>) {
+        let Some(body) = function.body() else { return };
+        let (directives, statements) = (&body.directives, &body.statements);
+        self.found |= directive::unknown_cache_directive(directives, statements).is_some()
+            || (directive::has_use_cache_directive(directives, statements)
+                && !self.is_plain_top_level(function));
+    }
+
+    fn check_file_level_export(&mut self, statement: &Statement<'_>) {
+        let function = match statement {
+            Statement::ExportDeclaration(export) => match &export.declaration {
+                Declaration::FunctionDeclaration(function) => Some(function),
+                _ => None,
+            },
+            Statement::ExportDefaultDeclaration(export) => match &export.declaration {
+                ExportDefaultDeclarationKind::FunctionDeclaration(function) => Some(function),
+                _ => None,
+            },
+            _ => return,
+        };
+        self.found |= !function
+            .is_some_and(|function| self.is_plain_top_level(FunctionNode::Function(function)));
+    }
+}
+
+impl<'a> Visit<'a> for SpecialCaseFinder<'_> {
+    fn visit_function(&mut self, function: &Function<'a>, flags: ScopeFlags) {
+        self.check(FunctionNode::Function(function));
+        if !self.found {
+            walk::walk_function(self, function, flags);
+        }
+    }
+
+    fn visit_arrow_function_expression(&mut self, arrow: &ArrowFunctionExpression<'a>) {
+        self.check(FunctionNode::Arrow(arrow));
+        if !self.found {
+            walk::walk_arrow_function_expression(self, arrow);
+        }
+    }
+}
+
+fn has_special_cases(
+    program: &Program<'_>,
+    top_level: &FxHashSet<Span>,
+    is_file_cached: bool,
+) -> bool {
+    let mut finder = SpecialCaseFinder { top_level, found: false };
+    if is_file_cached {
+        for statement in &program.body {
+            finder.check_file_level_export(statement);
+        }
+    }
+    if !finder.found {
+        finder.visit_program(program);
+    }
+    finder.found
+}
+
 /// Wraps every cached function that isn't a top-level declaration where it stands, so it
 /// keeps its access to the variables around it.
 pub fn wrap_nested_functions(
@@ -441,6 +511,9 @@ pub fn wrap_nested_functions(
 ) -> Result<Vec<Edit>, TransformError> {
     check_directive(source, &program.directives, &program.body)?;
     let file_kind = directive::extract_file_level_cache_kind(&program.directives, &program.body);
+    if !has_special_cases(program, top_level, file_kind.is_some()) {
+        return Ok(Vec::new());
+    }
     let semantic = SemanticBuilder::new().with_build_nodes(true).build(program).semantic;
     let mut edits = Vec::new();
     let mut index = 0usize;
