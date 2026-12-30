@@ -52,7 +52,7 @@ tokio = { workspace = true, features = ["full"] }
 tokio-eld = "0.3"
 url = { workspace = true, features = ["serde", "expose_internals"] }
 webpki-root-certs = "1.0.12"
-zstd = "0.14.5"
+zstd = "0.14.6"
 
 [build-dependencies]
 cc = "1"
