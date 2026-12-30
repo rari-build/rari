@@ -21,7 +21,6 @@ interface TopNavItem {
   readonly label: string
   readonly id?: string
   readonly external?: boolean
-  readonly items?: readonly { readonly href: string; readonly label: string }[]
 }
 
 interface SidebarProps {
@@ -30,13 +29,8 @@ interface SidebarProps {
 
 const navigation: readonly TopNavItem[] = [
   { href: '/docs/getting-started', label: 'Docs', id: 'docs' },
-  {
-    href: '/enterprise',
-    label: 'Enterprise',
-    id: 'enterprise',
-    items: [{ href: '/enterprise/sponsors', label: 'Sponsors' }],
-  },
   { href: '/blog', label: 'Blog', id: 'blog' },
+  { href: '/partners', label: 'Partners', id: 'partners' },
   {
     href: 'https://github.com/sponsors/skiniks',
     label: 'Become a Sponsor',
@@ -232,7 +226,6 @@ function useResetOnPathnameChange<T>(
 export default function Sidebar({ version }: SidebarProps) {
   const pathname = usePathname()
   const isDocsPage = pathname.startsWith('/docs')
-  const isEnterprisePage = pathname.startsWith('/enterprise')
 
   const [manualToggles, setManualToggles] = useResetOnPathnameChange<Record<string, boolean>>(
     {},
@@ -242,13 +235,9 @@ export default function Sidebar({ version }: SidebarProps) {
     undefined,
     pathname,
   )
-  const [manualEnterpriseToggle, setManualEnterpriseToggle] = useResetOnPathnameChange<
-    boolean | undefined
-  >(undefined, pathname)
 
   const mobileToggleRef = useRef<HTMLInputElement>(null)
   const isDocsExpanded = manualDocsToggle ?? isDocsPage
-  const isEnterpriseExpanded = manualEnterpriseToggle ?? isEnterprisePage
 
   const expandedSections = useMemo(() => {
     const sections: Record<string, boolean> = {}
@@ -322,13 +311,10 @@ export default function Sidebar({ version }: SidebarProps) {
           <ul className="space-y-1">
             {navigation.map(item => {
               const isDocs = item.id === 'docs'
-              const isEnterprise = item.id === 'enterprise'
               const isSponsor = item.id === 'sponsor'
               const isActive = isDocs
                 ? pathname === '/docs/getting-started'
-                : isEnterprise
-                  ? pathname === item.href
-                  : pathMatches(pathname, item.href, 'prefix')
+                : pathMatches(pathname, item.href, 'prefix')
               const disabled = isDocs && pathname === '/docs/getting-started'
 
               return (
@@ -358,34 +344,7 @@ export default function Sidebar({ version }: SidebarProps) {
                         }}
                       />
                     )}
-                    {isEnterprise && (
-                      <ExpandButton
-                        label="enterprise"
-                        isOpen={isEnterpriseExpanded}
-                        onToggle={() => {
-                          setManualEnterpriseToggle(!isEnterpriseExpanded)
-                        }}
-                      />
-                    )}
                   </div>
-
-                  {isEnterprise && isEnterpriseExpanded && item.items != null && (
-                    <div className="mt-1">
-                      <div className="space-y-1 ml-2 pl-3 border-l border-edge">
-                        {item.items.map(sub => (
-                          <NavLink
-                            key={sub.href}
-                            href={sub.href}
-                            active={pathname === sub.href}
-                            className="flex items-center px-3 py-1.5"
-                            bullet
-                          >
-                            {sub.label}
-                          </NavLink>
-                        ))}
-                      </div>
-                    </div>
-                  )}
 
                   {isDocs && isDocsExpanded && (
                     <div className="mt-1">
