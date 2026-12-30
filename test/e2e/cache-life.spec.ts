@@ -1,0 +1,70 @@
+import type { APIRequestContext, Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
+
+function valueIn(html: string): string | undefined {
+  return /data-testid="value"[^>]*>([^<]+)</.exec(html)?.[1]
+}
+
+async function wait(ms: number): Promise<void> {
+  return new Promise(resolve => {
+    setTimeout(resolve, ms)
+  })
+}
+
+async function read(request: APIRequestContext, path: string, headers = {}) {
+  return valueIn(await (await request.get(path, { headers })).text())
+}
+
+test.describe('cacheLife', () => {
+  test('a cached page never outlives the data in it', async ({ request }) => {
+    for (let i = 0; i < 4; i++) {
+      const loadedAt = Number(await read(request, '/cache-life/short'))
+      expect(Date.now() - loadedAt).toBeLessThan(4000)
+      await wait(2500)
+    }
+  })
+
+  test('an old value is served at once and refreshed in the background', async ({ request }) => {
+    const headers = { 'x-test-id': crypto.randomUUID() }
+    const first = await read(request, '/cache-life/swr', headers)
+    await wait(1200)
+
+    expect(await read(request, '/cache-life/swr', headers)).toBe(first)
+    await expect
+      .poll(async () => read(request, '/cache-life/swr', headers), { timeout: 5000 })
+      .not.toBe(first)
+  })
+})
+
+test.describe('cacheLife stale time in the browser', () => {
+  async function open(page: Page, name: string): Promise<string> {
+    await page.getByRole('link', { name, exact: true }).click()
+    await expect(page).toHaveURL(new RegExp(`/cache-life/${name}$`))
+    return (await page.getByTestId('value').textContent()) ?? ''
+  }
+
+  async function home(page: Page) {
+    await page.getByRole('link', { name: 'home', exact: true }).last().click()
+    await expect(page.getByRole('heading', { name: 'Cache lifetimes' })).toBeVisible()
+  }
+
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/cache-life')
+    await page.waitForLoadState('networkidle')
+  })
+
+  test('reuses a private result until the page is reloaded', async ({ page }) => {
+    const first = await open(page, 'private')
+    await home(page)
+    expect(await open(page, 'private')).toBe(first)
+
+    await page.reload()
+    await expect(page.getByTestId('value')).not.toHaveText(first)
+  })
+
+  test('fetches again when the page itself reads cookies', async ({ page }) => {
+    const first = await open(page, 'reads-cookies')
+    await home(page)
+    expect(await open(page, 'reads-cookies')).not.toBe(first)
+  })
+})

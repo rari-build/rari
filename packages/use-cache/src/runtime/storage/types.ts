@@ -1,6 +1,14 @@
+import type { CacheLifeProfile } from '@/runtime/context/cache-life'
+
+export interface CacheEntryLife {
+  readonly profile: CacheLifeProfile
+  readonly freshUntil: number
+}
+
 export interface CacheWriteOptions {
   readonly ttlMs: number
   readonly tags?: readonly string[]
+  readonly life?: CacheEntryLife
   readonly writeToken?: string
 }
 
@@ -22,8 +30,13 @@ export interface CacheStorage {
 export interface CacheStorageEntry {
   readonly value: unknown
   readonly tags?: readonly string[]
+  readonly life?: CacheEntryLife
 }
 
-export function toEntry(value: unknown, tags: readonly string[]): CacheStorageEntry {
-  return tags.length === 0 ? { value } : { value, tags }
+export function toEntry(
+  value: unknown,
+  tags: readonly string[],
+  life?: CacheEntryLife,
+): CacheStorageEntry {
+  return { value, ...(tags.length === 0 ? {} : { tags }), ...(life ? { life } : {}) }
 }

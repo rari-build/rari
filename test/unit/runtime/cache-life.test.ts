@@ -1,0 +1,211 @@
+import {
+  $$cache__,
+  cacheLife,
+  resetUseCacheBuildIdForTests,
+  setUseCacheBuildId,
+} from '@rari/use-cache/runtime/cache-wrapper'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
+import { isThenable } from '../../helpers/is-thenable'
+
+async function call(id: string, fn: () => unknown, kind = 'default'): Promise<unknown> {
+  try {
+    return $$cache__(kind, id, 0, fn, [])
+  } catch (e) {
+    if (isThenable(e)) return e
+    throw e
+  }
+}
+
+function counter(setLife: () => void): () => Promise<number> {
+  let calls = 0
+  return async () => {
+    setLife()
+    calls++
+    return Promise.resolve(calls)
+  }
+}
+
+async function settle(): Promise<void> {
+  await vi.advanceTimersByTimeAsync(0)
+}
+
+const SECOND = 1000
+const MINUTE = 60 * SECOND
+
+describe('cacheLife', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    setUseCacheBuildId('cache-life-test')
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    resetUseCacheBuildIdForTests()
+  })
+
+  it('serves the old value once after revalidate passes, then the refreshed one', async () => {
+    const load = counter(() => {
+      cacheLife({ revalidate: 60, expire: 3600 })
+    })
+
+    expect(await call('swr', load)).toBe(1)
+    vi.advanceTimersByTime(59 * SECOND)
+    expect(await call('swr', load)).toBe(1)
+    vi.advanceTimersByTime(2 * SECOND)
+    expect(await call('swr', load)).toBe(1)
+    await settle()
+    expect(await call('swr', load)).toBe(2)
+  })
+
+  it('refreshes once when many calls find the old value', async () => {
+    const load = counter(() => {
+      cacheLife({ revalidate: 60, expire: 3600 })
+    })
+    await call('swr-once', load)
+    vi.advanceTimersByTime(61 * SECOND)
+
+    expect(await Promise.all([1, 2, 3].map(async () => call('swr-once', load)))).toEqual([1, 1, 1])
+    await settle()
+    expect(await call('swr-once', load)).toBe(2)
+  })
+
+  it('keeps the old value when a refresh fails, and tries again', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let calls = 0
+    const load = async () => {
+      cacheLife({ revalidate: 60, expire: 3600 })
+      calls++
+      if (calls === 2) throw new Error('database down')
+      return Promise.resolve(calls)
+    }
+    await call('swr-fails', load)
+    vi.advanceTimersByTime(61 * SECOND)
+
+    expect(await call('swr-fails', load)).toBe(1)
+    await settle()
+    expect(error).toHaveBeenCalledOnce()
+    expect(await call('swr-fails', load)).toBe(1)
+    await settle()
+    expect(await call('swr-fails', load)).toBe(3)
+  })
+
+  it('waits for a new value after expire passes', async () => {
+    const load = counter(() => {
+      cacheLife({ revalidate: 60, expire: 3600 })
+    })
+    await call('expired', load)
+    vi.advanceTimersByTime(61 * MINUTE)
+    expect(await call('expired', load)).toBe(2)
+  })
+
+  it('accepts an expire shorter than the default revalidate', async () => {
+    const load = counter(() => {
+      cacheLife({ expire: 60 })
+    })
+    expect(await call('expire-only', load)).toBe(1)
+    vi.advanceTimersByTime(59 * SECOND)
+    expect(await call('expire-only', load)).toBe(1)
+    vi.advanceTimersByTime(2 * SECOND)
+    expect(await call('expire-only', load)).toBe(2)
+  })
+
+  it('rejects an expire that is not longer than the given revalidate', async () => {
+    const load = counter(() => {
+      cacheLife({ revalidate: 60, expire: 60 })
+    })
+    await expect(call('invalid', load)).rejects.toThrow('expire must be longer than revalidate')
+  })
+
+  it('never stores a value that is stale or expired at once', async () => {
+    for (const life of [{ revalidate: 0 }, { expire: 0 }]) {
+      const load = counter(() => {
+        cacheLife(life)
+      })
+      const id = `uncached-${JSON.stringify(life)}`
+      expect(await call(id, load)).toBe(1)
+      expect(await call(id, load)).toBe(2)
+    }
+  })
+
+  it('uses the shortest of several cacheLife calls', async () => {
+    const load = counter(() => {
+      cacheLife('minutes')
+      cacheLife('days')
+    })
+    await call('several', load)
+    vi.advanceTimersByTime(61 * MINUTE)
+    expect(await call('several', load)).toBe(2)
+  })
+
+  describe('of a cached function inside another', () => {
+    const short = () => {
+      cacheLife({ revalidate: 10, expire: 30 })
+    }
+
+    it('shortens the outer one when it sets none', async () => {
+      const inner = counter(short)
+      const outer = counter(() => {})
+      const load = async () => {
+        await call('short-inner', inner)
+        return outer()
+      }
+      await call('default-outer', load)
+      vi.advanceTimersByTime(31 * SECOND)
+      expect(await call('default-outer', load)).toBe(2)
+    })
+
+    it('shortens the outer one when the inner value was already cached', async () => {
+      const inner = counter(short)
+      const outer = counter(() => {})
+      const load = async () => {
+        await call('cached-inner', inner)
+        return outer()
+      }
+      await call('cached-inner', inner)
+      await call('outer-of-cached', load)
+      vi.advanceTimersByTime(31 * SECOND)
+      expect(await call('outer-of-cached', load)).toBe(2)
+    })
+
+    it('leaves an outer one that sets its own alone', async () => {
+      const inner = counter(short)
+      const outer = counter(() => {
+        cacheLife('hours')
+      })
+      const load = async () => {
+        await call('ignored-inner', inner)
+        return outer()
+      }
+      await call('explicit-outer', load)
+      vi.advanceTimersByTime(31 * SECOND)
+      expect(await call('explicit-outer', load)).toBe(1)
+      await settle()
+      expect(await call('explicit-outer', load)).toBe(1)
+    })
+
+    it('never puts an old inner value into a new outer one', async () => {
+      const inner = counter(() => {
+        cacheLife({ revalidate: 10, expire: 3600 })
+      })
+      await call('old-inner', inner)
+      vi.advanceTimersByTime(11 * SECOND)
+      expect(await call('new-outer', async () => call('old-inner', inner))).toBe(2)
+    })
+  })
+
+  describe('nesting', () => {
+    it('refuses a private cache inside a shared one', async () => {
+      for (const outer of ['default', 'remote'])
+        await expect(
+          call(`outer-${outer}`, async () => call('private-inner', () => 1, 'private'), outer),
+        ).rejects.toThrow("'use cache: private' can't be used inside")
+    })
+
+    it('refuses a remote cache inside a private one', async () => {
+      await expect(
+        call('private-outer', async () => call('remote-inner', () => 1, 'remote'), 'private'),
+      ).rejects.toThrow("'use cache: remote' can't be used inside")
+    })
+  })
+})

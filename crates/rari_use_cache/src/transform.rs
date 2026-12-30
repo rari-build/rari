@@ -453,4 +453,76 @@ mod tests {
         assert_eq!(code.matches("$$cache__(").count(), 2, "{code}");
         assert!(!code.contains("use cache"), "{code}");
     }
+
+    fn error_message(source: &str) -> String {
+        match transform_source(source, "kinds.tsx", "test") {
+            Err(error) => error.to_string(),
+            Ok(output) => format!("unexpectedly transformed: {}", output.code),
+        }
+    }
+
+    #[test]
+    fn unknown_cache_kinds_are_build_errors() {
+        for source in [
+            "async function load() {\n  'use cache: remtoe'\n  return 1\n}",
+            "const load = async () => {\n  'use cache: remtoe'\n  return 1\n}",
+            "function outer() {\n  return async () => { 'use cache: remtoe'; return 1 }\n}",
+            "\n'use cache: remtoe'\nexport async function load() { return 1 }",
+        ] {
+            let message = error_message(source);
+            assert!(message.contains("'use cache: remtoe' on line 2"), "{message}");
+            assert!(message.contains("'use cache: remote'"), "{message}");
+        }
+    }
+
+    #[test]
+    fn misspelled_directives_are_build_errors() {
+        for directive in ["use cache:remote", "use cache : remote", "use  cache", "use cache: "] {
+            let message =
+                error_message(&format!("async function load() {{ '{directive}'; return 1 }}"));
+            assert!(message.contains(&format!("'{directive}' on line 1")), "{message}");
+        }
+    }
+
+    #[test]
+    fn strings_that_only_look_like_the_directive_are_left_alone() {
+        let source = "async function load() { 'use cached data'; return 1 }";
+        assert_eq!(
+            transform_source(source, "kinds.tsx", "test").map(|output| output.code).ok(),
+            Some(source.to_string())
+        );
+    }
+
+    #[test]
+    fn private_and_shared_caches_cannot_be_nested_wrongly() {
+        for (outer, inner) in [
+            ("use cache", "use cache: private"),
+            ("use cache: remote", "use cache: private"),
+            ("use cache: private", "use cache: remote"),
+        ] {
+            let message = error_message(&format!(
+                "async function outer() {{\n  '{outer}'\n  const inner = async () => {{ '{inner}'; return 1 }}\n  return inner()\n}}"
+            ));
+            assert!(message.contains("`inner` on line 3"), "{message}");
+            assert!(message.contains(&format!("'{inner}'")), "{message}");
+            assert!(message.contains(&format!("'{outer}'")), "{message}");
+        }
+    }
+
+    #[test]
+    fn other_nestings_are_allowed() {
+        for (outer, inner) in [
+            ("use cache", "use cache"),
+            ("use cache", "use cache: remote"),
+            ("use cache: remote", "use cache: remote"),
+            ("use cache: remote", "use cache"),
+            ("use cache: private", "use cache: private"),
+            ("use cache: private", "use cache"),
+        ] {
+            let source = format!(
+                "async function outer() {{ '{outer}'; const inner = async () => {{ '{inner}'; return 1 }}; return inner() }}"
+            );
+            assert!(transform_source(&source, "kinds.tsx", "test").is_ok(), "{outer} > {inner}");
+        }
+    }
 }

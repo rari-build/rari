@@ -1,5 +1,6 @@
+import type { CacheLifeProfile } from './context/cache-life'
 import type { TestStorageBackend } from './storage/test'
-import type { CacheStorage } from './storage/types'
+import type { CacheStorage, CacheStorageEntry } from './storage/types'
 import { createHash } from 'node:crypto'
 import { cacheLife, cacheTag, revalidatePath, revalidateTag, updateTag } from './api/cache-api'
 import { connection } from './api/connection'
@@ -8,12 +9,15 @@ import {
   resetUseCacheDynamicContextForTests,
 } from './cache-dynamic-context'
 import {
+  assertNestingAllowed,
   currentCacheContext,
   getCacheContext,
+  markReadsRequestData,
+  passLifeToCaller,
   passTagsToCaller,
   runWithCacheContext,
 } from './context/cache-context'
-import { cacheLifeToTtlMs } from './context/cache-life'
+import { cacheLifeToFreshUntil, cacheLifeToTtlMs, effectiveCacheLife } from './context/cache-life'
 import {
   getUseCacheBuildId,
   resetUseCacheBuildIdForTests,
@@ -44,12 +48,15 @@ interface LocalValues {
 interface CachedResult {
   readonly value: unknown
   readonly tags: readonly string[]
+  readonly life: CacheLifeProfile
 }
 
 interface PendingCall {
   readonly promise: Promise<CachedResult>
   readonly version: Promise<string | undefined>
 }
+
+const STORED_FORMAT = 2
 
 const pendingByStorage = new WeakMap<CacheStorage, Map<string, PendingCall>>()
 
@@ -133,7 +140,7 @@ async function cacheKey(
 ): Promise<string | undefined> {
   const { captured, passed } = splitCapturedValues(id, args)
   const [scope, input] = await Promise.all([
-    encodeCacheKeyParts([buildId, kind, captured]),
+    encodeCacheKeyParts([STORED_FORMAT, buildId, kind, captured]),
     encodeCacheKeyParts(locals ? [locals.values, ...passed] : passed),
   ])
   if (!input.complete) {
@@ -151,15 +158,56 @@ async function startedAtVersion(call: PendingCall, storage: CacheStorage): Promi
   return current !== undefined && current === started
 }
 
-async function compute<Args extends unknown[]>(
-  kind: string,
+async function run<Args extends unknown[]>(
   fn: CacheableFunction<Args>,
   args: Args,
 ): Promise<CachedResult> {
-  return runWithCacheContext(kind, async () => {
-    const value = await fn(...args)
-    return { value, tags: getCacheContext().tags }
-  })
+  const value = await fn(...args)
+  const { life, innerLife, tags } = getCacheContext()
+  return { value, tags, life: effectiveCacheLife(life, innerLife) }
+}
+
+async function computeAndStore<Args extends unknown[]>(
+  kind: string,
+  storage: CacheStorage,
+  key: string,
+  writeToken: string,
+  fn: CacheableFunction<Args>,
+  args: Args,
+): Promise<CachedResult> {
+  const startedAt = Date.now()
+  const result = await run(fn, args)
+  const { value, tags, life } = result
+  const lastsForRequest = kind === 'private'
+  const ttlMs = lastsForRequest ? Infinity : cacheLifeToTtlMs(life)
+  const freshUntil = lastsForRequest ? Infinity : cacheLifeToFreshUntil(life, startedAt)
+
+  if (ttlMs > 0)
+    await storage.write(key, value, {
+      ttlMs,
+      tags,
+      life: { profile: life, freshUntil },
+      writeToken,
+    })
+  return result
+}
+
+const refreshing = new Set<string>()
+
+function refreshInBackground(key: string, refresh: () => Promise<unknown>): void {
+  if (refreshing.has(key)) return
+  refreshing.add(key)
+  refresh()
+    .catch((error: unknown) => {
+      console.error("[rari] Refreshing a 'use cache' value failed, so the old one is kept:", error)
+    })
+    .finally(() => {
+      refreshing.delete(key)
+    })
+}
+
+function isDueForRefresh({ life }: CacheStorageEntry): boolean {
+  return life !== undefined && Date.now() >= life.freshUntil
 }
 
 async function readOrCompute<Args extends unknown[]>(
@@ -167,24 +215,33 @@ async function readOrCompute<Args extends unknown[]>(
   storage: CacheStorage,
   key: string,
   reading: ReturnType<CacheStorage['readForWrite']>,
+  isNested: boolean,
   fn: CacheableFunction<Args>,
   args: Args,
 ): Promise<CachedResult> {
-  return runWithCacheContext(kind, async () => {
-    const { entry, writeToken } = await reading
-    if (entry !== null) return { value: entry.value, tags: entry.tags ?? [] }
+  const { entry, writeToken } = await reading
+  const compute = async () =>
+    runWithCacheContext(kind, async () => computeAndStore(kind, storage, key, writeToken, fn, args))
+  if (entry === null) return compute()
 
-    const value = await fn(...args)
-    const { life, tags } = getCacheContext()
-    await storage.write(key, value, { ttlMs: cacheLifeToTtlMs(life), tags, writeToken })
-    return { value, tags }
-  })
+  if (isDueForRefresh(entry)) {
+    if (isNested) return compute()
+    refreshInBackground(key, compute)
+    markUseCacheDynamicContext()
+    markReadsRequestData()
+  }
+  return {
+    value: entry.value,
+    tags: entry.tags ?? [],
+    life: entry.life?.profile ?? effectiveCacheLife(undefined, undefined),
+  }
 }
 
 async function joinOrStart<Args extends unknown[]>(
   kind: string,
   storage: CacheStorage,
   key: string,
+  isNested: boolean,
   fn: CacheableFunction<Args>,
   args: Args,
 ): Promise<CachedResult> {
@@ -199,7 +256,7 @@ async function joinOrStart<Args extends unknown[]>(
 
   const reading = storage.readForWrite(key)
   const call: PendingCall = {
-    promise: readOrCompute(kind, storage, key, reading, fn, args).finally(() => {
+    promise: readOrCompute(kind, storage, key, reading, isNested, fn, args).finally(() => {
       if (pending.get(key) === call) pending.delete(key)
     }),
     version: reading.then(
@@ -221,18 +278,20 @@ export function $$cache__<Args extends unknown[]>(
 ): unknown {
   const buildId = getUseCacheBuildId()
   const caller = currentCacheContext()
+  const name = locals?.name ?? fn.name
+  assertNestingAllowed(caller, kind, name)
   if (kind === 'private') markUseCacheDynamicContext()
 
-  const promise = cacheKey(buildId, kind, id, locals?.name ?? fn.name, args, locals).then(
-    async key => {
-      const { value, tags } =
-        key === undefined
-          ? await compute(kind, fn, args)
-          : await joinOrStart(kind, getStorage(kind), key, fn, args)
-      passTagsToCaller(caller, tags)
-      return value
-    },
-  )
+  const promise = cacheKey(buildId, kind, id, name, args, locals).then(async key => {
+    const { value, tags, life } =
+      key === undefined
+        ? await runWithCacheContext(kind, async () => run(fn, args))
+        : await joinOrStart(kind, getStorage(kind), key, caller !== undefined, fn, args)
+    passTagsToCaller(caller, tags)
+    passLifeToCaller(caller, life)
+    if (!caller && cacheLifeToTtlMs(life) === 0) markUseCacheDynamicContext()
+    return value
+  })
 
   // oxlint-disable-next-line typescript/only-throw-error intentional Promise throw for use-cache suspend
   throw promise

@@ -1,10 +1,12 @@
 import type { CacheLifeProfile } from './cache-life'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { getRariGlobal } from '@/runtime/shared/rari-global'
-import { normalizeCacheLife } from './cache-life'
+import { normalizeCacheLife, shortestCacheLife } from './cache-life'
 
 export interface CacheScopeContext {
+  readonly kind: string
   life?: CacheLifeProfile
+  innerLife?: CacheLifeProfile
   tags: string[]
   readonly shared: boolean
   readonly reactCache: Map<unknown, unknown>
@@ -13,12 +15,45 @@ export interface CacheScopeContext {
 const storage = new AsyncLocalStorage<CacheScopeContext>()
 
 export async function runWithCacheContext<T>(kind: string, fn: () => T | Promise<T>): Promise<T> {
-  const shared = kind !== 'private' || storage.getStore()?.shared === true
-  return Promise.resolve(storage.run({ tags: [], shared, reactCache: new Map() }, fn))
+  const shared = kind !== 'private'
+  return Promise.resolve(storage.run({ kind, tags: [], shared, reactCache: new Map() }, fn))
+}
+
+function directiveText(kind: string): string {
+  return kind === 'default' ? "'use cache'" : `'use cache: ${kind}'`
+}
+
+export function assertNestingAllowed(
+  caller: Readonly<Pick<CacheScopeContext, 'kind' | 'shared'>> | undefined,
+  kind: string,
+  name: string,
+): void {
+  if (!caller) return
+
+  const why =
+    kind === 'private' && caller.shared
+      ? 'every visitor would share its result'
+      : kind === 'remote' && !caller.shared
+        ? "a visitor's data could end up in a cache that everyone shares"
+        : undefined
+  if (why === undefined) return
+
+  throw new Error(
+    `[rari] ${directiveText(kind)} can't be used inside ${directiveText(caller.kind)}, because ${why}. Call \`${name}\` outside it and pass the result in.`,
+  )
+}
+
+/** The page depends on this request beyond its cached functions, so a browser can't reuse it. */
+export function markReadsRequestData(): void {
+  getRariGlobal().readsRequestData = true
 }
 
 export function assertRequestDataAllowed(api: string): void {
-  if (storage.getStore()?.shared !== true) return
+  const scope = storage.getStore()
+  if (scope?.shared !== true) {
+    if (!scope) markReadsRequestData()
+    return
+  }
 
   throw new Error(
     `[rari] ${api}() can't be used inside 'use cache' or 'use cache: remote', because every visitor shares the result. Call it outside and pass the values you need as arguments, or use 'use cache: private'.`,
@@ -56,7 +91,20 @@ export function setCacheLife(profile: Parameters<typeof normalizeCacheLife>[0]):
     console.warn('[rari] cacheLife() has no effect outside a cached function call.')
     return
   }
-  ctx.life = normalizeCacheLife(profile)
+  ctx.life = shortestCacheLife(ctx.life, normalizeCacheLife(profile))
+}
+
+export function passLifeToCaller(
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types the caller's lifetime is shortened in place
+  caller: CacheScopeContext | undefined,
+  life: CacheLifeProfile,
+): void {
+  if (caller) {
+    caller.innerLife = shortestCacheLife(caller.innerLife, life)
+    return
+  }
+  const rari = getRariGlobal()
+  rari.pageCacheLife = shortestCacheLife(rari.pageCacheLife, life)
 }
 
 export function registerPageCacheTags(...tags: readonly string[]): void {

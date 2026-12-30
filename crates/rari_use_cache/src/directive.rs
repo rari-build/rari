@@ -49,6 +49,35 @@ fn parse_use_cache(value: &str) -> Option<UseCache> {
     value.strip_prefix("use cache: ").map(|kind| UseCache::Kind(kind.to_string()))
 }
 
+const CACHE_KINDS: [&str; 3] = ["default", "remote", "private"];
+
+fn resembles_use_cache(value: &str) -> bool {
+    let Some(rest) = value.trim().strip_prefix("use") else { return false };
+    let Some(rest) = rest.trim_start().strip_prefix("cache") else { return false };
+    let rest = rest.trim_start();
+    rest.is_empty() || rest.starts_with(':')
+}
+
+fn is_known(value: &str) -> bool {
+    match parse_use_cache(value) {
+        Some(UseCache::Plain) => true,
+        Some(UseCache::Kind(kind)) => CACHE_KINDS.contains(&kind.as_str()),
+        None => false,
+    }
+}
+
+/// Finds a directive that was meant to be `'use cache'` but would otherwise be ignored or
+/// quietly use the default cache.
+pub fn unknown_cache_directive<'s>(
+    directives: &'s [Directive<'_>],
+    statements: &'s [Statement<'_>],
+) -> Option<(Span, &'s str)> {
+    prologue(directives, statements)
+        .into_iter()
+        .find(|entry| resembles_use_cache(entry.value) && !is_known(entry.value))
+        .map(|entry| (entry.span, entry.value))
+}
+
 pub fn has_use_cache_directive(directives: &[Directive<'_>], statements: &[Statement<'_>]) -> bool {
     prologue(directives, statements).iter().any(|entry| parse_use_cache(entry.value).is_some())
 }

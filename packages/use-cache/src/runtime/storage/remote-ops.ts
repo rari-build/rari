@@ -1,4 +1,10 @@
-import type { CacheReadForWrite, CacheStorage, CacheStorageEntry, CacheWriteOptions } from './types'
+import type {
+  CacheEntryLife,
+  CacheReadForWrite,
+  CacheStorage,
+  CacheStorageEntry,
+  CacheWriteOptions,
+} from './types'
 import { registerUseCacheEntryTags } from '@/runtime/invalidation/cache-tag-registry'
 import { getDenoCoreOp } from '@/runtime/shared/deno-ops'
 import { toEntry } from './types'
@@ -25,6 +31,15 @@ function isRemoteRead(result: unknown): result is RemoteRead {
     'version' in result &&
     typeof result.version === 'string'
   )
+}
+
+interface StoredValue {
+  readonly value: unknown
+  readonly life?: CacheEntryLife
+}
+
+function isStoredValue(stored: unknown): stored is StoredValue {
+  return typeof stored === 'object' && stored !== null && 'value' in stored
 }
 
 export class RemoteOpsCacheStorage implements CacheStorage {
@@ -60,7 +75,8 @@ export class RemoteOpsCacheStorage implements CacheStorage {
 
   private parse(key: string, hit: NonNullable<RemoteRead['hit']>): CacheStorageEntry | null {
     try {
-      return toEntry(JSON.parse(hit.value) as unknown, hit.tags)
+      const stored: unknown = JSON.parse(hit.value)
+      return isStoredValue(stored) ? toEntry(stored.value, hit.tags, stored.life) : null
     } catch (err) {
       console.error(`[rari] ${this.ops.read} value parse failed for key="${key}":`, err)
       return null
@@ -86,8 +102,10 @@ export class RemoteOpsCacheStorage implements CacheStorage {
     if (computedSince === undefined || computedSince === '') return
 
     const tags = options.tags ?? []
+    const life = options.life ? `"life":${JSON.stringify(options.life)},` : ''
+    const stored = `{${life}"value":${serialized}}`
     try {
-      await getDenoCoreOp(this.ops.write)?.(key, serialized, options.ttlMs, tags, computedSince)
+      await getDenoCoreOp(this.ops.write)?.(key, stored, options.ttlMs, tags, computedSince)
       registerUseCacheEntryTags(key, tags)
     } catch (err) {
       console.error(`[rari] ${this.ops.write} write failed for key="${key}":`, err)

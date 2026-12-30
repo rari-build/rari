@@ -18,7 +18,9 @@ pub mod transpile;
 use factory::{JsRuntimePool, PooledRuntime};
 
 use crate::server::{
-    document::metadata, middleware::request_context::RequestContext, routing::types::ParamValue,
+    document::metadata,
+    middleware::request_context::{PageLife, RequestContext},
+    routing::types::ParamValue,
 };
 
 pub const DEFAULT_JS_POOL_SIZE: usize = 1;
@@ -30,6 +32,7 @@ pub struct CollectedMetadata {
     pub cacheable: bool,
     pub is_dynamic: bool,
     pub cache_tags: Vec<String>,
+    pub page_life: Option<PageLife>,
 }
 
 pub fn merge_metadata_list(items: &[Value]) -> Value {
@@ -69,6 +72,7 @@ fn parse_collected_metadata(collected: &Value) -> Result<CollectedMetadata, Rari
         metadata: merge_metadata_list(metadata_array),
         cacheable: flag("cacheable"),
         is_dynamic: flag("dynamic"),
+        page_life: PageLife::from_json(collected.get("pageLife")),
         cache_tags: collected
             .get("cacheTags")
             .and_then(Value::as_array)
@@ -262,6 +266,7 @@ impl JsExecutionRuntime {
             )
             .await?;
         let collected = parse_collected_metadata(&collected)?;
+        request_context.record_page_life(collected.page_life);
         request_context.record_metadata(collected.is_dynamic, collected.cache_tags.clone());
         Ok(collected)
     }

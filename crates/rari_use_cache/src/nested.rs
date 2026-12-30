@@ -4,8 +4,8 @@ use rari_ast::oxc::{
     ast::{
         AstKind,
         ast::{
-            ArrowFunctionBody, ArrowFunctionExpression, ClassBody, Expression, Function,
-            FunctionBody, IdentifierReference, Program, Super, ThisExpression,
+            ArrowFunctionBody, ArrowFunctionExpression, ClassBody, Directive, Expression, Function,
+            FunctionBody, IdentifierReference, Program, Statement, Super, ThisExpression,
         },
     },
     ast_visit::{Visit, walk},
@@ -13,7 +13,7 @@ use rari_ast::oxc::{
     span::{GetSpan, Span},
     syntax::scope::ScopeFlags,
 };
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
     directive, hoist, id,
@@ -282,8 +282,72 @@ fn is_file_level_export(semantic: &Semantic<'_>, node: &AstNode<'_>) -> bool {
     }
 }
 
+fn line_of(source: &str, span: Span) -> usize {
+    source[..span.start as usize].matches('\n').count() + 1
+}
+
+fn check_directive(
+    source: &str,
+    directives: &[Directive<'_>],
+    statements: &[Statement<'_>],
+) -> Result<(), TransformError> {
+    let Some((span, value)) = directive::unknown_cache_directive(directives, statements) else {
+        return Ok(());
+    };
+    let line = line_of(source, span);
+    Err(TransformError::Unsupported(format!(
+        "'{value}' on line {line} isn't a known cache directive. Use 'use cache', 'use cache: remote' or 'use cache: private'."
+    )))
+}
+
+fn directive_text(kind: &str) -> String {
+    if kind == "default" { "'use cache'".to_string() } else { format!("'use cache: {kind}'") }
+}
+
+fn enclosing_cache_kind<'k>(
+    semantic: &Semantic<'_>,
+    node: &AstNode<'_>,
+    kinds: &'k FxHashMap<NodeId, String>,
+) -> Option<&'k str> {
+    let nodes = semantic.nodes();
+    let mut id = node.id();
+    loop {
+        let parent = nodes.parent_id(id);
+        if parent == id {
+            return None;
+        }
+        if let Some(kind) = kinds.get(&parent) {
+            return Some(kind);
+        }
+        id = parent;
+    }
+}
+
+fn check_nesting(
+    source: &str,
+    function: FunctionNode<'_>,
+    name: &str,
+    kind: &str,
+    outer: &str,
+) -> Result<(), TransformError> {
+    let why = match (outer, kind) {
+        ("private", "remote") => "a visitor's data could end up in a cache that everyone shares",
+        ("private", _) | (_, "default" | "remote") => return Ok(()),
+        _ => "every visitor would share its result",
+    };
+    let (inner, outer) = (directive_text(kind), directive_text(outer));
+    Err(unsupported(
+        source,
+        function,
+        name,
+        &format!(
+            "uses {inner} inside a function with {outer}, but {why}. Move it out of that function."
+        ),
+    ))
+}
+
 fn unsupported(source: &str, function: FunctionNode<'_>, name: &str, why: &str) -> TransformError {
-    let line = source[..function.span().start as usize].matches('\n').count() + 1;
+    let line = line_of(source, function.span());
     TransformError::Unsupported(format!("`{name}` on line {line} {why}"))
 }
 
@@ -375,16 +439,21 @@ pub fn wrap_nested_functions(
     program: &Program<'_>,
     top_level: &FxHashSet<Span>,
 ) -> Result<Vec<Edit>, TransformError> {
+    check_directive(source, &program.directives, &program.body)?;
     let file_kind = directive::extract_file_level_cache_kind(&program.directives, &program.body);
     let semantic = SemanticBuilder::new().with_build_nodes(true).build(program).semantic;
     let mut edits = Vec::new();
     let mut index = 0usize;
+    let mut kinds: FxHashMap<NodeId, String> = FxHashMap::default();
 
     for node in semantic.nodes().iter() {
         let Some(function) = FunctionNode::from_kind(node.kind()) else { continue };
         let body = function.body();
         if body.is_none() && matches!(function, FunctionNode::Function(_)) {
             continue;
+        }
+        if let Some(body) = body {
+            check_directive(source, &body.directives, &body.statements)?;
         }
         let own_kind = body
             .filter(|body| directive::has_use_cache_directive(&body.directives, &body.statements))
@@ -405,6 +474,10 @@ pub fn wrap_nested_functions(
 
         let name = display_name(source, &semantic, node, function);
         check_cacheable(source, function, &name)?;
+        if let Some(outer) = enclosing_cache_kind(&semantic, node, &kinds) {
+            check_nesting(source, function, &name, &kind, outer)?;
+        }
+        kinds.insert(node.id(), kind.clone());
         if top_level.contains(&function.span()) {
             continue;
         }

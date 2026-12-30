@@ -284,6 +284,7 @@
       flight_binary: sentBinary ? true : undefined,
       is_dynamic: isDynamic,
       page_cache_tags: pageCacheTags,
+      page_life: rari?.pageLife?.(),
       boundaries,
       pending_promises: pendingPromises,
       has_suspense: boundaries.length > 0 || pendingPromises.length > 0,

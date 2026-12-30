@@ -90,7 +90,7 @@ describe('request data inside cached functions', () => {
   it('rejects request data in a private cache that a shared one calls', async () => {
     const outer = async () => call('private', 'nested-inner', readCookie)
     const result = asVisitor('alice', async () => call('default', 'nested-outer', outer))
-    await expect(result).rejects.toThrow("cookies() can't be used inside")
+    await expect(result).rejects.toThrow("'use cache: private' can't be used inside 'use cache'")
   })
 
   for (const [api, read] of [
