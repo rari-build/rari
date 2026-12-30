@@ -159,5 +159,12 @@ windows-sys = { workspace = true, features = [
   "Win32_UI_Input_KeyboardAndMouse",
 ] }
 
+[dev-dependencies]
+divan = { workspace = true }
+
+[[bench]]
+name = "requests"
+harness = false
+
 [lints]
 workspace = true
