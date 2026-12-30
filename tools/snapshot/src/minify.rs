@@ -44,8 +44,7 @@ fn copyright_notices(source: &str, comments: &[Comment]) -> String {
 }
 
 fn is_same_block(source: &str, a: &Comment, b: &Comment) -> bool {
-    let between = &source[a.span.end as usize..b.span.start as usize];
-    a.is_line() && b.is_line() && between.trim().is_empty() && between.matches('\n').count() == 1
+    source[a.span.end as usize..b.span.start as usize].trim().is_empty()
 }
 
 #[cfg(test)]
@@ -65,14 +64,36 @@ mod tests {
 
     #[test]
     fn keeps_the_whole_copyright_block() {
-        let source =
-            "// Copyright Joyent, Inc.\n// Permission is granted.\n\n// note\nlet a = 1;\n";
+        let source = "// Copyright Joyent, Inc.\n// Permission is granted.\n\nlet a = 1;\n// note\nlet b = 2;\n";
 
         let output = minify(source);
 
         assert!(output.starts_with("// Copyright Joyent, Inc.\n// Permission is granted.\n"));
         assert!(!output.contains("note"));
         assert!(output.contains("let a=1"));
+    }
+
+    const SPLIT_NOTICE: &str = "// Copyright Mathias Bynens\n\n// Permission is hereby granted.\n\n/* THE SOFTWARE IS PROVIDED \"AS IS\". */\n\nlet a = 1;\n// note\nlet b = 2;\n";
+
+    fn assert_keeps_split_notice(output: &str) {
+        assert!(output.contains("Copyright Mathias Bynens"), "{output}");
+        assert!(output.contains("Permission is hereby granted."), "{output}");
+        assert!(output.contains("THE SOFTWARE IS PROVIDED"), "{output}");
+        assert!(!output.contains("note"), "{output}");
+    }
+
+    #[test]
+    fn keeps_notices_split_by_blank_lines() {
+        assert_keeps_split_notice(&minify(SPLIT_NOTICE));
+    }
+
+    #[test]
+    fn keeps_split_notices_through_transpiling() {
+        for specifier in ["ext:test/module.ts", "ext:test/module.js"] {
+            let transpiled = crate::maybe_transpile(specifier, SPLIT_NOTICE);
+
+            assert_keeps_split_notice(&minify(&transpiled));
+        }
     }
 
     #[test]
