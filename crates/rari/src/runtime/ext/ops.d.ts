@@ -10,6 +10,7 @@ declare namespace Deno {
       function op_get_csp_nonce(requestId: string): string
       function op_rari_put_binary(key: string, bytes: Uint8Array): void
       function op_rari_put_static_html(requestId: string, bytes: Uint8Array): void
+      function op_rari_is_request_active(requestId: string): boolean
       function op_rari_take_route_data(requestId: string): string | null
       function op_rari_take_action_body(requestId: string): Uint8Array<ArrayBuffer>
       function op_rari_take_action_call(requestId: string): string

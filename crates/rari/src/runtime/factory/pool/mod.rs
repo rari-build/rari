@@ -727,6 +727,44 @@ impl JsRuntimePool {
         Ok((PooledRuntime::new(idx, runtime, self.timeout_ms), guard))
     }
 
+    /// Like [`Self::pick_runtime_for_streaming`], but keeps one request on one isolate.
+    pub async fn pick_runtime_for_request(
+        &self,
+        ctx: &RequestContext,
+    ) -> Result<(PooledRuntime, StreamingSlotGuard), RariError> {
+        if let Some(picked) = self.pick_claimed_slot(ctx) {
+            return Ok(picked);
+        }
+        let picked = self.pick_runtime_for_streaming().await?;
+        if ctx.claim_runtime_slot(picked.0.idx()) == picked.0.idx() {
+            return Ok(picked);
+        }
+        Ok(self.pick_claimed_slot(ctx).unwrap_or(picked))
+    }
+
+    async fn pick_leased_runtime_for_request(
+        &self,
+        ctx: &RequestContext,
+    ) -> Result<PooledRuntime, RariError> {
+        if let Some((handle, _load)) = self.pick_claimed_slot(ctx) {
+            return Ok(handle);
+        }
+        let handle = self.pick_runtime().await?;
+        ctx.claim_runtime_slot(handle.idx());
+        Ok(handle)
+    }
+
+    fn pick_claimed_slot(
+        &self,
+        ctx: &RequestContext,
+    ) -> Option<(PooledRuntime, StreamingSlotGuard)> {
+        let idx = ctx.runtime_slot().filter(|&idx| self.is_healthy(idx))?;
+        let runtime = self.runtime_at(idx)?;
+        let load = self.stream_load.get(idx).cloned()?;
+        load.fetch_add(1, Ordering::AcqRel);
+        Some((PooledRuntime::new(idx, runtime, self.timeout_ms), StreamingSlotGuard { load }))
+    }
+
     pub async fn execute_script_in_request(
         &self,
         ctx: Arc<RequestContext>,
@@ -734,7 +772,7 @@ impl JsRuntimePool {
         script_code: String,
         stream: Option<RequestStream>,
     ) -> Result<Value, RariError> {
-        let (handle, _load) = self.pick_runtime_for_streaming().await?;
+        let (handle, _load) = self.pick_runtime_for_request(&ctx).await?;
         let idx = handle.idx();
         let runtime = Arc::clone(handle.runtime());
         let timeout = Duration::from_millis(self.timeout_ms);
@@ -802,7 +840,7 @@ impl JsRuntimePool {
         F: FnOnce(Arc<dyn JsRuntimeInterface>) -> Fut + Send + 'static,
         Fut: Future<Output = Result<T, RariError>> + Send + 'static,
     {
-        let handle = self.pick_runtime().await?;
+        let handle = self.pick_leased_runtime_for_request(&ctx).await?;
         let idx = handle.idx();
         let runtime = Arc::clone(handle.runtime());
         let pool = Arc::clone(self);

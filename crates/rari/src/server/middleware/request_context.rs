@@ -257,6 +257,8 @@ pub enum Revalidation {
 
 pub struct RequestContext {
     render_cache_info: Mutex<Option<RenderCacheInfo>>,
+    metadata_cache_info: Mutex<Option<RenderCacheInfo>>,
+    runtime_slot: OnceLock<usize>,
     route_data: Mutex<Option<String>>,
     action_body: Mutex<Option<Vec<u8>>>,
     action_call: Mutex<Option<String>>,
@@ -280,6 +282,8 @@ impl RequestContext {
     pub fn new(route_path: String) -> Self {
         Self {
             render_cache_info: Mutex::new(None),
+            metadata_cache_info: Mutex::new(None),
+            runtime_slot: OnceLock::new(),
             route_data: Mutex::new(None),
             action_body: Mutex::new(None),
             action_call: Mutex::new(None),
@@ -333,7 +337,29 @@ impl RequestContext {
     }
 
     pub fn record_render(&self, is_dynamic: bool, cache_tags: Vec<String>) {
-        *self.render_cache_info.lock() = Some(RenderCacheInfo { is_dynamic, cache_tags });
+        let metadata = self.metadata_cache_info.lock().clone();
+        let info = match metadata {
+            Some(metadata) => RenderCacheInfo {
+                is_dynamic: is_dynamic || metadata.is_dynamic,
+                cache_tags: Self::merge_and_sort_tags(cache_tags, metadata.cache_tags),
+            },
+            None => RenderCacheInfo { is_dynamic, cache_tags },
+        };
+        *self.render_cache_info.lock() = Some(info);
+    }
+
+    /// What `generateMetadata` read. The page it belongs to can only be cached if both allow it.
+    pub fn record_metadata(&self, is_dynamic: bool, cache_tags: Vec<String>) {
+        *self.metadata_cache_info.lock() = Some(RenderCacheInfo { is_dynamic, cache_tags });
+    }
+
+    /// The JS runtime this request runs on, so its metadata and render share request state.
+    pub fn runtime_slot(&self) -> Option<usize> {
+        self.runtime_slot.get().copied()
+    }
+
+    pub fn claim_runtime_slot(&self, idx: usize) -> usize {
+        *self.runtime_slot.get_or_init(|| idx)
     }
 
     pub fn set_route_data(&self, data: String) {

@@ -268,7 +268,8 @@ pub async fn handle_app_route(
             let use_streaming = should_use_streaming(&route_match, &state.config);
 
             if use_streaming {
-                context.metadata = collect_page_metadata(&state, &route_match, &context).await;
+                context.metadata =
+                    collect_page_metadata(&state, &route_match, &context, &request_context).await;
 
                 return render_rsc_navigation_streaming(
                     Arc::new(state),
@@ -313,7 +314,8 @@ pub async fn handle_app_route(
                     .expect("Valid cached RSC response"));
             }
 
-            context.metadata = collect_page_metadata(&state, &route_match, &context).await;
+            context.metadata =
+                collect_page_metadata(&state, &route_match, &context, &request_context).await;
 
             let flight_result = layout_renderer
                 .render_route(&route_match, &context, Some(Arc::clone(&request_context)))
@@ -326,7 +328,8 @@ pub async fn handle_app_route(
                         && mark_route_not_found_if_signaled(&e, &mut route_match, app_router)
                     {
                         context.metadata =
-                            collect_page_metadata(&state, &route_match, &context).await;
+                            collect_page_metadata(&state, &route_match, &context, &request_context)
+                                .await;
                         match layout_renderer
                             .render_route(
                                 &route_match,
@@ -516,9 +519,15 @@ pub async fn handle_app_route(
                 let state_meta = state.clone();
                 let route_match_meta = route_match.clone();
                 let context_meta = context.clone();
+                let request_context_meta = Arc::clone(&request_context);
                 tokio::spawn(async move {
-                    let metadata =
-                        collect_page_metadata(&state_meta, &route_match_meta, &context_meta).await;
+                    let metadata = collect_page_metadata(
+                        &state_meta,
+                        &route_match_meta,
+                        &context_meta,
+                        &request_context_meta,
+                    )
+                    .await;
                     let _ = metadata_tx.send(metadata);
                 });
 
@@ -661,7 +670,8 @@ pub async fn handle_app_route(
                 return Ok(response);
             }
 
-            let metadata = collect_page_metadata(&state, &route_match, &context).await;
+            let metadata =
+                collect_page_metadata(&state, &route_match, &context, &request_context).await;
             context.metadata = metadata;
 
             let render_result = match layout_renderer
@@ -680,7 +690,8 @@ pub async fn handle_app_route(
                         && mark_route_not_found_if_signaled(&e, &mut route_match, app_router)
                     {
                         context.metadata =
-                            collect_page_metadata(&state, &route_match, &context).await;
+                            collect_page_metadata(&state, &route_match, &context, &request_context)
+                                .await;
                         match layout_renderer
                             .render_route_with_streaming(
                                 &route_match,

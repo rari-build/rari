@@ -27,7 +27,7 @@ use crate::{
         JsExecutionRuntime,
         factory::{JsRuntimeInterface, PooledRuntime, RequestStream, StreamingSlotGuard},
         ops::{self as runtime_ops},
-        shared_use_cache,
+        shared_use_cache, with_render_cache,
     },
     server::{
         cache::{
@@ -192,8 +192,12 @@ impl ComposedRoute {
         &self,
         runtime: &Arc<dyn JsRuntimeInterface>,
         script_name: String,
+        request_context: Option<&RequestContext>,
     ) -> Result<Value, RariError> {
-        let body = format!("((__rariRoute) => ({}))(__rariArgs)", self.body);
+        let body = with_render_cache(
+            request_context,
+            &format!("((__rariRoute) => ({}))(__rariArgs)", self.body),
+        );
         runtime.execute_script_with_args(script_name, &body, self.data.clone()).await
     }
 
@@ -404,7 +408,11 @@ async fn queue_streaming_script(
     RariError,
 > {
     let err_sender = chunk_sender.clone();
-    let (handle, stream_lease) = match runtime.pick_runtime_for_streaming().await {
+    let picked = match request_context.as_deref() {
+        Some(ctx) => runtime.pick_runtime_for_request(ctx).await,
+        None => runtime.pick_runtime_for_streaming().await,
+    };
+    let (handle, stream_lease) = match picked {
         Ok(picked) => picked,
         Err(e) => {
             let _ = err_sender.send(Err(e.clone())).await;
@@ -502,7 +510,11 @@ async fn compose_then_queue_streaming_script(
     RariError,
 > {
     let err_sender = chunk_sender.clone();
-    let (handle, stream_lease) = match runtime.pick_runtime_for_streaming().await {
+    let picked = match request_context.as_deref() {
+        Some(ctx) => runtime.pick_runtime_for_request(ctx).await,
+        None => runtime.pick_runtime_for_streaming().await,
+    };
+    let (handle, stream_lease) = match picked {
         Ok(picked) => picked,
         Err(e) => {
             let _ = err_sender.send(Err(e.clone())).await;
@@ -751,16 +763,17 @@ impl LayoutRenderer {
 
         let recorder = request_context.clone();
         let result = if let Some(ctx) = request_context {
+            let render_ctx = Arc::clone(&ctx);
             runtime
                 .with_request_context(ctx, move |rt| async move {
-                    Self::run_composition_on(rt, composed).await
+                    Self::run_composition_on(rt, composed, Some(&render_ctx)).await
                 })
                 .await
         } else {
             match runtime.pick_runtime().await {
                 Ok(handle) => {
                     let rt = Arc::clone(handle.runtime());
-                    Self::run_composition_on(rt, composed).await
+                    Self::run_composition_on(rt, composed, None).await
                 }
                 Err(e) => Err(e),
             }
@@ -814,8 +827,8 @@ impl LayoutRenderer {
         let runtime = { self.rsc_runtime().await? };
 
         runtime
-            .with_request_context(request_context, move |rt| async move {
-                Self::run_action_refresh_scripts(&rt, search_json, composed).await
+            .with_request_context(Arc::clone(&request_context), move |rt| async move {
+                Self::run_action_refresh_scripts(&rt, search_json, composed, &request_context).await
             })
             .await
     }
@@ -825,6 +838,7 @@ impl LayoutRenderer {
         runtime: &Arc<dyn JsRuntimeInterface>,
         route_match: &AppRouteMatch,
         context: &LayoutRenderContext,
+        request_context: &RequestContext,
         action_refresh_search: String,
     ) -> Result<(), RariError> {
         let loading_enabled = Config::get().map(|config| config.loading.enabled).unwrap_or(true);
@@ -853,7 +867,9 @@ impl LayoutRenderer {
             .map_err(|e| RariError::serialization(e.to_string()))?;
 
         Self::set_action_refresh_search(runtime, search_json).await?;
-        composed.execute_on(runtime, "action_refresh_compose".to_string()).await?;
+        composed
+            .execute_on(runtime, "action_refresh_compose".to_string(), Some(request_context))
+            .await?;
         Ok(())
     }
 
@@ -875,9 +891,12 @@ impl LayoutRenderer {
         runtime: &Arc<dyn JsRuntimeInterface>,
         search_json: String,
         composed: ComposedRoute,
+        request_context: &RequestContext,
     ) -> Result<(), RariError> {
         Self::set_action_refresh_search(runtime, search_json).await?;
-        composed.execute_on(runtime, "action_refresh_compose".to_string()).await?;
+        composed
+            .execute_on(runtime, "action_refresh_compose".to_string(), Some(request_context))
+            .await?;
         Ok(())
     }
 
@@ -1516,6 +1535,7 @@ impl LayoutRenderer {
                         }
                     }
                     Some(ctx) => {
+                        let script = with_render_cache(Some(&ctx), &script);
                         runtime
                             .with_request_context(
                                 ctx,
@@ -1527,6 +1547,7 @@ impl LayoutRenderer {
                     }
                     None => {
                         let handle = runtime.pick_runtime().await?;
+                        let script = with_render_cache(None, &script);
                         handle.runtime().execute_script(script_name, script).await?
                     }
                 };
@@ -1534,9 +1555,13 @@ impl LayoutRenderer {
                 finish_static(result).await?
             };
 
-            let (html, is_dynamic_render, page_cache_tags) = html;
+            let (html, mut is_dynamic_render, mut page_cache_tags) = html;
             if let Some(ctx) = request_context.as_deref() {
                 ctx.record_render(is_dynamic_render, page_cache_tags.clone());
+                if let Some(info) = ctx.render_cache_info() {
+                    is_dynamic_render = info.is_dynamic;
+                    page_cache_tags = info.cache_tags;
+                }
             }
 
             if layout_cache_enabled && route_match.not_found.is_none() && !is_dynamic_render {
@@ -1570,8 +1595,10 @@ impl LayoutRenderer {
     async fn run_composition_on(
         rt: Arc<dyn JsRuntimeInterface>,
         composed: ComposedRoute,
+        request_context: Option<&RequestContext>,
     ) -> Result<Value, RariError> {
-        let promise_result = composed.execute_on(&rt, "compose_and_render".to_string()).await?;
+        let promise_result =
+            composed.execute_on(&rt, "compose_and_render".to_string(), request_context).await?;
 
         if promise_result.get("notFound").and_then(Value::as_bool).unwrap_or(false) {
             return Err(RariError::not_found("RARI_NOT_FOUND"));
@@ -1883,7 +1910,7 @@ mod tests {
         let result = runtime
             .with_request_context(
                 Arc::new(RequestContext::new("/about".to_string())),
-                move |rt| async move { composed.execute_on(&rt, "compose".to_string()).await },
+                move |rt| async move { composed.execute_on(&rt, "compose".to_string(), None).await },
             )
             .await
             .expect("composition should run");

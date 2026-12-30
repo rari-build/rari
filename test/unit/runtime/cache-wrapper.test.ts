@@ -384,6 +384,9 @@ describe('$$cache__', () => {
     it('warn once, by name, when they stop a function from being cached', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const fn = await callNested('local-warning', { user: 'ada', client: new Client() })
+      await new Promise(resolve => {
+        setTimeout(resolve, 20)
+      })
       const messages = warn.mock.calls.map(([message]) => String(message))
       warn.mockRestore()
 
@@ -392,6 +395,46 @@ describe('$$cache__', () => {
       expect(messages[0]).toContain('`load`')
       expect(messages[0]).toContain('`client`')
       expect(messages[0]).not.toContain('`user`')
+    })
+  })
+
+  describe('uncacheable arguments', () => {
+    class Client {}
+
+    async function warningsFor(id: string, args: readonly unknown[]) {
+      async function loadUser(..._args: readonly unknown[]) {
+        return Promise.resolve('result')
+      }
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      await callCache('default', id, args.length, loadUser, [...args])
+      await callCache('default', id, args.length, loadUser, [...args])
+      await new Promise(resolve => {
+        setTimeout(resolve, 20)
+      })
+      const messages = warn.mock.calls.map(([message]) => String(message))
+      warn.mockRestore()
+      return messages
+    }
+
+    it('warn once and name the argument', async () => {
+      const messages = await warningsFor('argument-warning', ['ada', new Client()])
+
+      expect(messages).toHaveLength(1)
+      expect(messages[0]).toContain('`loadUser`')
+      expect(messages[0]).toContain('uses argument 2,')
+    })
+
+    it('name the prop that holds JSX', async () => {
+      const children = { $$typeof: Symbol.for('react.transitional.element'), type: 'p', props: {} }
+      const messages = await warningsFor('children-warning', [{ title: 'Hi', children }, undefined])
+
+      expect(messages).toHaveLength(1)
+      expect(messages[0]).toContain('uses `children` in argument 1,')
+      expect(messages[0]).not.toContain('`title`')
+    })
+
+    it('stay quiet for values that can be cached', async () => {
+      expect(await warningsFor('quiet', [{ id: 1, tags: ['a'] }, undefined])).toEqual([])
     })
   })
 })

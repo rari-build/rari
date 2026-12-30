@@ -81,6 +81,7 @@ async fn collect_metadata_from_runtime(
     state: &ServerState,
     route_match: &AppRouteMatch,
     context: &LayoutRenderContext,
+    request_context: &Arc<RequestContext>,
     page_source_path: &str,
     cache_key: Option<String>,
 ) -> Option<Result<serde_json::Value, RariError>> {
@@ -113,7 +114,8 @@ async fn collect_metadata_from_runtime(
     let runtime = Arc::clone(state.pipelines.runtime());
 
     let collected = runtime
-        .collect_route_metadata(
+        .collect_request_metadata(
+            Arc::clone(request_context),
             layout_paths,
             path_to_file_url(&page_file_path),
             context.params.clone(),
@@ -135,6 +137,7 @@ pub async fn collect_page_metadata(
     state: &ServerState,
     route_match: &AppRouteMatch,
     context: &LayoutRenderContext,
+    request_context: &Arc<RequestContext>,
 ) -> Option<PageMetadata> {
     let page_source_path = route_match
         .not_found
@@ -153,8 +156,15 @@ pub async fn collect_page_metadata(
     let metadata_result = match cache_key.as_deref().and_then(route_exports::cached_metadata) {
         Some(metadata) => Ok(metadata),
         None => {
-            collect_metadata_from_runtime(state, route_match, context, page_source_path, cache_key)
-                .await?
+            collect_metadata_from_runtime(
+                state,
+                route_match,
+                context,
+                request_context,
+                page_source_path,
+                cache_key,
+            )
+            .await?
         }
     };
 
@@ -308,7 +318,8 @@ pub async fn render_with_fallback(
             tracing::error!("Streaming render failed, falling back to synchronous: {}", e);
             let mut context = context;
             if context.metadata.is_none() {
-                context.metadata = collect_page_metadata(&state, &route_match, &context).await;
+                context.metadata =
+                    collect_page_metadata(&state, &route_match, &context, &request_context).await;
             }
             render_synchronous(state, route_match, context, accept_encoding, request_context).await
         }
@@ -342,7 +353,8 @@ pub async fn render_rsc_navigation_streaming(
             if let Some(app_router) = state.app_router.as_ref()
                 && mark_route_not_found_if_signaled(&e, &mut route_match, app_router)
             {
-                context.metadata = collect_page_metadata(&state, &route_match, &context).await;
+                context.metadata =
+                    collect_page_metadata(&state, &route_match, &context, &request_context).await;
                 match layout_renderer
                     .render_route_with_streaming(
                         &route_match,
@@ -734,7 +746,8 @@ pub async fn render_synchronous(
             if let Some(app_router) = state.app_router.as_ref()
                 && mark_route_not_found_if_signaled(&e, &mut route_match, app_router)
             {
-                context.metadata = collect_page_metadata(&state, &route_match, &context).await;
+                context.metadata =
+                    collect_page_metadata(&state, &route_match, &context, &request_context).await;
                 match layout_renderer
                     .render_route_with_streaming(
                         &route_match,
@@ -877,7 +890,8 @@ pub async fn render_streaming_with_layout(
 
             let mut context = context;
             if context.metadata.is_none() {
-                context.metadata = collect_page_metadata(&state, &route_match, &context).await;
+                context.metadata =
+                    collect_page_metadata(&state, &route_match, &context, &request_context).await;
             }
 
             return render_synchronous(

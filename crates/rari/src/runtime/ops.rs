@@ -3,7 +3,7 @@ use std::{
     cmp::Ordering,
     collections::BTreeMap,
     rc::Rc,
-    sync::{Arc, LazyLock, Mutex, OnceLock},
+    sync::{Arc, LazyLock, Mutex, OnceLock, Weak},
     time::{Duration, Instant},
 };
 
@@ -90,15 +90,37 @@ impl StreamOpState {
 #[non_exhaustive]
 pub struct RequestContextStore {
     pub by_id: FxHashMap<String, Arc<RequestContext>>,
+    users: FxHashMap<String, usize>,
+    active: FxHashMap<String, Weak<RequestContext>>,
 }
 
 impl RequestContextStore {
+    /// Metadata and rendering can overlap for one request, so every `insert` needs its own
+    /// `remove` before the context goes away.
     pub fn insert(&mut self, ctx: Arc<RequestContext>) {
+        self.track(&ctx);
+        *self.users.entry(ctx.request_id().to_string()).or_default() += 1;
         self.by_id.insert(ctx.request_id().to_string(), ctx);
     }
 
     pub fn remove(&mut self, request_id: &str) -> Option<Arc<RequestContext>> {
+        if let Some(users) = self.users.get_mut(request_id)
+            && *users > 1
+        {
+            *users -= 1;
+            return None;
+        }
+        self.users.remove(request_id);
         self.by_id.remove(request_id)
+    }
+
+    pub fn track(&mut self, ctx: &Arc<RequestContext>) {
+        self.active.retain(|_, request| request.strong_count() > 0);
+        self.active.insert(ctx.request_id().to_string(), Arc::downgrade(ctx));
+    }
+
+    pub fn is_active(&self, request_id: &str) -> bool {
+        self.active.get(request_id).is_some_and(|request| request.strong_count() > 0)
     }
 
     pub fn get(&self, request_id: &str) -> Option<Arc<RequestContext>> {
@@ -183,6 +205,11 @@ pub fn op_rari_record_revalidation(
 
 pub fn static_html_slot_key(request_id: &str) -> String {
     format!("static-html:{request_id}")
+}
+
+#[op2(fast)]
+pub fn op_rari_is_request_active(state: &OpState, #[string] request_id: &str) -> bool {
+    state.try_borrow::<RequestContextStore>().is_some_and(|store| store.is_active(request_id))
 }
 
 #[op2]
@@ -389,6 +416,7 @@ pub fn get_streaming_ops() -> Vec<OpDecl> {
         op_rari_put_binary(),
         op_rari_put_static_html(),
         op_rari_take_route_data(),
+        op_rari_is_request_active(),
         op_rari_take_action_body(),
         op_rari_take_action_call(),
         op_rari_record_revalidation(),
@@ -887,5 +915,42 @@ mod tests {
         assert!(stream_state.get_sender(stream_id).is_some());
         assert!(stream_state.take_sender(stream_id).is_some());
         assert!(stream_state.get_sender(stream_id).is_none());
+    }
+}
+
+#[cfg(test)]
+mod request_context_store_tests {
+    use std::sync::Arc;
+
+    use super::RequestContextStore;
+    use crate::server::middleware::request_context::RequestContext;
+
+    #[test]
+    fn a_request_stays_available_until_its_last_user_is_done() {
+        let ctx = Arc::new(RequestContext::new("/".to_string()));
+        let id = ctx.request_id().to_string();
+        let mut store = RequestContextStore::default();
+
+        store.insert(Arc::clone(&ctx));
+        store.insert(Arc::clone(&ctx));
+        assert!(store.remove(&id).is_none());
+        assert!(store.get(&id).is_some());
+        assert!(store.remove(&id).is_some());
+        assert!(store.get(&id).is_none());
+        assert!(store.remove(&id).is_none());
+    }
+
+    #[test]
+    fn a_request_is_active_until_it_is_dropped() {
+        let ctx = Arc::new(RequestContext::new("/".to_string()));
+        let id = ctx.request_id().to_string();
+        let mut store = RequestContextStore::default();
+
+        store.track(&ctx);
+        assert!(store.is_active(&id));
+        drop(ctx);
+        assert!(!store.is_active(&id));
+        store.track(&Arc::new(RequestContext::new("/".to_string())));
+        assert!(!store.active.contains_key(&id));
     }
 }
