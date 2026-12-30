@@ -206,6 +206,20 @@ mod tests {
     }
 
     #[test]
+    fn a_query_cannot_imitate_another_part_of_the_key() {
+        let key = |name: &str, value: &str, mode, origin| {
+            let query = FxHashMap::from_iter([(name.to_string(), value.to_string())]);
+            response_cache_key("/", Some(&query), mode, None, origin)
+        };
+
+        let shop = key("a", "x", None, Some("https://shop.example"));
+        assert_ne!(key("a", "x#origin:https://shop.example", None, None), shop);
+        assert_ne!(key("a", "x%23origin:https://shop.example", None, None), shop);
+        assert_ne!(key("a", "x#:rsc", None, None), key("a", "x", Some("rsc"), None));
+        assert_ne!(key("a", "1&b=2", None, None), key("a=1&b", "2", None, None));
+    }
+
+    #[test]
     fn a_repeated_host_header_is_keyed_by_the_value_the_page_uses() {
         let config = Config::new(Mode::Production);
         let mut headers = HeaderMap::new();

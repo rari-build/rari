@@ -1,14 +1,20 @@
 use std::{
-    env,
+    error::Error,
+    io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    sync::Arc,
+    time::Duration,
 };
 
-use reqwest::dns::{Addrs, Name, Resolve, Resolving};
+use http::Uri;
+use hyper_util::client::proxy::matcher::Matcher;
+use reqwest::{
+    Client, ClientBuilder, Response,
+    dns::{Addrs, Name, Resolve, Resolving},
+    redirect::Policy,
+};
 use tokio::net::lookup_host;
 use url::Url;
-
-const PROXY_VARIABLES: [&str; 6] =
-    ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"];
 
 pub fn is_private_address(ip: IpAddr) -> bool {
     match ip {
@@ -60,49 +66,83 @@ fn is_private_v6(ip: Ipv6Addr) -> bool {
 
 /// Checks the addresses the connection will actually use, so a name can't pass
 /// a check and then resolve to something else.
-pub struct PublicResolver {
-    proxy_hosts: Vec<String>,
-}
-
-impl PublicResolver {
-    pub fn from_env() -> Self {
-        Self {
-            proxy_hosts: PROXY_VARIABLES
-                .iter()
-                .filter_map(|name| env::var(name).ok())
-                .filter_map(|value| proxy_host(&value))
-                .collect(),
-        }
-    }
-}
-
-fn proxy_host(value: &str) -> Option<String> {
-    let url = if value.contains("://") {
-        Url::parse(value)
-    } else {
-        Url::parse(&format!("http://{value}"))
-    };
-    url.ok()?.host_str().map(str::to_string)
-}
+struct PublicResolver;
 
 impl Resolve for PublicResolver {
     fn resolve(&self, name: Name) -> Resolving {
-        let host = name.as_str().to_string();
-        let is_proxy = self.proxy_hosts.iter().any(|proxy| proxy.eq_ignore_ascii_case(&host));
-
         Box::pin(async move {
-            let addresses: Vec<SocketAddr> = lookup_host((host.as_str(), 0)).await?.collect();
-            if !is_proxy && addresses.iter().any(|address| is_private_address(address.ip())) {
-                return Err(format!("'{host}' resolves to a private or reserved address").into());
-            }
+            let addresses = lookup_public(name.as_str()).await??;
             Ok(Box::new(addresses.into_iter()) as Addrs)
         })
+    }
+}
+
+async fn lookup_public(host: &str) -> io::Result<Result<Vec<SocketAddr>, PrivateAddress>> {
+    let addresses: Vec<SocketAddr> = lookup_host((host, 0)).await?.collect();
+    if addresses.iter().any(|address| is_private_address(address.ip())) {
+        return Ok(Err(PrivateAddress(host.to_string())));
+    }
+    Ok(Ok(addresses))
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("'{0}' resolves to a private or reserved address")]
+struct PrivateAddress(String);
+
+/// Fetches remote images without reaching private addresses. A proxy looks up
+/// the image's host itself, so that host is checked here before asking it.
+pub struct RemoteImageClient {
+    direct: Client,
+    proxied: Client,
+    proxies: Matcher,
+}
+
+impl RemoteImageClient {
+    pub fn from_env() -> reqwest::Result<Self> {
+        Self::with_proxies(Matcher::from_system(), Self::builder())
+    }
+
+    fn with_proxies(proxies: Matcher, proxied: ClientBuilder) -> reqwest::Result<Self> {
+        Ok(Self {
+            direct: Self::builder().no_proxy().dns_resolver(Arc::new(PublicResolver)).build()?,
+            proxied: proxied.build()?,
+            proxies,
+        })
+    }
+
+    fn builder() -> ClientBuilder {
+        Client::builder()
+            .redirect(Policy::none())
+            .timeout(Duration::from_secs(30))
+            .connect_timeout(Duration::from_secs(10))
+    }
+
+    pub async fn get(&self, url: Url) -> Result<Response, Box<dyn Error + Send + Sync>> {
+        let uri: Uri = url.as_str().parse()?;
+        if self.proxies.intercept(&uri).is_none() {
+            return Ok(self.direct.get(url).send().await?);
+        }
+
+        // A network that only allows a proxy may have no DNS, so a failed
+        // lookup leaves the decision to the proxy.
+        if let Some(host) = url.domain()
+            && let Ok(addresses) = lookup_public(host).await
+        {
+            addresses?;
+        }
+        Ok(self.proxied.get(url).send().await?)
     }
 }
 
 #[cfg(test)]
 #[expect(clippy::expect_used)]
 mod tests {
+    use reqwest::Proxy;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
     use super::*;
 
     #[test]
@@ -150,21 +190,60 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn only_a_configured_proxy_may_be_private() {
-        let resolve = |proxy_hosts: Vec<String>| async move {
-            let name = "localhost".parse::<Name>().expect("name");
-            PublicResolver { proxy_hosts }.resolve(name).await.is_ok()
-        };
-
-        assert!(!resolve(Vec::new()).await);
-        assert!(resolve(vec!["localhost".to_string()]).await);
+    async fn image_server() -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let address = listener.local_addr().expect("address");
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let _ = stream.read(&mut [0; 1024]).await;
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\nimage",
+                    )
+                    .await;
+            }
+        });
+        address
     }
 
-    #[test]
-    fn proxy_hosts_are_read_with_or_without_a_scheme() {
-        assert_eq!(proxy_host("http://user:pass@proxy.corp:3128").as_deref(), Some("proxy.corp"));
-        assert_eq!(proxy_host("proxy.corp:3128").as_deref(), Some("proxy.corp"));
-        assert_eq!(proxy_host(""), None);
+    fn client_behind(proxy: &str, no_proxy: &str) -> RemoteImageClient {
+        let matcher =
+            Matcher::builder().http(proxy.to_string()).no(no_proxy.to_string()).build_lossy();
+        let proxied =
+            RemoteImageClient::builder().proxy(Proxy::http(proxy).expect("proxy address"));
+        RemoteImageClient::with_proxies(matcher, proxied).expect("client")
+    }
+
+    async fn is_fetched(client: &RemoteImageClient, url: &str) -> bool {
+        client.get(url.parse().expect("url")).await.is_ok()
+    }
+
+    #[tokio::test]
+    async fn a_proxy_is_not_asked_for_a_private_address() {
+        let client = client_behind(&format!("http://{}", image_server().await), "");
+        assert!(!is_fetched(&client, "http://localhost/a.png").await);
+    }
+
+    #[tokio::test]
+    async fn a_proxy_on_a_private_address_still_serves_public_images() {
+        let port = image_server().await.port();
+        let client = client_behind(&format!("http://localhost:{port}"), "");
+        assert!(is_fetched(&client, "http://1.1.1.1/a.png").await);
+    }
+
+    #[tokio::test]
+    async fn a_name_only_the_proxy_can_look_up_is_left_to_it() {
+        let client = client_behind(&format!("http://{}", image_server().await), "");
+        assert!(is_fetched(&client, "http://cdn.invalid/a.png").await);
+    }
+
+    #[tokio::test]
+    async fn sharing_a_name_with_the_proxy_does_not_make_an_image_host_trusted() {
+        let port = image_server().await.port();
+        let proxy = format!("http://localhost:{port}");
+        let url = format!("http://localhost:{port}/a.png");
+
+        assert!(!is_fetched(&client_behind(&proxy, "localhost"), &url).await);
+        assert!(!is_fetched(&client_behind(&proxy, ""), &url).await);
     }
 }

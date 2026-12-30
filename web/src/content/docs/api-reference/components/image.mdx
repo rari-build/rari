@@ -63,7 +63,7 @@ Each pattern can include:
 - `pathname` - Optional: Path pattern (e.g., `'/images/**'`)
 - `search` - Optional: Query string pattern
 
-rari never downloads an image from a private or local address, such as `10.0.0.5` or `localhost`, even when a pattern allows the hostname.
+rari never downloads an image from a private or local address, such as `10.0.0.5` or `localhost`, even when a pattern allows the hostname. If your server uses an HTTP proxy, the proxy makes the connection, so block private addresses there too.
 
 ### Local Patterns
 
