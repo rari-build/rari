@@ -37,14 +37,18 @@ impl<'a> VisitMut<'a> for ImportDeclsToVarDecls<'a> {
 
                     let source_value = import_decl.source.value.to_str_lossy();
                     let with_clause = import_decl.with_clause.as_deref();
+                    // Comments belong to a node ID, so the replacement takes over the import's.
+                    let node_id = import_decl.node_id();
 
                     if import_decl.specifiers.as_ref().is_none_or(|s| s.is_empty()) {
                         let import_expr = self.create_await_import_expr(&source_value, with_clause);
-                        new_stmts.push(Statement::new_expression_statement(
+                        let stmt = Statement::new_expression_statement(
                             import_decl.span,
                             import_expr,
                             &self.ast,
-                        ));
+                        );
+                        stmt.set_node_id(node_id);
+                        new_stmts.push(stmt);
                         continue;
                     }
 
@@ -122,6 +126,7 @@ impl<'a> VisitMut<'a> for ImportDeclsToVarDecls<'a> {
                             false,
                             &self.ast,
                         ));
+                        var_decl.set_node_id(node_id);
                         new_stmts.push(var_decl);
                     }
                 }
