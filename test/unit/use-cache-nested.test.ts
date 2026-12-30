@@ -239,6 +239,49 @@ describe.skipIf(found == null)('values that change around a cached function', ()
     expect(await runForReal(source)).toEqual(['alice', 'bob'])
   })
 
+  it.each([
+    ['its type', "typeof reset === 'function'"],
+    ['the type of its method', "typeof tools.reset === 'function'"],
+    ['whether it exists', 'reset ? true : false'],
+    ['whether it is missing', '!reset === false'],
+    ['whether it is another one', 'reset !== null'],
+  ])(
+    'keeps results apart when they only check a function that sets the variable: %s',
+    async (_name, check) => {
+      const source = (declare: string) => `
+      let user
+      ${declare}
+      const tools = { reset: () => { user = null } }
+      async function load() { 'use cache'; return [user, ${check}] }
+      async function main() {
+        const pending = []
+        for (user of ['alice', 'bob']) pending.push(load())
+        return Promise.all(pending)
+      }
+    `
+      for (const declare of [
+        'let reset; reset = () => { user = null }',
+        'function reset() { user = null }',
+      ])
+        expect(await runForReal(source(declare))).toEqual([
+          ['alice', true],
+          ['bob', true],
+        ])
+    },
+  )
+
+  it('sees a variable that a function it passes on sets', async () => {
+    const source = `
+      let db
+      let connect
+      connect = async () => { db ??= 'connected' }
+      const retry = async fn => fn()
+      async function load() { 'use cache'; if (connect) await retry(connect); return db }
+      async function main() { return load() }
+    `
+    expect(await runForReal(source)).toBe('connected')
+  })
+
   it("accepts 'use strict' in a function that uses a changing variable", async () => {
     const source = `
       let user

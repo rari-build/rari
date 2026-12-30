@@ -10,6 +10,14 @@ use rustc_hash::FxHashSet;
 
 /// The outer variables that code reads or writes.
 pub fn outer_symbols(semantic: &Semantic<'_>, span: Span) -> Vec<SymbolId> {
+    outer_symbols_where(semantic, span, |_| true)
+}
+
+fn outer_symbols_where(
+    semantic: &Semantic<'_>,
+    span: Span,
+    is_included: impl Fn(NodeId) -> bool,
+) -> Vec<SymbolId> {
     let scoping = semantic.scoping();
     semantic
         .nodes()
@@ -17,7 +25,7 @@ pub fn outer_symbols(semantic: &Semantic<'_>, span: Span) -> Vec<SymbolId> {
         .filter_map(|node| match node.kind() {
             AstKind::IdentifierReference(ident) if span.contains_inclusive(ident.span) => {
                 let reference = scoping.get_reference(ident.reference_id.get()?);
-                reference.symbol_id().filter(|_| reference.is_value())
+                reference.symbol_id().filter(|_| reference.is_value() && is_included(node.id()))
             }
             _ => None,
         })
@@ -35,6 +43,28 @@ fn writes<'s>(
     symbol: SymbolId,
 ) -> impl Iterator<Item = &'s Reference> + 's {
     semantic.scoping().get_resolved_references(symbol).filter(|reference| reference.is_write())
+}
+
+/// Whether a reference only looks at a value, as `typeof load` does, so it can't run its code.
+fn is_only_checked(semantic: &Semantic<'_>, reference: NodeId) -> bool {
+    let nodes = semantic.nodes();
+    let mut value = nodes.kind(reference).span();
+    for ancestor in nodes.ancestors(reference) {
+        match ancestor.kind() {
+            AstKind::ParenthesizedExpression(_)
+            | AstKind::TSAsExpression(_)
+            | AstKind::TSSatisfiesExpression(_)
+            | AstKind::TSNonNullExpression(_)
+            | AstKind::TSTypeAssertion(_)
+            | AstKind::ChainExpression(_)
+            | AstKind::StaticMemberExpression(_) => value = ancestor.kind().span(),
+            AstKind::UnaryExpression(_) | AstKind::BinaryExpression(_) => return true,
+            AstKind::IfStatement(branch) => return branch.test.span() == value,
+            AstKind::ConditionalExpression(choice) => return choice.test.span() == value,
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// The functions, classes and objects that a value can be.
@@ -63,7 +93,8 @@ fn reachable_code(semantic: &Semantic<'_>, function: Span) -> Vec<Span> {
     let mut next = 0;
     while let Some(span) = spans.get(next).copied() {
         next += 1;
-        for symbol in outer_symbols(semantic, span) {
+        let can_run = |reference| !is_only_checked(semantic, reference);
+        for symbol in outer_symbols_where(semantic, span, can_run) {
             if !seen.insert(symbol) {
                 continue;
             }
