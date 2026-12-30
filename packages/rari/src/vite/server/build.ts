@@ -66,6 +66,7 @@ import {
 
 const PROXY_FILE_REGEX = /^proxy\.(?:tsx?|jsx?|mts|mjs)$/
 const PROXY_MANIFEST_FILE = 'proxy.json'
+/** Outside `rscDir`, because `rari dev` evaluates every module in there. */
 const CACHE_HANDLERS_DIR = 'cache-handlers'
 const CACHE_HANDLER_NAME_REGEX = /^[\w-]+$/
 const BUILT_IN_CACHE_HANDLERS = new Set(['memory', 'noop', 'redis', 'redb', 'test'])
@@ -793,7 +794,7 @@ export class ServerComponentBuilder {
     for (const { name, componentId } of entries) {
       const output = built.outputs.get(componentId)
       if (output == null) throw new Error(`cache.handlers.${name}: the build produced no output`)
-      const bundlePath = rscBundlePathForComponent(this.options.rscDir, componentId)
+      const bundlePath = `${componentId}.js`
       const outputPath = path.join(this.options.outDir, bundlePath)
       await fs.promises.mkdir(path.dirname(outputPath), { recursive: true })
       await fs.promises.writeFile(outputPath, output.code, 'utf-8')

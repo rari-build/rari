@@ -137,6 +137,9 @@ function importedCssFileNames(importedCss: unknown): string[] {
   return []
 }
 
+/** `rari/cache` is bundled so that it shares the cache state of the compiled `'use cache'` functions. */
+const RARI_EXTERNAL_REGEX = /^rari(?:\/(?!cache$)|$)/
+
 const RSC_EXTERNALS = [
   NODE_PROTOCOL_REGEX,
   'react',
@@ -144,7 +147,7 @@ const RSC_EXTERNALS = [
   'react/jsx-runtime',
   'react/jsx-dev-runtime',
   'react/compiler-runtime',
-  /^rari(?:\/|$)/,
+  RARI_EXTERNAL_REGEX,
 ] as const
 
 const SSR_EXTERNALS = [
@@ -154,7 +157,7 @@ const SSR_EXTERNALS = [
   'react/jsx-runtime',
   'react/jsx-dev-runtime',
   'react/compiler-runtime',
-  /^rari(?:\/|$)/,
+  RARI_EXTERNAL_REGEX,
   'react-server-dom-webpack/client',
   /^react-server-dom-webpack\//,
 ] as const
