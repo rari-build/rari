@@ -99,15 +99,12 @@ struct Reply {
 
 type QueuedCall = (Call, oneshot::Sender<Reply>);
 
-struct Queue {
-    sender: mpsc::UnboundedSender<QueuedCall>,
-    receiver: Mutex<mpsc::UnboundedReceiver<QueuedCall>>,
-}
+type QueuedCalls = Arc<Mutex<mpsc::UnboundedReceiver<QueuedCall>>>;
 
-static QUEUE: LazyLock<Queue> = LazyLock::new(|| {
-    let (sender, receiver) = mpsc::unbounded_channel();
-    Queue { sender, receiver: Mutex::new(receiver) }
-});
+/// Calls waiting for each host, by the id its isolate asks for them with.
+static QUEUES: LazyLock<parking_lot::Mutex<FxHashMap<u32, QueuedCalls>>> =
+    LazyLock::new(parking_lot::Mutex::default);
+static NEXT_HOST_ID: AtomicU32 = AtomicU32::new(0);
 static NEXT_CALL_ID: AtomicU32 = AtomicU32::new(0);
 
 /// Lives in the handlers' isolate, so losing the isolate fails its open calls at once.
@@ -116,8 +113,9 @@ struct OpenCalls(FxHashMap<u32, oneshot::Sender<Reply>>);
 
 #[op2]
 #[serde]
-pub async fn op_cache_handler_next(state: Rc<RefCell<OpState>>) -> Option<Call> {
-    let mut receiver = QUEUE.receiver.lock().await;
+pub async fn op_cache_handler_next(state: Rc<RefCell<OpState>>, #[smi] host: u32) -> Option<Call> {
+    let queue = QUEUES.lock().get(&host).cloned()?;
+    let mut receiver = queue.lock().await;
     let (call, reply) = loop {
         let queued = receiver.recv().await?;
         if !queued.1.is_closed() {
@@ -148,16 +146,36 @@ pub fn op_cache_handler_reply(
 /// The app's handlers get an isolate of their own. A render waits for them while it
 /// holds a pool slot, so running them in the pool could leave no slot to answer.
 struct Host {
+    calls: mpsc::UnboundedSender<QueuedCall>,
     runtime: Arc<dyn JsRuntimeInterface>,
     start_script: String,
     is_restarting: AtomicBool,
 }
 
-static HOST: OnceLock<Host> = OnceLock::new();
 static STORES: LazyLock<parking_lot::Mutex<FxHashMap<String, Arc<CustomStore>>>> =
     LazyLock::new(parking_lot::Mutex::default);
 
 impl Host {
+    fn new(
+        modules: &FxHashMap<&String, String>,
+        env_vars: FxHashMap<String, String>,
+    ) -> Result<Self, RariError> {
+        let host_js = transpiled(&HOST_JS, "custom_handlers.ts", HOST_SCRIPT)?;
+        let modules = serde_json::to_string(modules)
+            .map_err(|error| RariError::configuration(format!("cache.handlers: {error}")))?;
+        let id = NEXT_HOST_ID.fetch_add(1, Ordering::Relaxed);
+        let (calls, queued) = mpsc::unbounded_channel();
+        QUEUES.lock().insert(id, Arc::new(Mutex::new(queued)));
+        Ok(Self {
+            calls,
+            runtime: create_runtime_with_env(env_vars),
+            start_script: format!(
+                "{host_js}\nglobalThis['~rari'].startCacheHandlers({id}, {modules})"
+            ),
+            is_restarting: AtomicBool::new(false),
+        })
+    }
+
     async fn start(&self) -> Result<(), RariError> {
         let script = self.start_script.clone();
         let started = self.runtime.execute_script("start_cache_handlers".to_string(), script);
@@ -172,15 +190,16 @@ impl Host {
     }
 
     /// Loads the handlers again if their isolate was replaced; otherwise does nothing.
-    fn restart_in_background(&'static self) {
+    fn restart_in_background(self: &Arc<Self>) {
         if self.is_restarting.swap(true, Ordering::AcqRel) {
             return;
         }
-        tokio::spawn(async {
-            if let Err(error) = self.start().await {
+        let host = Arc::clone(self);
+        tokio::spawn(async move {
+            if let Err(error) = host.start().await {
                 tracing::error!("Could not restart the cache handlers: {error}");
             }
-            self.is_restarting.store(false, Ordering::Release);
+            host.is_restarting.store(false, Ordering::Release);
         });
     }
 }
@@ -199,20 +218,13 @@ pub async fn start_custom_handlers(
         .iter()
         .map(|(name, bundle)| (name, path_to_file_url(&dist_root.join(bundle))))
         .collect();
-    let modules = serde_json::to_string(&modules)
-        .map_err(|error| RariError::configuration(format!("cache.handlers: {error}")))?;
-
-    let host_js = transpiled(&HOST_JS, "custom_handlers.ts", HOST_SCRIPT)?;
-    let host = HOST.get_or_init(|| Host {
-        runtime: create_runtime_with_env(env_vars),
-        start_script: format!("{host_js}\nglobalThis['~rari'].startCacheHandlers({modules})"),
-        is_restarting: AtomicBool::new(false),
-    });
+    let host = Arc::new(Host::new(&modules, env_vars)?);
     host.start().await?;
 
     let mut stores = STORES.lock();
     for name in handlers.keys() {
-        stores.insert(name.clone(), Arc::new(CustomStore::new(name.clone())));
+        let store = CustomStore::new(name.clone(), Arc::clone(&host));
+        stores.insert(name.clone(), Arc::new(store));
     }
     Ok(())
 }
@@ -238,6 +250,7 @@ pub fn watch_tags(tags: &[String]) {
 
 pub struct CustomStore {
     name: String,
+    host: Arc<Host>,
     scopes: parking_lot::Mutex<FxHashSet<String>>,
     outbox: Outbox,
     watched: parking_lot::Mutex<LruCache<String, ()>>,
@@ -247,9 +260,10 @@ pub struct CustomStore {
 }
 
 impl CustomStore {
-    fn new(name: String) -> Self {
+    fn new(name: String, host: Arc<Host>) -> Self {
         Self {
             name,
+            host,
             scopes: parking_lot::Mutex::default(),
             outbox: Outbox::default(),
             watched: parking_lot::Mutex::new(LruCache::new(MAX_WATCHED_TAGS)),
@@ -280,7 +294,7 @@ impl CustomStore {
         let (reply, answered) = oneshot::channel();
         let id = NEXT_CALL_ID.fetch_add(1, Ordering::Relaxed);
         let call = Call { id, handler: self.name.clone(), method };
-        if QUEUE.sender.send((call, reply)).is_err() {
+        if self.host.calls.send((call, reply)).is_err() {
             return Err(CustomCacheError::Stopped(self.name.clone()));
         }
         let error = match time::timeout(CALL_TIMEOUT, answered).await {
@@ -294,9 +308,7 @@ impl CustomStore {
                 CustomCacheError::Timeout(self.name.clone())
             }
         };
-        if let Some(host) = HOST.get() {
-            host.restart_in_background();
-        }
+        self.host.restart_in_background();
         Err(error)
     }
 
@@ -566,18 +578,19 @@ mod tests {
         }
     }
 
-    async fn start(source: &str) -> (TempDir, Result<(), RariError>) {
+    async fn start(name: &str, source: &str) -> (TempDir, Result<(), RariError>) {
         let dir = TempDir::new();
         fs::write(dir.0.join("handler.mjs"), source).expect("write handler");
-        let handlers = FxHashMap::from_iter([("store".to_string(), "handler.mjs".to_string())]);
+        let handlers = FxHashMap::from_iter([(name.to_string(), "handler.mjs".to_string())]);
         let started = start_custom_handlers(&handlers, &dir.0, FxHashMap::default()).await;
         (dir, started)
     }
 
     async fn store() -> (TempDir, Arc<CustomStore>) {
-        let (dir, started) = start(HANDLER).await;
+        let name = Uuid::new_v4().to_string();
+        let (dir, started) = start(&name, HANDLER).await;
         started.expect("start");
-        (dir, custom_store("store").expect("registered"))
+        (dir, custom_store(&name).expect("registered"))
     }
 
     async fn write(store: &CustomStore, key: &str, tag: &str, since: u64) {
@@ -671,28 +684,33 @@ mod tests {
     #[tokio::test]
     async fn revalidations_elsewhere_reach_the_in_process_record_once() {
         let (_dir, store) = store().await;
-        let tags: Vec<String> = (0..50).map(|index| format!("tag-{index}")).collect();
+        let tags: Vec<String> = (0..50).map(|index| format!("elsewhere-{index}")).collect();
+        let unwatched = ["elsewhere-unwatched".to_string()];
         watch_tags(&tags);
         let before = shared_use_cache::revalidations();
         store.sync().await.expect("sync");
-        assert_eq!(shared_use_cache::revalidations(), before);
+        assert!(shared_use_cache::tags_unchanged_since(&tags, before));
 
-        store.delete("revalidate elsewhere: tag-7").await.expect("other process");
-        store.delete("revalidate elsewhere: unwatched").await.expect("other process");
-        for _ in 0..2 {
-            store.sync().await.expect("sync");
-            assert_eq!(shared_use_cache::revalidations(), before + 1);
-        }
+        store.delete("revalidate elsewhere: elsewhere-7").await.expect("other process");
+        store.delete("revalidate elsewhere: elsewhere-unwatched").await.expect("other process");
+        store.sync().await.expect("sync");
         assert!(!shared_use_cache::tags_unchanged_since(&tags[7..8], before));
+        assert!(shared_use_cache::tags_unchanged_since(&tags[..7], before));
         assert!(shared_use_cache::tags_unchanged_since(&tags[8..], before));
+        assert!(shared_use_cache::tags_unchanged_since(&unwatched, before));
+
+        let applied = shared_use_cache::revalidations();
+        store.sync().await.expect("sync");
+        assert!(shared_use_cache::tags_unchanged_since(&tags, applied), "applied only once");
     }
 
     #[tokio::test]
     async fn an_incomplete_handler_stops_the_server_from_starting() {
-        let (_dir, started) = start("export default { get() {}, set() {}, delete() {} }").await;
+        let (_dir, started) =
+            start("incomplete", "export default { get() {}, set() {}, delete() {} }").await;
         let message = started.expect_err("unusable").to_string();
-        assert!(message.contains("cache.handlers.store"), "{message}");
+        assert!(message.contains("cache.handlers.incomplete"), "{message}");
         assert!(message.contains("revalidateTags, lastRevalidated"), "{message}");
-        assert!(custom_store("store").is_none());
+        assert!(custom_store("incomplete").is_none());
     }
 }
