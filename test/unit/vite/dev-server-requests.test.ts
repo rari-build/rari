@@ -113,6 +113,9 @@ describe.skipIf(process.platform === 'win32')('requests from the Vite plugin', (
     await expect
       .poll(accepted, POLL)
       .toContainEqual(expect.stringContaining('/_rari/register components/Greeting_'))
+    await expect
+      .poll(accepted, POLL)
+      .toContainEqual(expect.stringContaining('/_rari/register-client Counter'))
     const before = await accepted()
 
     const response = await fetch(new URL('/_rari/register', server.resolvedUrls?.local[0]), {
