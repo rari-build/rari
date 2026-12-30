@@ -1,4 +1,10 @@
-import type { CacheReadForWrite, CacheStorage, CacheStorageEntry, CacheWriteOptions } from './types'
+import type {
+  CacheEntryLife,
+  CacheReadForWrite,
+  CacheStorage,
+  CacheStorageEntry,
+  CacheWriteOptions,
+} from './types'
 import {
   areTagsUnchangedSince,
   countTagRevalidations,
@@ -16,6 +22,7 @@ interface CacheVersion {
 interface StampedValue extends CacheVersion {
   readonly value: unknown
   readonly tags: readonly string[]
+  readonly life?: CacheEntryLife
 }
 
 const MAX_DEPTH = 64
@@ -125,7 +132,7 @@ export class SharedMemoryCacheStorage implements CacheStorage {
       const parsed = parseJson(json)
       if (parsed.ok && isStampedValue(parsed.value) && isCurrent(parsed.value, generation))
         return Promise.resolve({
-          entry: toEntry(parsed.value.value, parsed.value.tags),
+          entry: toEntry(parsed.value.value, parsed.value.tags, parsed.value.life),
           writeToken,
           version,
         })
@@ -134,7 +141,11 @@ export class SharedMemoryCacheStorage implements CacheStorage {
 
     const entry = this.local.get(key)
     if (entry && isCurrent(entry, generation))
-      return Promise.resolve({ entry: toEntry(entry.value, entry.tags), writeToken, version })
+      return Promise.resolve({
+        entry: toEntry(entry.value, entry.tags, entry.life),
+        writeToken,
+        version,
+      })
     if (entry) this.local.delete(key)
 
     return Promise.resolve({ entry: null, writeToken, version })
@@ -144,7 +155,7 @@ export class SharedMemoryCacheStorage implements CacheStorage {
     const current = this.entryVersion(key)
     const started =
       options.writeToken === undefined ? current : decodeWriteToken(options.writeToken)
-    const stamp = { ...started, tags: options.tags ?? [] }
+    const stamp = { ...started, tags: options.tags ?? [], life: options.life }
     if (!isCurrent(stamp, current.generation)) return Promise.resolve()
 
     const json = isPlainData(value) ? JSON.stringify(value) : undefined

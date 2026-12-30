@@ -39,12 +39,15 @@ pub struct PrebuiltResponse {
     /// Matched route pattern, reported as `x-rari-route` on hits (guest
     /// renderers); `None` where the renderer does not label responses.
     pub route: Option<String>,
+    /// Seconds the cached data in the page allows, when that is less than the route's lifetime.
+    pub max_age: Option<u64>,
 }
 
 impl PrebuiltResponse {
     fn is_fresh(&self) -> bool {
         let ttl = RouteCachePolicy::server_ttl_from_cache_control(&self.cache_control)
             .unwrap_or_else(RouteCachePolicy::default_server_ttl);
+        let ttl = self.max_age.map_or(ttl, |max_age| max_age.min(ttl));
         self.cached_at.elapsed() < Duration::from_secs(ttl)
             && shared_use_cache::tags_unchanged_since(&self.tags, self.revalidations)
     }
@@ -1465,6 +1468,7 @@ mod tests {
                 tags: Vec::new(),
                 revalidations: 0,
                 route: None,
+                max_age: None,
             })
         };
 
@@ -1500,6 +1504,7 @@ mod tests {
                 tags: Vec::new(),
                 revalidations: 0,
                 route: None,
+                max_age: None,
             })
         };
 
@@ -1540,6 +1545,7 @@ mod tests {
                 tags: Vec::new(),
                 revalidations: 0,
                 route: None,
+                max_age: None,
             })
         };
 
@@ -1584,6 +1590,7 @@ mod tests {
                         tags: Vec::new(),
                         revalidations: 0,
                         route: None,
+                        max_age: None,
                     });
                     insert_static_fast_cache(&cache, &key, entry, max_entries);
                 }
@@ -1619,6 +1626,7 @@ mod tests {
                 tags: Vec::new(),
                 revalidations: 0,
                 route: None,
+                max_age: None,
             }),
             10,
         );
@@ -1644,6 +1652,7 @@ mod tests {
                 tags: Vec::new(),
                 revalidations: 0,
                 route: None,
+                max_age: None,
             }),
             10,
         );
@@ -1668,6 +1677,7 @@ mod tests {
             tags: Vec::new(),
             revalidations: 0,
             route: None,
+            max_age: None,
         });
         insert_static_fast_cache(&cache, "/", Arc::clone(&stale), 10);
 
@@ -1684,6 +1694,7 @@ mod tests {
             tags: Vec::new(),
             revalidations: 0,
             route: None,
+            max_age: None,
         });
         insert_static_fast_cache(&cache, "/", Arc::clone(&fresh), 10);
 

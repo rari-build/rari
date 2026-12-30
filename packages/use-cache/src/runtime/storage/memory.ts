@@ -1,4 +1,10 @@
-import type { CacheReadForWrite, CacheStorage, CacheStorageEntry, CacheWriteOptions } from './types'
+import type {
+  CacheEntryLife,
+  CacheReadForWrite,
+  CacheStorage,
+  CacheStorageEntry,
+  CacheWriteOptions,
+} from './types'
 import {
   areTagsUnchangedSince,
   countTagRevalidations,
@@ -11,6 +17,7 @@ interface StampedEntry {
   readonly value: unknown
   readonly tags: readonly string[]
   readonly revalidations: number
+  readonly life?: CacheEntryLife
 }
 
 export class MemoryCacheStorage implements CacheStorage {
@@ -28,7 +35,7 @@ export class MemoryCacheStorage implements CacheStorage {
     const version = String(countTagRevalidations())
     const stored = this.cache.get(key)
     const isCurrent = stored && areTagsUnchangedSince(stored.tags, stored.revalidations)
-    const entry = isCurrent ? toEntry(stored.value, stored.tags) : null
+    const entry = isCurrent ? toEntry(stored.value, stored.tags, stored.life) : null
     return Promise.resolve({ entry, writeToken: version, version })
   }
 
@@ -41,7 +48,7 @@ export class MemoryCacheStorage implements CacheStorage {
     const tags = options.tags ?? []
     if (!areTagsUnchangedSince(tags, revalidations)) return Promise.resolve()
 
-    this.cache.set(key, { value, tags, revalidations }, options.ttlMs)
+    this.cache.set(key, { value, tags, revalidations, life: options.life }, options.ttlMs)
     registerUseCacheEntryTags(key, tags)
 
     return Promise.resolve()

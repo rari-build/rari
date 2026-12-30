@@ -249,14 +249,14 @@ async function getData() {
     it('strips extended use cache directive from inner function body', () => {
       const src = `
 async function getData() {
-  "use cache: stale-while-revalidate";
+  "use cache: remote";
   return 42;
 }
 `
       const result = addon.transformUseCache(src, defaultOpts)
 
-      expect(result.code).toContain('$$cache__("stale-while-revalidate"')
-      expect(result.code).not.toContain('"use cache: stale-while-revalidate"')
+      expect(result.code).toContain('$$cache__("remote"')
+      expect(result.code).not.toContain('"use cache: remote"')
     })
 
     it('preserves function parameter count metadata in cache wrapper', () => {

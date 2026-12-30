@@ -21,6 +21,7 @@ interface CollectedMetadata {
   readonly cacheable: boolean
   readonly dynamic: boolean
   readonly cacheTags: string[]
+  readonly pageLife: { maxAge: number; stale: number } | undefined
 }
 
 const FILE_URL_REGEX = /^file:\/\/.*\/app\//
@@ -86,6 +87,7 @@ async function collectDetailed(
     cacheable: extracted.every(item => item.kind === 'none' || item.kind === 'static'),
     dynamic: (rari?.useCacheDynamicDepth ?? 0) > 0,
     cacheTags: [...(rari?.pageCacheTags ?? [])],
+    pageLife: rari?.pageLife?.(),
   }
 }
 

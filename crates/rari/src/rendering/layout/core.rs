@@ -1,4 +1,9 @@
-use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use bytes::Bytes;
 use serde_json::Value;
@@ -37,7 +42,7 @@ use crate::{
             response::RouteCachePolicy,
         },
         config::{CacheLayerConfig, Config},
-        middleware::request_context::RequestContext,
+        middleware::request_context::{PageLife, RequestContext},
         routing::app_router::AppRouteMatch,
     },
     utils::path_to_file_url,
@@ -217,10 +222,16 @@ enum FlightPayload {
     Text(String),
 }
 
+fn unix_seconds() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs())
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct LayoutEntryHeader {
     tags: Vec<String>,
     revalidations: u64,
+    #[serde(default)]
+    data_expires_at: Option<u64>,
 }
 
 pub struct LayoutHtmlCache {
@@ -268,6 +279,10 @@ impl LayoutHtmlCache {
     }
 
     pub async fn get_with_tags(&self, key: u64) -> Option<(String, Vec<String>)> {
+        self.get_entry(key).await.map(|(html, tags, _)| (html, tags))
+    }
+
+    async fn get_entry(&self, key: u64) -> Option<(String, Vec<String>, Option<PageLife>)> {
         let ns_key = Self::namespaced(key);
         let bytes = match self.handler.get(&ns_key).await {
             Ok(Some(b)) => b,
@@ -278,13 +293,19 @@ impl LayoutHtmlCache {
             }
         };
         let newline = bytes.iter().position(|&b| b == b'\n')?;
-        let LayoutEntryHeader { tags, revalidations } =
+        let LayoutEntryHeader { tags, revalidations, data_expires_at } =
             serde_json::from_slice(&bytes[..newline]).ok()?;
         if !shared_use_cache::tags_unchanged_since(&tags, revalidations) {
             return None;
         }
         match String::from_utf8(bytes[newline + 1..].to_vec()) {
-            Ok(html) => Some((html, tags)),
+            Ok(html) => {
+                let remaining = data_expires_at.map(|expires_at| PageLife {
+                    max_age: expires_at.saturating_sub(unix_seconds()),
+                    stale: 0,
+                });
+                Some((html, tags, remaining))
+            }
             Err(e) => {
                 tracing::debug!(key = %ns_key, error = %e, "layout cache value not valid utf-8");
                 None
@@ -309,7 +330,7 @@ impl LayoutHtmlCache {
         route_max_age_secs: Option<u64>,
     ) -> Result<(), CacheError> {
         let revalidations = shared_use_cache::revalidations();
-        self.insert_rendered_since(key, html, tags, route_max_age_secs, revalidations).await
+        self.insert_rendered_since(key, html, tags, route_max_age_secs, None, revalidations).await
     }
 
     pub(crate) async fn insert_rendered_since(
@@ -318,15 +339,22 @@ impl LayoutHtmlCache {
         html: String,
         tags: &[String],
         route_max_age_secs: Option<u64>,
+        data_max_age_secs: Option<u64>,
         revalidations: u64,
     ) -> Result<(), CacheError> {
-        let ttl_secs =
-            route_max_age_secs.map_or(self.default_ttl_secs, |m| m.min(self.default_ttl_secs));
+        let ttl_secs = [route_max_age_secs, data_max_age_secs]
+            .into_iter()
+            .flatten()
+            .fold(self.default_ttl_secs, u64::min);
         if ttl_secs == 0 {
             // max-age=0: the entry would be born expired; skip the write.
             return Ok(());
         }
-        let header = LayoutEntryHeader { tags: tags.to_vec(), revalidations };
+        let header = LayoutEntryHeader {
+            tags: tags.to_vec(),
+            revalidations,
+            data_expires_at: data_max_age_secs.map(|max_age| unix_seconds() + max_age),
+        };
         let mut value =
             serde_json::to_vec(&header).map_err(|e| CacheError::Serialize(e.to_string()))?;
         value.push(b'\n');
@@ -789,6 +817,7 @@ impl LayoutRenderer {
                     tags.iter().filter_map(|tag| tag.as_str().map(str::to_string)).collect()
                 })
                 .unwrap_or_default();
+            ctx.record_page_life(PageLife::from_json(result.get("page_life")));
             ctx.record_render(is_dynamic, cache_tags);
         }
         Self::nav_payload_from_result(result, binary)
@@ -919,9 +948,11 @@ impl LayoutRenderer {
 
         if layout_cache_enabled
             && !return_flight_on_fallback
-            && let Some((cached_html, cache_tags)) = self.html_cache.get_with_tags(cache_key).await
+            && let Some((cached_html, cache_tags, page_life)) =
+                self.html_cache.get_entry(cache_key).await
         {
             if let Some(ctx) = request_context.as_deref() {
+                ctx.record_page_life(page_life);
                 ctx.record_render(false, cache_tags);
             }
             return Ok(RenderResult::Static(cached_html));
@@ -1368,7 +1399,7 @@ impl LayoutRenderer {
                                 pageCacheTags = [...tags];
                             }}
 
-                            return {{ ok: true, isDynamic, pageCacheTags }};
+                            return {{ ok: true, isDynamic, pageCacheTags, pageLife: globalThis['~rari']?.pageLife?.() }};
                         }} catch(e) {{
                             if (streaming) throw e;
                             if (isNotFoundError(e) || caughtErrors.some(isNotFoundError)) {{
@@ -1475,7 +1506,9 @@ impl LayoutRenderer {
                                     .unwrap_or_default()
                             };
 
-                            Ok((assembled, is_dynamic, page_cache_tags))
+                            let page_life = PageLife::from_json(result.get("pageLife"));
+
+                            Ok((assembled, is_dynamic, page_cache_tags, page_life))
                         }
                     }
                 };
@@ -1555,8 +1588,11 @@ impl LayoutRenderer {
                 finish_static(result).await?
             };
 
-            let (html, mut is_dynamic_render, mut page_cache_tags) = html;
+            let (html, mut is_dynamic_render, mut page_cache_tags, page_life) = html;
+            let mut data_max_age = page_life.map(|life| life.max_age);
             if let Some(ctx) = request_context.as_deref() {
+                ctx.record_page_life(page_life);
+                data_max_age = ctx.page_max_age();
                 ctx.record_render(is_dynamic_render, page_cache_tags.clone());
                 if let Some(info) = ctx.render_cache_info() {
                     is_dynamic_render = info.is_dynamic;
@@ -1583,6 +1619,7 @@ impl LayoutRenderer {
                         html.clone(),
                         &layout_cache_tags,
                         route_max_age,
+                        data_max_age,
                         revalidations_at_start,
                     )
                     .await;
@@ -2018,7 +2055,7 @@ mod tests {
             [(render_started, None), (shared_use_cache::revalidations(), Some("html"))]
         {
             cache
-                .insert_rendered_since(7, "html".to_string(), &tags, None, since)
+                .insert_rendered_since(7, "html".to_string(), &tags, None, None, since)
                 .await
                 .expect("insert");
             assert_eq!(cache.get(7).await.as_deref(), expected);

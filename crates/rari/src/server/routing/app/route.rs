@@ -36,7 +36,7 @@ use crate::{
     server::{
         ServerState,
         actions::parse_action_form_state_from_cookie,
-        cache::{merge_page_cache_tags, response},
+        cache::{STALE_TIME_HEADER, merge_page_cache_tags, response},
         compression::{
             CompressionEncoding, CompressionProfile, compress_all_encodings, compress_body,
         },
@@ -380,6 +380,13 @@ pub async fn handle_app_route(
                     }
                 }
 
+                if let Some(stale) = request_context.page_stale_time()
+                    && state.config.is_production()
+                {
+                    response_builder = response_builder.header(STALE_TIME_HEADER, stale);
+                    cache_headers.insert(STALE_TIME_HEADER, HeaderValue::from(stale));
+                }
+
                 let cache_control = state.config.get_cache_control_for_route(path);
                 let cache_policy =
                     response::RouteCachePolicy::from_cache_control(cache_control, path);
@@ -398,7 +405,7 @@ pub async fn handle_app_route(
                         headers: cache_headers,
                         metadata: response::CacheMetadata {
                             cached_at: Instant::now(),
-                            ttl: cache_policy.ttl,
+                            ttl: request_context.limit_page_ttl(cache_policy.ttl),
                             etag: None,
                             tags: response_cache_tags,
                             revalidations: request_context.revalidations_at_start(),
@@ -630,7 +637,7 @@ pub async fn handle_app_route(
                             headers: response_headers,
                             metadata: response::CacheMetadata {
                                 cached_at: Instant::now(),
-                                ttl: cache_policy.ttl,
+                                ttl: request_context.limit_page_ttl(cache_policy.ttl),
                                 etag: Some(etag.clone()),
                                 tags: merged_tags,
                                 revalidations: request_context.revalidations_at_start(),
@@ -871,6 +878,7 @@ pub async fn handle_app_route(
                             tags: response_cache_tags.clone(),
                             revalidations: request_context.revalidations_at_start(),
                             route: None,
+                            max_age: request_context.page_max_age(),
                         }),
                         state.response_cache.config.memory.max_entries,
                     );
@@ -881,7 +889,7 @@ pub async fn handle_app_route(
                     headers: response_headers,
                     metadata: response::CacheMetadata {
                         cached_at: Instant::now(),
-                        ttl: cache_policy.ttl,
+                        ttl: request_context.limit_page_ttl(cache_policy.ttl),
                         etag: Some(etag.clone()),
                         tags: response_cache_tags,
                         revalidations: request_context.revalidations_at_start(),

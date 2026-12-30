@@ -13,6 +13,7 @@ import { debounce } from './debounce'
 import { NavigationErrorHandler } from './error-handler'
 import { extractPathname, isExternalUrl } from './match'
 import { deregisterNavigate, registerNavigate } from './navigate'
+import { ReusableResponses } from './reusable-responses'
 import { StatePreserver } from './state-preserver'
 
 function isNavigateCommittedDetail(detail: unknown): detail is { readonly navigationId: number } {
@@ -158,6 +159,8 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
       maxHistorySize: 50,
     }),
   )
+
+  const reusableResponsesRef = useRef(new ReusableResponses())
 
   const NAVIGATION_DEBOUNCE_MS = 50
   const NAVIGATION_MAX_WAIT_MS = 200
@@ -353,15 +356,20 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
 
         const routerState = navigationRouterState()
         const revalidationMark = flightRouteCache.currentRevalidationMark()
-        const response = await fetch(fetchUrl, {
-          headers: {
-            'Accept': 'text/x-component',
-            'rari-navigation-id': String(navigationId),
-            ...(routerState == null ? {} : { 'rari-router-state': routerState }),
-          },
-          cache: 'no-store',
-          signal: abortController.signal,
-        })
+        const { response, url } = await reusableResponsesRef.current.findOrFetch(
+          `${targetPath} ${routerState ?? ''}`,
+          revalidationMark,
+          async () =>
+            fetch(fetchUrl, {
+              headers: {
+                'Accept': 'text/x-component',
+                'rari-navigation-id': String(navigationId),
+                ...(routerState == null ? {} : { 'rari-router-state': routerState }),
+              },
+              cache: 'no-store',
+              signal: abortController.signal,
+            }),
+        )
 
         if (!response.ok && response.status !== 404) {
           handleNavigationError(
@@ -378,7 +386,7 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
           return
         }
 
-        const finalUrl = new URL(response.url)
+        const finalUrl = new URL(url)
         const pathname = finalUrl.pathname
         const routeIdentity = `${finalUrl.pathname}${finalUrl.search}`
         const settledHistoryState: HistoryState = {

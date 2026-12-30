@@ -8,6 +8,9 @@ pub use handler::*;
 
 use crate::server::middleware::request_context::RequestContext;
 
+/// Seconds the client router may reuse a page without asking the server again.
+pub(crate) const STALE_TIME_HEADER: &str = "x-rari-stale-time";
+
 pub(crate) fn merge_page_cache_tags(
     base_tags: Vec<String>,
     request_context: &RequestContext,

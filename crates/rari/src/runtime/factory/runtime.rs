@@ -72,6 +72,8 @@ const CLEAR_PAGE_CACHE_TAGS_SCRIPT: &str = r"
 if (globalThis['~rari']) {
     globalThis['~rari'].pageCacheTags ??= new Set();
     globalThis['~rari'].pageCacheTags.clear();
+    globalThis['~rari'].pageCacheLife = undefined;
+    globalThis['~rari'].readsRequestData = undefined;
 }
 ";
 

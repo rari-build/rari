@@ -1,3 +1,5 @@
+import type { CacheLifeProfile } from '@/runtime/context/cache-life'
+
 export interface InvalidateUseCacheInput {
   readonly tag?: string
   readonly path?: string
@@ -7,6 +9,8 @@ export interface RariGlobalSlice {
   useCacheDynamicDepth?: number
   useCacheBuildId?: string
   pageCacheTags?: Set<string>
+  pageCacheLife?: CacheLifeProfile
+  readsRequestData?: boolean
   invalidateUseCache?: (input: InvalidateUseCacheInput) => Promise<void>
   markUseCacheDynamic?: () => void
   assertRequestDataAllowed?: (api: string) => void

@@ -6,7 +6,7 @@ use std::{
     time::Instant,
 };
 
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, HeaderValue};
 use futures::stream::{self, StreamExt};
 use rustc_hash::FxHashMap;
 use tokio::sync::{Mutex, OnceCell};
@@ -196,6 +196,7 @@ async fn warm_route(
                 tags: merged_tags.clone(),
                 revalidations: request_context.revalidations_at_start(),
                 route: None,
+                max_age: request_context.page_max_age(),
             }),
             state.response_cache.config.memory.max_entries,
         );
@@ -205,7 +206,7 @@ async fn warm_route(
             headers: HeaderMap::new(),
             metadata: response::CacheMetadata {
                 cached_at: Instant::now(),
-                ttl: cache_policy.ttl,
+                ttl: request_context.limit_page_ttl(cache_policy.ttl),
                 etag: Some(etag),
                 tags: merged_tags.clone(),
                 revalidations: request_context.revalidations_at_start(),
@@ -240,12 +241,16 @@ async fn warm_route(
                 }
             }
 
+            if let Some(stale) = request_context.page_stale_time() {
+                cache_headers.insert(super::STALE_TIME_HEADER, HeaderValue::from(stale));
+            }
+
             let cached_response = response::CachedResponse {
                 body: bytes::Bytes::from(flight_protocol),
                 headers: cache_headers,
                 metadata: response::CacheMetadata {
                     cached_at: Instant::now(),
-                    ttl: cache_policy.ttl,
+                    ttl: request_context.limit_page_ttl(cache_policy.ttl),
                     etag: None,
                     tags: merged_tags,
                     revalidations: request_context.revalidations_at_start(),

@@ -1,0 +1,144 @@
+export const title = 'Caching'
+export const description = "Cache slow functions in your rari application with the 'use cache' directives, control how long results live with cacheLife, and refresh them with tags."
+
+<PageHeader title="Caching" />
+
+Add `'use cache'` to an async function and rari remembers its result. Later calls with the same arguments get the remembered value instead of running the function again.
+
+`'use cache'` is experimental. Turn it on in your Vite config:
+
+```ts title="vite.config.ts"
+import { rari } from 'rari/vite'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [rari({ experimental: { useCache: true } })],
+})
+```
+
+```tsx title="src/app/products/page.tsx"
+async function getProducts(category: string) {
+  'use cache'
+  return db.products.findMany({ where: { category } })
+}
+
+export default async function ProductsPage() {
+  const products = await getProducts('shoes')
+  return <ProductList products={products} />
+}
+```
+
+You can also put the directive at the top of a file to cache every async function it exports.
+
+## Choosing a directive
+
+|                          | `'use cache'`           | `'use cache: remote'`               | `'use cache: private'`                   |
+| ------------------------ | ----------------------- | ----------------------------------- | ---------------------------------------- |
+| Use it for               | Data everyone shares    | Shared data, across several servers | Data that belongs to one visitor         |
+| Stored in                | The server's memory     | Redis or redb                       | Nowhere on the server beyond the request |
+| Shared between visitors  | Yes                     | Yes                                 | No                                       |
+| `cookies()`, `headers()` | Not allowed             | Not allowed                         | Allowed                                  |
+| Can call                 | `'use cache'`, `remote` | `'use cache'`, `remote`             | `'use cache'`, `private`                 |
+
+In a private function, repeated calls within one request share a result. The visitor's browser can also reuse the rendered page while they navigate, for the `stale` time described below. Reloading the page fetches it again.
+
+Shared caches can't read cookies or headers, because the first visitor's data would be served to everyone. Read them outside and pass in only what the function needs:
+
+```tsx
+async function getPrices(currency: string) {
+  'use cache'
+  return db.prices.findMany({ where: { currency } })
+}
+
+export default async function Page() {
+  const currency = (await cookies()).get('currency')?.value ?? 'USD'
+  const prices = await getPrices(currency)
+  // ...
+}
+```
+
+### Remote storage
+
+`'use cache: remote'` needs a store. Without one, it uses the server's memory like `'use cache'`.
+
+```ts title="vite.config.ts"
+rari({
+  experimental: {
+    useCache: true,
+    useCacheRemote: { handler: 'redis', url: 'redis://localhost:6379' },
+  },
+})
+```
+
+Only values that survive `JSON.stringify` can be stored remotely.
+
+## How long results live
+
+Call `cacheLife` inside a cached function to set its lifetime, with a named profile or your own values in seconds:
+
+```tsx
+import { cacheLife } from '@rari/use-cache/runtime/cache-wrapper'
+
+async function getStats() {
+  'use cache'
+  cacheLife({ revalidate: 60, expire: 3600 })
+  return db.stats.aggregate()
+}
+```
+
+- `revalidate`: after this long, the next call still gets the old value right away, and rari computes a new one in the background.
+- `expire`: after this long, the old value is never served. The next call waits for a new one.
+- `stale`: how long a visitor's browser may reuse the page while navigating, without asking the server.
+
+| Profile   | `stale`    | `revalidate` | `expire` |
+| --------- | ---------- | ------------ | -------- |
+| `default` | 5 minutes  | 15 minutes   | never    |
+| `seconds` | 30 seconds | 1 second     | 1 minute |
+| `minutes` | 5 minutes  | 1 minute     | 1 hour   |
+| `hours`   | 5 minutes  | 1 hour       | 1 day    |
+| `days`    | 5 minutes  | 1 day        | 1 week   |
+| `weeks`   | 5 minutes  | 1 week       | 30 days  |
+| `max`     | 5 minutes  | 30 days      | 1 year   |
+
+Values you leave out come from `default`. A `revalidate` or `expire` of `0` means the result isn't stored.
+
+When a cached function calls another, its own `cacheLife` always wins. If it doesn't set one, a shorter lifetime inside it shortens its own.
+
+The page cache follows the same lifetimes: a cached page is never kept longer than the shortest `revalidate` of the data in it.
+
+`stale` applies in production, to pages that don't read `cookies()`, `headers()` or `connection()` outside a private function. Pages with a `loading.tsx` are always fetched again, because rari starts sending them before it knows their lifetime.
+
+## Refreshing on demand
+
+Tag a result, then revalidate the tag when its data changes:
+
+```tsx
+import { cacheTag, revalidateTag } from '@rari/use-cache/runtime/cache-wrapper'
+
+async function getPosts() {
+  'use cache'
+  cacheTag('posts')
+  return db.posts.findMany()
+}
+
+export async function createPost(data: FormData) {
+  'use server'
+  await db.posts.create({ title: String(data.get('title')) })
+  await revalidateTag('posts')
+}
+```
+
+`revalidatePath` does the same for a path. When a server action calls either one, the visitor's browser also stops reusing pages it already loaded. Other visitors' browsers keep theirs until `stale` passes.
+
+## Rules
+
+- A cached function must be `async`, and can't be a generator.
+- Arguments and the outer variables it uses are part of the cache key, so they must be plain values. If one can't be, such as a class instance or JSX, the function runs every time and the server logs a warning that names it.
+- A cached function can't use `this`, `super`, or an outer function's `arguments`.
+- A private function can't be called inside `'use cache'` or `'use cache: remote'`, and a remote one can't be called inside a private one.
+- A misspelled directive, such as `'use cache: remtoe'`, fails the build.
+
+## Next Steps
+
+- [Data Fetching](/docs/api-reference/functions/fetch): Cache and deduplicate `fetch` requests
+- [Deploying](/docs/getting-started/deploying): Configure the page cache and other cache layers

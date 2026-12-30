@@ -248,6 +248,30 @@ pub struct RenderCacheInfo {
     pub cache_tags: Vec<String>,
 }
 
+/// How long a page may be kept, from the `cacheLife` of the cached functions it used.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PageLife {
+    /// Seconds the server may keep the page.
+    pub max_age: u64,
+    /// Seconds a browser may reuse the page without asking the server. Zero means never.
+    pub stale: u64,
+}
+
+impl PageLife {
+    pub fn from_json(life: Option<&Value>) -> Option<Self> {
+        let life = life?;
+        let seconds = |name: &str| {
+            Some(Duration::try_from_secs_f64(life.get(name)?.as_f64()?).ok()?.as_secs())
+        };
+        Some(Self { max_age: seconds("maxAge")?, stale: seconds("stale")? })
+    }
+
+    fn shortest(self, other: Self) -> Self {
+        Self { max_age: self.max_age.min(other.max_age), stale: self.stale.min(other.stale) }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Revalidation {
@@ -258,6 +282,7 @@ pub enum Revalidation {
 pub struct RequestContext {
     render_cache_info: Mutex<Option<RenderCacheInfo>>,
     metadata_cache_info: Mutex<Option<RenderCacheInfo>>,
+    page_life: Mutex<Option<PageLife>>,
     runtime_slot: OnceLock<usize>,
     route_data: Mutex<Option<String>>,
     action_body: Mutex<Option<Vec<u8>>>,
@@ -283,6 +308,7 @@ impl RequestContext {
         Self {
             render_cache_info: Mutex::new(None),
             metadata_cache_info: Mutex::new(None),
+            page_life: Mutex::new(None),
             runtime_slot: OnceLock::new(),
             route_data: Mutex::new(None),
             action_body: Mutex::new(None),
@@ -351,6 +377,25 @@ impl RequestContext {
     /// What `generateMetadata` read. The page it belongs to can only be cached if both allow it.
     pub fn record_metadata(&self, is_dynamic: bool, cache_tags: Vec<String>) {
         *self.metadata_cache_info.lock() = Some(RenderCacheInfo { is_dynamic, cache_tags });
+    }
+
+    pub fn record_page_life(&self, life: Option<PageLife>) {
+        let Some(life) = life else { return };
+        let mut page_life = self.page_life.lock();
+        *page_life = Some(page_life.map_or(life, |current| current.shortest(life)));
+    }
+
+    pub fn page_max_age(&self) -> Option<u64> {
+        self.page_life.lock().map(|life| life.max_age)
+    }
+
+    /// Limits a route's cache lifetime to that of the cached data in the page.
+    pub fn limit_page_ttl(&self, ttl: u64) -> u64 {
+        self.page_max_age().map_or(ttl, |max_age| max_age.min(ttl))
+    }
+
+    pub fn page_stale_time(&self) -> Option<u64> {
+        self.page_life.lock().map(|life| life.stale).filter(|&stale| stale > 0)
     }
 
     /// The JS runtime this request runs on, so its metadata and render share request state.
@@ -635,6 +680,13 @@ mod tests {
     fn only_a_recorded_static_render_may_be_shared() {
         let ctx = RequestContext::new("/page".to_string());
         assert!(!ctx.rendered_static(), "no recorded render must not be cached");
+
+        assert_eq!(ctx.limit_page_ttl(60), 60);
+        ctx.record_page_life(Some(PageLife { max_age: 30, stale: 300 }));
+        ctx.record_page_life(Some(PageLife { max_age: 90, stale: 0 }));
+        ctx.record_page_life(None);
+        assert_eq!((ctx.limit_page_ttl(60), ctx.limit_page_ttl(10)), (30, 10));
+        assert_eq!(ctx.page_stale_time(), None);
 
         ctx.record_render(true, vec![]);
         assert!(!ctx.rendered_static(), "a dynamic render must not be cached");

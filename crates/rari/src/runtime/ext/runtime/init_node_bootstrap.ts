@@ -38,6 +38,8 @@ const REQUEST_SCOPED_KEYS = [
   'blockingHeadScriptsHtml',
   'useCacheDynamicDepth',
   'pageCacheTags',
+  'pageCacheLife',
+  'readsRequestData',
   'actionPostUrl',
   'isActionRefreshCompose',
   'actionRefreshElement',
@@ -59,6 +61,17 @@ for (const key of REQUEST_SCOPED_KEYS) {
       else shared = value
     },
   })
+}
+
+rari.pageLife = () => {
+  const life = rari.pageCacheLife
+  if (!life) return undefined
+
+  const { stale = 0, revalidate = 0, expire = revalidate } = life
+  return {
+    maxAge: Math.min(revalidate, expire),
+    stale: rari.readsRequestData === true ? 0 : stale,
+  }
 }
 
 const renderCaches = new Map<string, Map<unknown, unknown>>()

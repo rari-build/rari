@@ -1,7 +1,7 @@
 import type { NativeAddon } from './native'
 import { requireNativeAddon } from './native'
 
-const USE_CACHE_FUNCTION_REGEX = /['"]use\s+cache(?::\s*[\w-]+)?['"]/
+const USE_CACHE_FUNCTION_REGEX = /['"]\s*use\s+cache\s*(?::[^'"]*)?['"]/
 const DIRECTIVE_PROLOGUE_REGEX = /^['"][^'"]+['"];?\s*$/
 
 function extractPrologueLines(code: string) {
