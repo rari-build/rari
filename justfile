@@ -47,11 +47,17 @@ build-snapshot:
     fi
     if [ "$NEEDS_REBUILD" = true ]; then
         echo "Generating V8 snapshot..."
+        set -e
         mkdir -p crates/rari/snapshots
-        touch "$SNAPSHOT"
+        # Stays empty until everything is generated, so a failed run is never taken as current
+        : > "$SNAPSHOT"
         echo 'pub static RESIDUAL_LAZY_ESM_SOURCES: &[(&str, &str)] = &[];' > crates/rari/snapshots/residual_lazy_sources.rs
         echo 'pub static RESIDUAL_LAZY_JS_SOURCES: &[(&str, &str)] = &[];' >> crates/rari/snapshots/residual_lazy_sources.rs
-        cargo run --manifest-path tools/snapshot/Cargo.toml -- crates/rari/snapshots
+        OUT=$(mktemp -d crates/rari/snapshots/tmp.XXXXXX)
+        trap 'rm -rf "$OUT"' EXIT
+        cargo run --manifest-path tools/snapshot/Cargo.toml -- "$OUT"
+        mv "$OUT/residual_lazy_sources.rs" crates/rari/snapshots/
+        mv "$OUT/RARI_SNAPSHOT.bin" "$SNAPSHOT"
     else
         echo "V8 snapshot is up to date."
     fi
