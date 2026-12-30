@@ -4,12 +4,17 @@ use std::{
     borrow::Cow,
     io::{Error, ErrorKind::InvalidInput},
     path::Path,
+    sync::OnceLock,
 };
 
 use cow_utils::CowUtils;
-use deno_core::{ModuleCodeString, ModuleName, SourceMapData, url::Url, v8::VERSION_STRING};
+use deno_core::{
+    FastString, ModuleCodeString, ModuleName, SourceMapData, url::Url, v8::VERSION_STRING,
+};
 use deno_error::JsErrorBox;
 use rari_ast::{MediaType, ParseParams, SourceMapOption, oxc::allocator::Allocator};
+
+use crate::error::RariError;
 
 deno_error::js_error_wrapper!(rari_ast::ParseDiagnostic, JsParseDiagnostic, "Error");
 deno_error::js_error_wrapper!(rari_ast::TranspileError, JsTranspileError, "Error");
@@ -41,6 +46,22 @@ fn maybe_substitute_version_placeholders(name: &str, source: ModuleCodeString) -
     }
 
     substitute_version_placeholders_in_source(source.as_str()).into()
+}
+
+pub type TranspiledScript = OnceLock<Result<String, String>>;
+
+pub fn transpiled(
+    cell: &'static TranspiledScript,
+    name: &'static str,
+    source: &'static str,
+) -> Result<&'static str, RariError> {
+    cell.get_or_init(|| {
+        maybe_transpile_source(&FastString::from_static(name), FastString::from_static(source))
+            .map(|(code, _)| code.to_string())
+            .map_err(|e| e.to_string())
+    })
+    .as_deref()
+    .map_err(|e| RariError::internal(format!("Failed to transpile {name}: {e}")))
 }
 
 pub fn maybe_transpile_source(

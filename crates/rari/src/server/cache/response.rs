@@ -14,7 +14,10 @@ use dashmap::DashMap;
 use parking_lot::Mutex;
 
 use crate::{
-    runtime::shared_use_cache,
+    runtime::{
+        ext::custom_cache::watch_tags,
+        shared_use_cache::{self, ComputedSince},
+    },
     server::{
         cache::handler::{CacheHandler, MemoryCacheHandler, MemoryConfig},
         compression::CompressionEncoding,
@@ -81,6 +84,14 @@ pub struct CacheMetadata {
     pub tags: Vec<String>,
     #[serde(default)]
     pub revalidations: u64,
+    #[serde(default)]
+    pub started_at_ms: u64,
+}
+
+impl CacheMetadata {
+    fn computed_since(&self) -> ComputedSince {
+        ComputedSince { revalidations: self.revalidations, at_ms: self.started_at_ms }
+    }
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -198,6 +209,7 @@ pub fn insert_static_fast_cache(
         return;
     }
 
+    watch_tags(&value.tags);
     let _guard = cache.insert_lock.lock();
     let replacing = cache.map.insert(key.to_string(), value).is_some();
     if !replacing {
@@ -529,6 +541,7 @@ impl ResponseCache {
             return None;
         }
 
+        let revalidations = shared_use_cache::revalidations();
         let bytes = match self.handler.get(&Self::ns(key)).await {
             Ok(Some(b)) => b,
             Ok(None) => {
@@ -540,7 +553,7 @@ impl ResponseCache {
             }
         };
 
-        let response: CachedResponse = match serde_json::from_slice(&bytes) {
+        let mut response: CachedResponse = match serde_json::from_slice(&bytes) {
             Ok(r) => r,
             Err(e) => {
                 tracing::warn!(error = %e, key = %key, "cache deserialize failed; evicting");
@@ -550,6 +563,9 @@ impl ResponseCache {
             }
         };
 
+        if self.handler.is_shared() {
+            response.metadata.revalidations = revalidations;
+        }
         if !response.is_valid() {
             return None;
         }
@@ -574,11 +590,8 @@ impl ResponseCache {
         let tags = response.metadata.tags.clone();
 
         let ns_key = Self::ns(&key);
-        let result = if tags.is_empty() {
-            self.handler.set(&ns_key, bytes, ttl).await
-        } else {
-            self.handler.set_with_tags(&ns_key, bytes, ttl, &tags).await
-        };
+        let since = response.metadata.computed_since();
+        let result = self.handler.set_computed(&ns_key, bytes, ttl, &tags, since).await;
 
         match result {
             Err(e) => {
@@ -607,11 +620,8 @@ impl ResponseCache {
         };
         let ttl = response.metadata.ttl;
         let tags = response.metadata.tags.clone();
-        let result = if tags.is_empty() {
-            self.handler.set(&ns_key, bytes, ttl).await
-        } else {
-            self.handler.set_with_tags(&ns_key, bytes, ttl, &tags).await
-        };
+        let since = response.metadata.computed_since();
+        let result = self.handler.set_computed(&ns_key, bytes, ttl, &tags, since).await;
         match result {
             Err(e) => {
                 tracing::warn!(error = %e, key = %key, "cache update_in_place failed");
@@ -695,7 +705,7 @@ impl ResponseCache {
     }
 }
 
-mod instant_serde {
+pub(crate) mod instant_serde {
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -720,7 +730,7 @@ mod instant_serde {
     }
 }
 
-mod header_map_serde {
+pub(crate) mod header_map_serde {
     use axum::http::{HeaderMap, HeaderName, HeaderValue};
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -771,6 +781,7 @@ mod tests {
                 etag: Some("test-etag".to_string()),
                 tags: vec!["test-tag".to_string()],
                 revalidations: 0,
+                started_at_ms: 0,
             },
             compressed_zstd: None,
             compressed_br: None,
@@ -1387,6 +1398,7 @@ mod tests {
                 etag: Some("W/\"deadbeef\"".to_string()),
                 tags: vec!["alpha".to_string(), "beta".to_string()],
                 revalidations: 0,
+                started_at_ms: 0,
             },
             compressed_zstd: Some(Bytes::from_static(b"zstd-bytes")),
             compressed_br: Some(Bytes::from_static(b"br-bytes")),

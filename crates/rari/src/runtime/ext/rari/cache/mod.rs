@@ -1,12 +1,19 @@
 use deno_core::{Extension, ExtensionArguments};
+use sha2::{Digest, Sha256};
 
 use crate::server::config::CacheLayerConfig;
 
+pub mod custom_cache;
 pub mod redb_cache;
 pub mod redis_cache;
 mod ttl_policy;
 
 const MAX_REVALIDATED_TAGS: usize = 50_000;
+
+/// Hashed because keys can contain cookies, request headers and arguments.
+pub fn hashed_key(scope: &str, key: &str) -> String {
+    format!("{scope}:{}", hex::encode(Sha256::digest(key.as_bytes())))
+}
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct RemoteHit {
@@ -29,6 +36,7 @@ pub fn configured_remote_handler(layer: &CacheLayerConfig) -> Option<&'static st
         "test" => Some("test"),
         "redis" if remote_layer_has_url(layer) => Some("redis"),
         "redb" if remote_layer_has_url(layer) => Some("redb"),
+        name if custom_cache::custom_store(name).is_some() => Some("custom"),
         _ => None,
     }
 }

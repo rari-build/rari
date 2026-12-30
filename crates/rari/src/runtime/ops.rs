@@ -436,6 +436,7 @@ pub fn get_streaming_ops() -> Vec<OpDecl> {
     ]
     .into_iter()
     .chain(super::shared_use_cache::ops())
+    .chain(super::ext::custom_cache::ops())
     .chain([super::timer_hints::op_rari_timer_hint()])
     .collect()
 }

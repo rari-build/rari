@@ -4,7 +4,7 @@ use std::{
         LazyLock,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use deno_core::op2;
@@ -12,7 +12,10 @@ use lru::LruCache;
 use parking_lot::Mutex;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::freshness_policy::is_tag_unchanged;
+use super::{
+    ext::{custom_cache, redis_cache},
+    freshness_policy::is_tag_unchanged,
+};
 
 const MAX_ENTRIES: usize = 1000;
 const MAX_TRACKED_GENERATIONS: usize = 50_000;
@@ -165,6 +168,26 @@ pub(crate) fn revalidations() -> u64 {
     REVALIDATIONS.load(Ordering::SeqCst)
 }
 
+pub(crate) fn unix_millis() -> u64 {
+    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// When a cached value started being computed, as this process's revalidation count
+/// and as a time that other processes understand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ComputedSince {
+    pub revalidations: u64,
+    pub at_ms: u64,
+}
+
+impl ComputedSince {
+    pub fn now() -> Self {
+        Self { revalidations: revalidations(), at_ms: unix_millis() }
+    }
+}
+
 pub(crate) fn revalidate_tags(tags: impl IntoIterator<Item = String>) {
     record_revalidations(|store| tags.into_iter().for_each(|tag| store.revalidate_tag(tag)));
 }
@@ -207,6 +230,7 @@ pub fn op_use_cache_revalidations() -> u64 {
 
 #[op2(fast)]
 pub fn op_use_cache_tag_revalidate(#[string] tag: String) {
+    redis_cache::queue_for_layers(&tag);
     revalidate_tags([tag]);
 }
 
@@ -220,6 +244,7 @@ pub fn op_use_cache_tags_unchanged(
 
 #[op2]
 pub fn op_use_cache_tags_register(#[string] key: &str, #[serde] tags: Vec<String>) {
+    custom_cache::watch_tags(&tags);
     STORE.lock().register_tags(key, tags);
 }
 
@@ -243,6 +268,7 @@ pub fn ops() -> Vec<deno_core::OpDecl> {
         op_use_cache_generation(),
         op_use_cache_revalidations(),
         op_use_cache_tag_revalidate(),
+        redis_cache::op_use_cache_deliver_revalidations(),
         op_use_cache_tags_unchanged(),
         op_use_cache_tags_register(),
         op_use_cache_tag_keys(),

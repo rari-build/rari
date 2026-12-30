@@ -110,7 +110,7 @@ export default async function Page() {
 
 ### Cache layers
 
-rari keeps several caches. Most `cache.layers` entries accept `handler`, `maxEntries`, `defaultTtlSecs` and `maxBytes`; the fetch layer is the exception (see below).
+rari keeps several caches. Each `cache.layers` entry accepts `handler`, `url`, `maxEntries`, `defaultTtlSecs` and `maxBytes`. The handler is `memory` (the default), `redis` (see [Sharing caches between servers](#sharing-caches-between-servers)) `noop`, which stores nothing, or [one you write yourself](#custom-cache-handlers).
 
 | Layer        | What it holds                                                          | Settings                                                                      |
 | ------------ | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
@@ -118,10 +118,10 @@ rari keeps several caches. Most `cache.layers` entries accept `handler`, `maxEnt
 | Layout       | Assembled HTML of static pages, per route and params                   | `cache.layers.layout`; turned off per route by `no-store` or `no-cache`       |
 | Metadata     | Each route's collected `metadata`, in production                       | Always on in production; skipped for routes with `generateMetadata`           |
 | Module       | Compiled server modules                                                | `cache.layers.module`                                                         |
-| Fetch        | `fetch` responses (see [`fetch`](/docs/api-reference/functions/fetch)) | `cache.layers.fetch` (`maxEntries` and `maxBytes` only)                       |
+| Fetch        | `fetch` responses (see [`fetch`](/docs/api-reference/functions/fetch)) | `cache.layers.fetch`                                                          |
 | Image and OG | Optimized images and generated Open Graph images                       | `cache.layers.image`, `cache.layers.og`                                       |
 
-The fetch cache always lives in process memory, whatever `cache.layers.fetch.handler` says, and ignores `cache.layers.fetch.defaultTtlSecs`. A cacheable `GET` is kept for `rari.revalidate` seconds, or 60 seconds when `rari.revalidate` isn't set; `rari: { revalidate: false }` or `0` skips the cache.
+A cacheable `GET` is kept for `rari.revalidate` seconds, or `cache.layers.fetch.defaultTtlSecs` (60 by default) when `rari.revalidate` isn't set; `rari: { revalidate: false }` or `0` skips the cache. `rari: { tags: ['posts'] }` lets `revalidateTag('posts')` refresh it early.
 
 The `RARI_CACHE_*` environment variables configure only the page cache:
 
@@ -135,6 +135,94 @@ The `RARI_CACHE_*` environment variables configure only the page cache:
 `RARI_CACHE_ENABLED=true` only turns the page cache's switch on. A page is still stored only when its route's `Cache-Control` allows it, and in `rari dev` routes default to `no-cache, no-store, must-revalidate`, so set a cacheable policy in `cacheControl.routes` as well.
 
 `RARI_CACHE_ENABLED=false` doesn't mean every request renders the page again: the layout cache can still serve the assembled HTML of a static page. To benchmark rendering on every request, bypass the layout cache too, by giving the routes `no-store` (for example `cacheControl: { routes: { '/*': 'no-store' } }`) or by making the pages dynamic with `await headers()`. The metadata, module and fetch caches keep working either way.
+
+### Sharing caches between servers
+
+By default each server keeps its own caches. When you run several servers of the same build, they can share them through Redis:
+
+```ts title="vite.config.ts"
+const shared = { handler: 'redis', url: 'redis://localhost:6379' }
+
+rari({
+  cache: {
+    layers: {
+      response: shared,
+      layout: shared,
+      fetch: shared,
+    },
+  },
+})
+```
+
+`image` and `og` accept it too. The module layer always stays in memory.
+
+- A page rendered by one server is served by the others, and `revalidateTag` and `revalidatePath` reach all of them, usually within a second.
+- Servers share entries only when they run the same build output, so build once and deploy that output everywhere. A new build starts with an empty cache.
+- If Redis can't be reached, servers render and fetch as if nothing was cached. Revalidations made in the meantime are delivered when it's back.
+- Redis holds page HTML and `fetch` responses, which can include private data, so protect it like a database.
+- `maxEntries` and `maxBytes` only apply to `memory`. For Redis, set a `maxmemory` limit and an eviction policy on the server.
+- `rari dev` keeps these layers in memory.
+
+### Custom cache handlers
+
+To keep caches somewhere else, write a handler and give it a name in `cache.handlers`. Use the name wherever a built-in handler works:
+
+```ts title="vite.config.ts"
+rari({
+  cache: {
+    handlers: { store: './src/cache-handler.ts' },
+    layers: {
+      response: { handler: 'store' },
+      layout: { handler: 'store' },
+      fetch: { handler: 'store' },
+    },
+  },
+  experimental: {
+    useCache: true,
+    useCacheRemote: { handler: 'store' },
+  },
+})
+```
+
+The module's default export has five methods:
+
+```ts title="src/cache-handler.ts"
+import type { CacheHandler } from 'rari'
+
+const handler: CacheHandler = {
+  async get(key) {
+    // { value, tags, storedAt }, or undefined
+  },
+  async set(key, { value, tags, storedAt, expiresAt }) {},
+  async delete(key) {},
+  async revalidateTags(tags, at) {
+    // Remember `at` as the time each tag was last revalidated
+  },
+  async lastRevalidated(tags) {
+    // The latest time any of the tags was revalidated, or 0
+  },
+}
+
+export default handler
+```
+
+- Methods can be async or return their result directly.
+- `value` is a `Uint8Array`. Store it as it is and return the same bytes.
+- `storedAt`, `expiresAt` and `at` are in milliseconds since the epoch. `storedAt` is when rari started computing the value.
+- rari decides whether an entry is still valid, from `expiresAt` and by comparing `storedAt` with `lastRevalidated(tags)`. You can delete entries after `expiresAt`, but you don't have to check it.
+- Don't delete the times saved by `revalidateTags` while entries with those tags remain.
+
+What to expect:
+
+- If a method throws or takes longer than 2 seconds, rari continues as if nothing was cached. Revalidations that couldn't be saved are tried again.
+- If a handler can't be loaded or a method is missing, the server doesn't start.
+- Handlers run in a JavaScript runtime of their own, one per server, so they don't share module state with your pages.
+- Each server calls `lastRevalidated` about once a second, to find out what other servers revalidated.
+- Servers compare each other's times, so keep their clocks in sync.
+- A page lookup has to run your code, which makes it slower than `redis`. Pages a server already has in its own memory don't need one.
+- `rari dev` doesn't use custom handlers.
+
+[`examples/custom-cache-handler`](https://github.com/rari-build/rari/tree/main/examples/custom-cache-handler) is a complete handler that uses SQLite.
 
 ## OpenTelemetry
 

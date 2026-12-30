@@ -66,6 +66,9 @@ import {
 
 const PROXY_FILE_REGEX = /^proxy\.(?:tsx?|jsx?|mts|mjs)$/
 const PROXY_MANIFEST_FILE = 'proxy.json'
+const CACHE_HANDLERS_DIR = 'cache-handlers'
+const CACHE_HANDLER_NAME_REGEX = /^[\w-]+$/
+const BUILT_IN_CACHE_HANDLERS = new Set(['memory', 'noop', 'redis', 'redb', 'test'])
 const SPECIAL_FILE_REGEX = /^(?:robots|sitemap|feed)\.(?:tsx?|jsx?)$/
 const APP_ICON_FILE_REGEX = /^(?:favicon|icon\d*|apple-icon\d*)\.(?:ico|png|jpe?g|svg)$/i
 const LAYOUT_FILENAME_REGEX = /^layout\.(?:tsx|ts|jsx|js)$/
@@ -762,9 +765,46 @@ export class ServerComponentBuilder {
     await this.writeRouteCssEntries(manifest)
 
     const serverConfig = this.buildServerConfigObject()
+    const cacheHandlers = await this.buildCacheHandlers()
+    if (cacheHandlers) serverConfig.cache = { ...serverConfig.cache, handlers: cacheHandlers }
     await this.persistServerConfig(serverConfig)
 
     return manifest
+  }
+
+  private async buildCacheHandlers(): Promise<Record<string, string> | undefined> {
+    const handlers = Object.entries(this.options.cache?.handlers ?? {})
+    if (handlers.length === 0) return undefined
+
+    const entries = handlers.map(([name, file]) => {
+      if (!CACHE_HANDLER_NAME_REGEX.test(name) || BUILT_IN_CACHE_HANDLERS.has(name)) {
+        throw new Error(
+          `cache.handlers: "${name}" can't be used as a name. Use letters, digits, "-" and "_", and none of the built-in names (${[...BUILT_IN_CACHE_HANDLERS].join(', ')}).`,
+        )
+      }
+      const filePath = path.resolve(this.projectRoot, file)
+      if (!fs.existsSync(filePath))
+        throw new Error(`cache.handlers.${name}: ${filePath} doesn't exist`)
+      return { name, componentId: `${CACHE_HANDLERS_DIR}/${name}`, filePath }
+    })
+
+    const built = await this.emitRscEntries(entries, { codeSplitting: false })
+    const bundles: Record<string, string> = {}
+    for (const { name, componentId } of entries) {
+      const output = built.outputs.get(componentId)
+      if (output == null) throw new Error(`cache.handlers.${name}: the build produced no output`)
+      const bundlePath = rscBundlePathForComponent(this.options.rscDir, componentId)
+      const outputPath = path.join(this.options.outDir, bundlePath)
+      await fs.promises.mkdir(path.dirname(outputPath), { recursive: true })
+      await fs.promises.writeFile(outputPath, output.code, 'utf-8')
+      bundles[name] = bundlePath
+    }
+    for (const file of built.extraFiles) {
+      const outputPath = this.resolveExtraFileOutPath(file.fileName)
+      await fs.promises.mkdir(path.dirname(outputPath), { recursive: true })
+      await fs.promises.writeFile(outputPath, file.code)
+    }
+    return bundles
   }
 
   private buildServerConfigObject(): ServerConfig {

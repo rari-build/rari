@@ -1,7 +1,6 @@
 use std::{
     fmt::{Formatter, Result as FmtResult},
     mem,
-    num::NonZeroUsize,
     string::ToString,
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
@@ -10,7 +9,6 @@ use std::{
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use bytes::Bytes;
 use dashmap::DashMap;
-use lru::LruCache;
 use parking_lot::Mutex;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserializer, de::Visitor};
@@ -20,8 +18,14 @@ use uuid::Uuid;
 
 use crate::{
     error::RariError,
-    runtime::shared_use_cache,
+    runtime::shared_use_cache::{self, ComputedSince},
     server::{
+        cache::{
+            CacheHandlerRegistry, MemoryCacheHandler,
+            handler::CacheHandler,
+            response::{header_map_serde, instant_serde},
+        },
+        config::{CACHE_LAYER_FETCH, CacheLayerConfig},
         host::utils::{client::get_http_client, http},
         middleware::request::X_RARI_CSP_NONCE,
     },
@@ -119,6 +123,7 @@ pub struct CachedFetchResult {
     pub cached_at: Instant,
     pub was_cached: bool,
     pub tags: Vec<String>,
+    pub(crate) since: ComputedSince,
 }
 
 impl CachedFetchResult {
@@ -129,48 +134,154 @@ impl CachedFetchResult {
     fn is_cacheable(&self) -> bool {
         self.status < 500
     }
+
+    fn is_current(&self, tags: &[String]) -> bool {
+        shared_use_cache::tags_unchanged_since(tags, self.since.revalidations)
+    }
+
+    fn add_tags(&mut self, tags: &[String]) {
+        self.tags =
+            RequestContext::merge_and_sort_tags(mem::take(&mut self.tags), tags.iter().cloned());
+    }
 }
 
 type InFlightFetches =
     Arc<DashMap<String, Arc<TokioMutex<Option<Result<CachedFetchResult, RariError>>>>>>;
 
-const DEFAULT_FETCH_CACHE_ENTRIES: usize = 1000;
-
-pub struct GlobalFetchCache {
-    state: Mutex<FetchLruState>,
-    max_bytes: usize,
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredFetchHeader {
+    status: u16,
+    #[serde(with = "header_map_serde")]
+    headers: HeaderMap,
+    #[serde(with = "instant_serde")]
+    cached_at: Instant,
+    tags: Vec<String>,
+    revalidations: u64,
+    started_at_ms: u64,
 }
 
-struct FetchLruState {
-    lru: LruCache<String, CachedFetchResult>,
-    bytes: usize,
+/// Results of cacheable `fetch` calls, kept by the handler of `cache.layers.fetch`.
+pub struct GlobalFetchCache {
+    handler: Arc<dyn CacheHandler>,
+    default_ttl_secs: u64,
+}
+
+impl GlobalFetchCache {
+    const KEY_PREFIX: &'static str = "fetch:";
+
+    fn new(handler: Arc<dyn CacheHandler>, default_ttl_secs: u64) -> Self {
+        Self { handler, default_ttl_secs }
+    }
+
+    fn from_config(layer: &CacheLayerConfig, registry: &CacheHandlerRegistry) -> Self {
+        Self::new(registry.resolve_layer(CACHE_LAYER_FETCH, layer), layer.default_ttl_secs)
+    }
+
+    fn ttl(&self, options: &FxHashMap<String, String>) -> Duration {
+        options
+            .get("cacheTTLMs")
+            .and_then(|ttl| ttl.parse().ok())
+            .map_or(Duration::from_secs(self.default_ttl_secs), Duration::from_millis)
+    }
+
+    async fn get(&self, key: &str) -> Option<CachedFetchResult> {
+        let revalidations_before_read = shared_use_cache::revalidations();
+        let stored = match self.handler.get(&format!("{}{key}", Self::KEY_PREFIX)).await {
+            Ok(stored) => stored?,
+            Err(error) => {
+                tracing::debug!(%error, "fetch cache get failed");
+                return None;
+            }
+        };
+        let header_len = stored.iter().position(|&byte| byte == b'\n')?;
+        let header: StoredFetchHeader = serde_json::from_slice(&stored[..header_len]).ok()?;
+        let result = CachedFetchResult {
+            body: Bytes::from(stored).slice(header_len + 1..),
+            status: header.status,
+            headers: header.headers,
+            cached_at: header.cached_at,
+            was_cached: true,
+            tags: header.tags,
+            since: ComputedSince {
+                revalidations: if self.handler.is_shared() {
+                    revalidations_before_read
+                } else {
+                    header.revalidations
+                },
+                at_ms: header.started_at_ms,
+            },
+        };
+        result.is_current(&result.tags).then_some(result)
+    }
+
+    /// Kept for at least the layer's default, as another caller may allow a longer age.
+    async fn put(&self, key: &str, result: &CachedFetchResult, ttl: Duration) {
+        if !result.is_cacheable() {
+            return;
+        }
+        let header = StoredFetchHeader {
+            status: result.status,
+            headers: result.headers.clone(),
+            cached_at: result.cached_at,
+            tags: result.tags.clone(),
+            revalidations: result.since.revalidations,
+            started_at_ms: result.since.at_ms,
+        };
+        let Ok(mut stored) = serde_json::to_vec(&header) else { return };
+        stored.push(b'\n');
+        stored.extend_from_slice(&result.body);
+
+        let ttl_secs = ttl.as_millis().div_ceil(1000).try_into().unwrap_or(u64::MAX);
+        let outcome = self
+            .handler
+            .set_computed(
+                &format!("{}{key}", Self::KEY_PREFIX),
+                stored,
+                ttl_secs.max(self.default_ttl_secs),
+                &result.tags,
+                result.since,
+            )
+            .await;
+        if let Err(error) = outcome {
+            tracing::debug!(%error, "fetch cache set failed");
+        }
+    }
+
+    /// Adds a caller's tags to a cached result. `None` if one of them may have been
+    /// revalidated since, which a shared entry cannot tell for tags it was stored without.
+    async fn with_tags(
+        &self,
+        key: &str,
+        mut cached: CachedFetchResult,
+        tags: &[String],
+        ttl: Duration,
+    ) -> Option<CachedFetchResult> {
+        if tags.iter().all(|tag| cached.tags.contains(tag)) {
+            return Some(cached);
+        }
+        if self.handler.is_shared() || !cached.is_current(tags) {
+            return None;
+        }
+        cached.add_tags(tags);
+        self.put(key, &cached, ttl).await;
+        Some(cached)
+    }
 }
 
 static GLOBAL_FETCH_CACHE: OnceLock<Arc<GlobalFetchCache>> = OnceLock::new();
 
 static GLOBAL_IN_FLIGHT_FETCHES: OnceLock<InFlightFetches> = OnceLock::new();
 
-fn fetch_cache_capacity(max_entries: usize) -> NonZeroUsize {
-    #[expect(
-        clippy::expect_used,
-        reason = "max_entries.max(1) is always >= 1, so NonZeroUsize::new never fails"
-    )]
-    NonZeroUsize::new(max_entries.max(1)).expect("fetch cache capacity is always non-zero")
-}
-
-/// Install the process-wide fetch LRU from `cache.layers.fetch`.
+/// Install the process-wide fetch cache from `cache.layers.fetch`.
 /// Must run once at server boot before any `RequestContext` is created.
-pub fn init_global_fetch_cache(max_entries: usize, max_bytes: usize) -> Result<(), RariError> {
-    let cache = Arc::new(GlobalFetchCache {
-        state: Mutex::new(FetchLruState {
-            lru: LruCache::new(fetch_cache_capacity(max_entries)),
-            bytes: 0,
-        }),
-        max_bytes,
-    });
+pub fn init_global_fetch_cache(
+    layer: &CacheLayerConfig,
+    registry: &CacheHandlerRegistry,
+) -> Result<(), RariError> {
+    let cache = Arc::new(GlobalFetchCache::from_config(layer, registry));
     GLOBAL_FETCH_CACHE.set(cache).map_err(|_| {
         RariError::configuration(
-            "fetch cache already initialized before server startup; configured cache.layers.fetch limits were not applied"
+            "fetch cache already initialized before server startup; cache.layers.fetch was not applied"
                 .to_string(),
         )
     })
@@ -178,43 +289,14 @@ pub fn init_global_fetch_cache(max_entries: usize, max_bytes: usize) -> Result<(
 
 fn global_fetch_cache() -> Arc<GlobalFetchCache> {
     Arc::clone(GLOBAL_FETCH_CACHE.get_or_init(|| {
-        Arc::new(GlobalFetchCache {
-            state: Mutex::new(FetchLruState {
-                lru: LruCache::new(fetch_cache_capacity(DEFAULT_FETCH_CACHE_ENTRIES)),
-                bytes: 0,
-            }),
-            max_bytes: 0,
-        })
+        let layer = CacheLayerConfig::default();
+        let handler = MemoryCacheHandler::with_config(&layer.memory_config());
+        Arc::new(GlobalFetchCache::new(Arc::new(handler), layer.default_ttl_secs))
     }))
 }
 
 fn global_in_flight_fetches() -> InFlightFetches {
     Arc::clone(GLOBAL_IN_FLIGHT_FETCHES.get_or_init(|| Arc::new(DashMap::new())))
-}
-
-fn put_fetch_cache_entry(cache: &GlobalFetchCache, key: String, result: CachedFetchResult) {
-    let max_bytes = cache.max_bytes;
-    let new_len = result.body.len();
-    if max_bytes > 0 && new_len > max_bytes {
-        return;
-    }
-
-    let mut state = cache.state.lock();
-    if let Some((_, evicted)) = state.lru.push(key, result) {
-        state.bytes = state.bytes.saturating_sub(evicted.body.len());
-    }
-    state.bytes = state.bytes.saturating_add(new_len);
-
-    if max_bytes == 0 {
-        return;
-    }
-
-    while state.bytes > max_bytes {
-        let Some((_, evicted)) = state.lru.pop_lru() else {
-            break;
-        };
-        state.bytes = state.bytes.saturating_sub(evicted.body.len());
-    }
 }
 
 struct FetchCleanupGuard {
@@ -289,10 +371,11 @@ pub struct RequestContext {
     action_call: Mutex<Option<String>>,
     revalidations: Mutex<Vec<Revalidation>>,
     fetch_cache: Arc<GlobalFetchCache>,
+    fetch_tags: Mutex<Vec<String>>,
     in_flight_fetches: InFlightFetches,
     request_id: String,
     start_time: Instant,
-    revalidations_at_start: u64,
+    computed_since: ComputedSince,
     route_path: String,
     pub cookie_header: Option<String>,
     pub request_headers: FxHashMap<String, String>,
@@ -315,10 +398,11 @@ impl RequestContext {
             action_call: Mutex::new(None),
             revalidations: Mutex::new(Vec::new()),
             fetch_cache: global_fetch_cache(),
+            fetch_tags: Mutex::new(Vec::new()),
             in_flight_fetches: global_in_flight_fetches(),
             request_id: Uuid::new_v4().to_string(),
             start_time: Instant::now(),
-            revalidations_at_start: shared_use_cache::revalidations(),
+            computed_since: ComputedSince::now(),
             route_path,
             cookie_header: None,
             request_headers: FxHashMap::default(),
@@ -363,6 +447,7 @@ impl RequestContext {
     }
 
     pub fn record_render(&self, is_dynamic: bool, cache_tags: Vec<String>) {
+        let cache_tags = Self::merge_and_sort_tags(cache_tags, self.fetch_tags.lock().clone());
         let metadata = self.metadata_cache_info.lock().clone();
         let info = match metadata {
             Some(metadata) => RenderCacheInfo {
@@ -455,7 +540,11 @@ impl RequestContext {
     }
 
     pub(crate) fn revalidations_at_start(&self) -> u64 {
-        self.revalidations_at_start
+        self.computed_since.revalidations
+    }
+
+    pub(crate) fn computed_since(&self) -> ComputedSince {
+        self.computed_since
     }
 
     pub fn request_id(&self) -> &str {
@@ -533,27 +622,18 @@ impl RequestContext {
         let tags: Vec<String> =
             options.get("tags").and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
 
+        self.fetch_tags.lock().extend(tags.iter().cloned());
+
+        let ttl = self.fetch_cache.ttl(&options);
+        let mut tags = tags;
+        if let Some(cached) = self.fetch_cache.get(&cache_key).await
+            && cached.cached_at.elapsed() < ttl
         {
-            let mut state = self.fetch_cache.state.lock();
-            if let Some(cached) = state.lru.get(&cache_key) {
-                let ttl_ms =
-                    options.get("cacheTTLMs").and_then(|t| t.parse::<u64>().ok()).unwrap_or(60_000);
-
-                let elapsed_ms = cached.cached_at.elapsed().as_millis();
-
-                if elapsed_ms < u128::from(ttl_ms) {
-                    let mut result = cached.clone();
-                    result.was_cached = true;
-                    result.tags = Self::merge_and_sort_tags(result.tags, tags);
-
-                    state.lru.put(cache_key.clone(), result.clone());
-
-                    return Ok(result);
-                }
-                if let Some(evicted) = state.lru.pop(&cache_key) {
-                    state.bytes = state.bytes.saturating_sub(evicted.body.len());
-                }
+            let stored_tags = cached.tags.clone();
+            if let Some(result) = self.fetch_cache.with_tags(&cache_key, cached, &tags, ttl).await {
+                return Ok(result);
             }
+            tags = Self::merge_and_sort_tags(tags, stored_tags);
         }
 
         let fetch_lock = {
@@ -564,40 +644,36 @@ impl RequestContext {
         let url = url.to_string();
         let fetch_cache = Arc::clone(&self.fetch_cache);
         let in_flight_fetches = Arc::clone(&self.in_flight_fetches);
-        let cache_key_for_task = cache_key.clone();
 
         tokio::spawn(async move {
             let mut cleanup =
-                FetchCleanupGuard::new(Arc::clone(&in_flight_fetches), cache_key_for_task.clone());
+                FetchCleanupGuard::new(Arc::clone(&in_flight_fetches), cache_key.clone());
             let mut guard = fetch_lock.lock().await;
 
-            if let Some(result) = guard.as_ref() {
-                cleanup.disarm();
-                let mut result = result.clone();
-                if let Ok(ref mut cached) = result {
-                    cached.tags = Self::merge_and_sort_tags(mem::take(&mut cached.tags), tags);
-                    *guard = Some(Ok(cached.clone()));
-                    if cached.is_cacheable() {
-                        put_fetch_cache_entry(&fetch_cache, cache_key_for_task, cached.clone());
-                    }
+            match guard.as_mut() {
+                Some(Err(error)) => {
+                    cleanup.disarm();
+                    return Err(error.clone());
                 }
-                return result;
+                Some(Ok(joined)) if joined.is_current(&joined.tags) && joined.is_current(&tags) => {
+                    cleanup.disarm();
+                    joined.add_tags(&tags);
+                    fetch_cache.put(&cache_key, joined, ttl).await;
+                    return Ok(joined.clone());
+                }
+                _ => {}
             }
 
+            let since = ComputedSince::now();
             let mut fetch_result = Self::perform_fetch_standalone(&url, &options).await;
 
             if let Ok(ref mut result) = fetch_result {
-                result.tags = Self::merge_and_sort_tags(mem::take(&mut result.tags), tags);
+                result.since = since;
+                result.add_tags(&tags);
+                fetch_cache.put(&cache_key, result, ttl).await;
             }
 
             *guard = Some(fetch_result.clone());
-
-            if let Ok(ref cached_result) = fetch_result
-                && cached_result.is_cacheable()
-            {
-                put_fetch_cache_entry(&fetch_cache, cache_key_for_task, cached_result.clone());
-            }
-
             drop(guard);
             fetch_result
         })
@@ -666,13 +742,15 @@ impl RequestContext {
             cached_at: Instant::now(),
             was_cached: false,
             tags: Vec::new(),
+            since: ComputedSince::default(),
         })
     }
 }
 
 #[cfg(test)]
+#[expect(clippy::unwrap_used)]
 mod tests {
-    use std::iter;
+    use std::{iter, slice};
 
     use super::*;
 
@@ -742,131 +820,163 @@ mod tests {
         assert!(ctx.elapsed().as_millis() < 100);
     }
 
-    #[test]
-    fn test_request_context_fetch_cache() {
-        let ctx = RequestContext::new("/test".to_string());
-        let cache = ctx.fetch_cache();
-
-        let initial_len = cache.state.lock().lru.len();
-
-        let result = CachedFetchResult {
-            body: Bytes::from("test"),
-            status: 200,
-            headers: HeaderMap::new(),
-            cached_at: Instant::now(),
-            was_cached: false,
-            tags: Vec::new(),
-        };
-
-        let test_key = format!("https://test-{}.example.com", uuid::Uuid::new_v4());
-        put_fetch_cache_entry(cache, test_key.clone(), result);
-
-        let new_len = cache.state.lock().lru.len();
-        assert!(
-            new_len == initial_len + 1 || new_len == initial_len,
-            "Cache should grow by 1 or stay at capacity"
-        );
-
-        assert!(cache.state.lock().lru.contains(&test_key));
-    }
-
-    #[test]
-    fn test_fetch_cache_respects_max_bytes() {
-        let cache = GlobalFetchCache {
-            state: Mutex::new(FetchLruState {
-                lru: LruCache::new(fetch_cache_capacity(10)),
-                bytes: 0,
-            }),
-            max_bytes: 8,
-        };
-
-        put_fetch_cache_entry(
-            &cache,
-            "a".into(),
-            CachedFetchResult {
-                body: Bytes::from("12345"),
-                status: 200,
-                headers: HeaderMap::new(),
-                cached_at: Instant::now(),
-                was_cached: false,
-                tags: Vec::new(),
-            },
-        );
-        put_fetch_cache_entry(
-            &cache,
-            "b".into(),
-            CachedFetchResult {
-                body: Bytes::from("12345"),
-                status: 200,
-                headers: HeaderMap::new(),
-                cached_at: Instant::now(),
-                was_cached: false,
-                tags: Vec::new(),
-            },
-        );
-
-        let guard = cache.state.lock();
-        assert_eq!(guard.lru.len(), 1);
-        assert!(guard.lru.contains("b"));
-        assert!(!guard.lru.contains("a"));
-        assert_eq!(guard.bytes, 5);
-    }
-
-    #[test]
-    fn test_fetch_cache_rejects_oversized_entry() {
-        let cache = GlobalFetchCache {
-            state: Mutex::new(FetchLruState {
-                lru: LruCache::new(fetch_cache_capacity(10)),
-                bytes: 0,
-            }),
-            max_bytes: 4,
-        };
-
-        put_fetch_cache_entry(
-            &cache,
-            "big".into(),
-            CachedFetchResult {
-                body: Bytes::from("12345"),
-                status: 200,
-                headers: HeaderMap::new(),
-                cached_at: Instant::now(),
-                was_cached: false,
-                tags: Vec::new(),
-            },
-        );
-
-        assert!(cache.state.lock().lru.is_empty());
-        assert_eq!(cache.state.lock().bytes, 0);
-    }
-
-    #[test]
-    fn test_fetch_cache_byte_accounting_on_capacity_eviction() {
-        let cache = GlobalFetchCache {
-            state: Mutex::new(FetchLruState {
-                lru: LruCache::new(fetch_cache_capacity(2)),
-                bytes: 0,
-            }),
-            max_bytes: 10,
-        };
-
-        let entry = |body: &'static str| CachedFetchResult {
+    fn fetched(body: &'static str, tags: &[&str]) -> CachedFetchResult {
+        CachedFetchResult {
             body: Bytes::from(body),
             status: 200,
             headers: HeaderMap::new(),
             cached_at: Instant::now(),
             was_cached: false,
-            tags: Vec::new(),
-        };
+            tags: tags.iter().map(ToString::to_string).collect(),
+            since: ComputedSince::now(),
+        }
+    }
 
-        put_fetch_cache_entry(&cache, "a".into(), entry("12345"));
-        put_fetch_cache_entry(&cache, "b".into(), entry("12345"));
-        put_fetch_cache_entry(&cache, "c".into(), entry("12345"));
+    fn fetch_cache(max_entries: usize, max_bytes: usize) -> GlobalFetchCache {
+        let layer = CacheLayerConfig { max_entries, max_bytes, ..CacheLayerConfig::default() };
+        GlobalFetchCache::from_config(&layer, &CacheHandlerRegistry::default_with_memory())
+    }
 
-        let guard = cache.state.lock();
-        assert_eq!(guard.lru.len(), 2);
-        assert!(!guard.lru.contains("a"));
-        assert!(guard.lru.contains("b"));
-        assert!(guard.lru.contains("c"));
-        assert_eq!(guard.bytes, 10);
+    async fn put(cache: &GlobalFetchCache, key: &str, result: &CachedFetchResult) {
+        cache.put(key, result, Duration::from_mins(1)).await;
+    }
+
+    async fn cached_body(cache: &GlobalFetchCache, key: &str) -> Option<Bytes> {
+        cache.get(key).await.map(|result| result.body)
+    }
+
+    fn unique_tag(name: &str) -> String {
+        format!("{name}-{}", Uuid::new_v4())
+    }
+
+    #[tokio::test]
+    async fn a_fetch_result_keeps_everything_through_the_handler() {
+        let cache = fetch_cache(10, 0);
+        let mut result = fetched("line one\nline two", &["posts"]);
+        result.status = 404;
+        result.headers.append("set-cookie", HeaderValue::from_static("a=1"));
+        result.headers.append("set-cookie", HeaderValue::from_static("b=2"));
+        put(&cache, "key", &result).await;
+
+        let cached = cache.get("key").await.unwrap();
+        assert_eq!(cached.body, result.body);
+        assert_eq!(cached.status, 404);
+        assert_eq!(cached.headers, result.headers);
+        assert_eq!(cached.tags, result.tags);
+        assert!(cached.was_cached);
+    }
+
+    #[tokio::test]
+    async fn a_request_context_uses_the_global_fetch_cache() {
+        let key = format!("https://test-{}.example.com", Uuid::new_v4());
+        put(RequestContext::new("/a".to_string()).fetch_cache(), &key, &fetched("test", &[])).await;
+
+        let other = RequestContext::new("/b".to_string());
+        assert!(cached_body(other.fetch_cache(), &key).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn server_errors_are_not_cached() {
+        let cache = fetch_cache(10, 0);
+        put(&cache, "key", &CachedFetchResult { status: 500, ..fetched("down", &[]) }).await;
+        assert_eq!(cached_body(&cache, "key").await, None);
+    }
+
+    #[tokio::test]
+    async fn test_fetch_cache_respects_max_bytes() {
+        let probe = fetch_cache(10, 0);
+        put(&probe, "a", &fetched("12345", &[])).await;
+        let entry_size = probe.handler.total_bytes().unwrap();
+
+        let cache = fetch_cache(10, entry_size * 3 / 2);
+        put(&cache, "a", &fetched("12345", &[])).await;
+        put(&cache, "b", &fetched("12345", &[])).await;
+
+        assert_eq!(cached_body(&cache, "a").await, None);
+        assert!(cached_body(&cache, "b").await.is_some());
+        assert!(cache.handler.total_bytes().unwrap() <= entry_size * 3 / 2);
+    }
+
+    #[tokio::test]
+    async fn test_fetch_cache_rejects_oversized_entry() {
+        let cache = fetch_cache(10, 4);
+        put(&cache, "big", &fetched("12345", &[])).await;
+        assert_eq!(cached_body(&cache, "big").await, None);
+        assert_eq!(cache.handler.total_bytes(), Some(0));
+    }
+
+    #[tokio::test]
+    async fn test_fetch_cache_evicts_the_oldest_at_capacity() {
+        let cache = fetch_cache(2, 0);
+        for key in ["a", "b", "c"] {
+            put(&cache, key, &fetched("12345", &[])).await;
+        }
+        assert_eq!(cached_body(&cache, "a").await, None);
+        assert!(cached_body(&cache, "b").await.is_some());
+        assert!(cached_body(&cache, "c").await.is_some());
+    }
+
+    #[tokio::test]
+    async fn the_configured_handler_decides_whether_fetches_are_kept() {
+        let layer = CacheLayerConfig { handler: "noop".to_string(), ..CacheLayerConfig::default() };
+        let cache =
+            GlobalFetchCache::from_config(&layer, &CacheHandlerRegistry::default_with_memory());
+        put(&cache, "key", &fetched("body", &[])).await;
+        assert_eq!(cached_body(&cache, "key").await, None);
+    }
+
+    #[test]
+    fn a_fetch_without_its_own_lifetime_uses_the_layers() {
+        let layer = CacheLayerConfig { default_ttl_secs: 7, ..CacheLayerConfig::default() };
+        let cache =
+            GlobalFetchCache::from_config(&layer, &CacheHandlerRegistry::default_with_memory());
+        assert_eq!(cache.ttl(&FxHashMap::default()), Duration::from_secs(7));
+        let options = iter::once(("cacheTTLMs".to_string(), "1500".to_string())).collect();
+        assert_eq!(cache.ttl(&options), Duration::from_millis(1500));
+    }
+
+    #[tokio::test]
+    async fn revalidating_a_tag_drops_only_older_fetches_with_it() {
+        let cache = fetch_cache(10, 0);
+        let (tag, other) = (unique_tag("tag"), unique_tag("other"));
+        let old = fetched("old", &[&tag]);
+        put(&cache, "tagged", &old).await;
+        put(&cache, "other", &fetched("kept", &[&other])).await;
+
+        shared_use_cache::revalidate_tags([tag.clone()]);
+
+        assert_eq!(cached_body(&cache, "tagged").await, None);
+        assert!(cached_body(&cache, "other").await.is_some());
+        put(&cache, "tagged", &old).await;
+        assert_eq!(cached_body(&cache, "tagged").await, None, "fetched before the revalidation");
+        put(&cache, "tagged", &fetched("new", &[&tag])).await;
+        assert!(cached_body(&cache, "tagged").await.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_callers_tag_is_added_unless_it_was_revalidated_since_the_fetch() {
+        let cache = fetch_cache(10, 0);
+        let (added, revalidated) = (unique_tag("added"), unique_tag("revalidated"));
+        let ttl = Duration::from_mins(1);
+        put(&cache, "key", &fetched("body", &[])).await;
+        shared_use_cache::revalidate_tags([revalidated.clone()]);
+
+        let cached = cache.get("key").await.unwrap();
+        assert!(cache.with_tags("key", cached.clone(), &[revalidated], ttl).await.is_none());
+        assert!(cache.with_tags("key", cached, slice::from_ref(&added), ttl).await.is_some());
+
+        shared_use_cache::revalidate_tags([added]);
+        assert_eq!(cached_body(&cache, "key").await, None);
+    }
+
+    #[test]
+    fn a_page_gets_the_tags_of_what_it_fetched() {
+        let ctx = RequestContext::new("/test".to_string());
+        ctx.fetch_tags.lock().push("posts".to_string());
+        ctx.record_render(false, vec!["users".to_string()]);
+        assert_eq!(
+            ctx.render_cache_info().map(|info| info.cache_tags),
+            Some(vec!["posts".to_string(), "users".to_string()])
+        );
     }
 }

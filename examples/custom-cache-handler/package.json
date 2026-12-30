@@ -1,0 +1,22 @@
+{
+  "name": "custom-cache-handler",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "rari dev",
+    "build": "rari build",
+    "start": "rari start",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "rari": "workspace:*",
+    "react": "catalog:react",
+    "react-dom": "catalog:react"
+  },
+  "devDependencies": {
+    "@types/react": "catalog:react",
+    "@types/react-dom": "catalog:react",
+    "typescript": "catalog:typescript",
+    "vite": "catalog:build"
+  }
+}

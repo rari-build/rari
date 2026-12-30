@@ -19,6 +19,7 @@ export interface ServerCacheControlConfig {
 }
 
 export interface ServerCacheLayerConfig {
+  /** `memory`, `redis`, `noop`, or a name from `cache.handlers`. */
   readonly handler?: string
   readonly url?: string
   readonly maxEntries?: number
@@ -29,6 +30,8 @@ export interface ServerCacheLayerConfig {
 export interface ServerCacheConfig {
   readonly maxBytes?: number
   readonly layers?: Readonly<Record<string, ServerCacheLayerConfig>>
+  /** Modules with a `CacheHandler` as default export, by the name layers use for them. */
+  readonly handlers?: Readonly<Record<string, string>>
 }
 
 export interface ServerUseCacheConfig {
