@@ -801,7 +801,14 @@ async fn handle_js_request(
             clear_page_cache_tags(js_runtime);
             reset_use_cache_dynamic_context(js_runtime);
             sync_action_form_state_for_context(js_runtime, &request_context);
-            js_runtime.op_state().borrow_mut().put(request_context);
+            {
+                let op_state = js_runtime.op_state();
+                let mut borrowed = op_state.borrow_mut();
+                if let Some(store) = borrowed.try_borrow_mut::<RequestContextStore>() {
+                    store.track(&request_context);
+                }
+                borrowed.put(request_context);
+            }
             let _ = result_tx.send(Ok(()));
         }
         JsRequest::ClearRequestContextIfMatches { expected_context, result_tx } => {

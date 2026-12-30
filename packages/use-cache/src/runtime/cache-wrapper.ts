@@ -73,24 +73,53 @@ function splitCapturedValues(
 
 const warnedFunctions = new Set<string>()
 
-async function warnAboutUncacheableLocals(
-  id: string,
-  { name, values }: LocalValues,
-): Promise<void> {
-  if (warnedFunctions.has(id)) return
-
+async function uncacheableNames(values: Readonly<Record<string, unknown>>): Promise<string[]> {
   const checked = await Promise.all(
-    Object.entries(values).map(async ([variable, value]) => {
+    Object.entries(values).map(async ([name, value]) => {
       const { complete } = await encodeCacheKeyParts([value])
-      return complete ? [] : [`\`${variable}\``]
+      return complete ? [] : [`\`${name}\``]
     }),
   )
-  const variables = checked.flat()
-  if (variables.length === 0 || warnedFunctions.has(id)) return
+  return checked.flat()
+}
 
+function isPlainObject(value: unknown): value is Readonly<Record<string, unknown>> {
+  if (typeof value !== 'object' || value === null) return false
+  const prototype: unknown = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
+async function describeUncacheableArgument(value: unknown, index: number): Promise<string[]> {
+  const { complete } = await encodeCacheKeyParts([value])
+  if (complete) return []
+
+  const argument = `argument ${index + 1}`
+  if (!isPlainObject(value) || '$$typeof' in value) return [argument]
+
+  const properties = await uncacheableNames(value)
+  const isPartlyCacheable = properties.length > 0 && properties.length < Object.keys(value).length
+  return isPartlyCacheable ? [`${properties.join(', ')} in ${argument}`] : [argument]
+}
+
+async function warnNotCached(
+  id: string,
+  name: string,
+  passed: readonly unknown[],
+  locals: LocalValues | undefined,
+): Promise<void> {
+  if (warnedFunctions.has(id)) return
   warnedFunctions.add(id)
+
+  const [captured, received] = await Promise.all([
+    uncacheableNames(locals?.values ?? {}),
+    Promise.all(passed.map(describeUncacheableArgument)),
+  ])
+  const reasons = [
+    ...(captured.length > 0 ? [`${captured.join(', ')} from the function around it`] : []),
+    ...received.flat(),
+  ]
   console.warn(
-    `[rari] \`${name}\` has 'use cache' but isn't being cached, because it uses ${variables.join(', ')} from the function around it and that can't be part of a cache key. Use plain values, or create it inside \`${name}\` or at the top of the file.`,
+    `[rari] \`${name}\` has 'use cache' but isn't being cached, because it uses ${reasons.join(' and ')}, which can't be part of a cache key. Use plain values, or move 'use cache' to a function that doesn't need it.`,
   )
 }
 
@@ -98,6 +127,7 @@ async function cacheKey(
   buildId: string,
   kind: string,
   id: string,
+  name: string,
   args: readonly unknown[],
   locals: LocalValues | undefined,
 ): Promise<string | undefined> {
@@ -107,7 +137,7 @@ async function cacheKey(
     encodeCacheKeyParts(locals ? [locals.values, ...passed] : passed),
   ])
   if (!input.complete) {
-    if (locals) await warnAboutUncacheableLocals(id, locals)
+    warnNotCached(id, name, passed, locals).catch(() => {})
     return undefined
   }
 
@@ -193,14 +223,16 @@ export function $$cache__<Args extends unknown[]>(
   const caller = currentCacheContext()
   if (kind === 'private') markUseCacheDynamicContext()
 
-  const promise = cacheKey(buildId, kind, id, args, locals).then(async key => {
-    const { value, tags } =
-      key === undefined
-        ? await compute(kind, fn, args)
-        : await joinOrStart(kind, getStorage(kind), key, fn, args)
-    passTagsToCaller(caller, tags)
-    return value
-  })
+  const promise = cacheKey(buildId, kind, id, locals?.name ?? fn.name, args, locals).then(
+    async key => {
+      const { value, tags } =
+        key === undefined
+          ? await compute(kind, fn, args)
+          : await joinOrStart(kind, getStorage(kind), key, fn, args)
+      passTagsToCaller(caller, tags)
+      return value
+    },
+  )
 
   // oxlint-disable-next-line typescript/only-throw-error intentional Promise throw for use-cache suspend
   throw promise

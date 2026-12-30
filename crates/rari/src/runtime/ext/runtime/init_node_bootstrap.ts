@@ -26,6 +26,7 @@ interface RariRequestStore {
   streamId?: string
   capturedElement?: unknown
   state?: Record<string, unknown>
+  renderCache?: Map<unknown, unknown>
 }
 
 const requestStorage = new AsyncLocalStorage<RariRequestStore>()
@@ -60,14 +61,36 @@ for (const key of REQUEST_SCOPED_KEYS) {
   })
 }
 
+const renderCaches = new Map<string, Map<unknown, unknown>>()
+
+function renderCacheFor(requestId: string): Map<unknown, unknown> {
+  const existing = renderCaches.get(requestId)
+  if (existing) return existing
+
+  for (const id of renderCaches.keys())
+    if (core.ops.op_rari_is_request_active(id) !== true) renderCaches.delete(id)
+
+  const cache = new Map<unknown, unknown>()
+  renderCaches.set(requestId, cache)
+  return cache
+}
+
 rari.startRenderCache = () => {
-  const state = requestStorage.getStore()?.state
-  if (state) state.renderCache = new Map<unknown, unknown>()
+  const store = requestStorage.getStore()
+  if (store && !store.renderCache && store.requestId !== '') renderCacheFor(store.requestId)
 }
 rari.renderCache = () => {
-  const cache = requestStorage.getStore()?.state?.renderCache
-  return cache instanceof Map ? cache : undefined
+  const store = requestStorage.getStore()
+  return store?.renderCache ?? renderCaches.get(store?.requestId ?? '')
 }
+rari.runWithRenderCache = (requestId: string, run: () => unknown) =>
+  requestStorage.run(
+    {
+      requestId: '',
+      renderCache: requestId === '' ? new Map<unknown, unknown>() : renderCacheFor(requestId),
+    },
+    run,
+  )
 
 rari.runInRequest = (requestId: string, run: () => unknown) =>
   requestStorage.run({ requestId, state: {} }, run)

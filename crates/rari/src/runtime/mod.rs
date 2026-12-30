@@ -28,6 +28,8 @@ pub const DEFAULT_JS_POOL_SIZE: usize = 1;
 pub struct CollectedMetadata {
     pub metadata: Value,
     pub cacheable: bool,
+    pub is_dynamic: bool,
+    pub cache_tags: Vec<String>,
 }
 
 pub fn merge_metadata_list(items: &[Value]) -> Value {
@@ -41,6 +43,48 @@ pub fn merge_metadata_list(items: &[Value]) -> Value {
 
 const COLLECT_METADATA_SCRIPT: &str = "globalThis['~rari'].metadataCollector.collectDetailed(\
     __rariArgs.layoutPaths, __rariArgs.pagePath, __rariArgs.params, __rariArgs.searchParams)";
+
+fn metadata_args(
+    layout_paths: &[String],
+    page_path: &str,
+    params: &FxHashMap<String, ParamValue>,
+    search_params: &FxHashMap<String, Vec<String>>,
+) -> Result<String, RariError> {
+    serde_json::to_string(&serde_json::json!({
+        "layoutPaths": layout_paths,
+        "pagePath": page_path,
+        "params": params,
+        "searchParams": search_params,
+    }))
+    .map_err(|e| RariError::serialization(e.to_string()))
+}
+
+fn parse_collected_metadata(collected: &Value) -> Result<CollectedMetadata, RariError> {
+    let metadata_array = collected.get("metadata").and_then(Value::as_array).ok_or_else(|| {
+        RariError::serialization("Expected metadata list to be an array".to_string())
+    })?;
+    let flag = |name: &str| collected.get(name).and_then(Value::as_bool).unwrap_or(false);
+
+    Ok(CollectedMetadata {
+        metadata: merge_metadata_list(metadata_array),
+        cacheable: flag("cacheable"),
+        is_dynamic: flag("dynamic"),
+        cache_tags: collected
+            .get("cacheTags")
+            .and_then(Value::as_array)
+            .map(|tags| tags.iter().filter_map(|tag| tag.as_str().map(str::to_string)).collect())
+            .unwrap_or_default(),
+    })
+}
+
+/// Runs a script that isn't tied to a request in JS with that request's `React.cache`.
+pub(crate) fn with_render_cache(request_context: Option<&RequestContext>, script: &str) -> String {
+    let request_id = serde_json::to_string(request_context.map_or("", RequestContext::request_id))
+        .unwrap_or_else(|_| "\"\"".to_string());
+    format!(
+        "(globalThis['~rari']?.runWithRenderCache ?? ((_id, run) => run()))({request_id}, () => ({script}))"
+    )
+}
 
 pub struct JsExecutionRuntime {
     pool: Arc<JsRuntimePool>,
@@ -101,6 +145,13 @@ impl JsExecutionRuntime {
         &self,
     ) -> Result<(PooledRuntime, factory::StreamingSlotGuard), RariError> {
         self.pool.pick_runtime_for_streaming().await
+    }
+
+    pub async fn pick_runtime_for_request(
+        &self,
+        request_context: &RequestContext,
+    ) -> Result<(PooledRuntime, factory::StreamingSlotGuard), RariError> {
+        self.pool.pick_runtime_for_request(request_context).await
     }
 
     pub fn quarantine_if_runtime_matches(
@@ -180,33 +231,39 @@ impl JsExecutionRuntime {
         params: FxHashMap<String, ParamValue>,
         search_params: FxHashMap<String, Vec<String>>,
     ) -> Result<CollectedMetadata, RariError> {
-        let data = serde_json::json!({
-            "layoutPaths": layout_paths,
-            "pagePath": page_path,
-            "params": params,
-            "searchParams": search_params,
-        });
-
-        let data_json =
-            serde_json::to_string(&data).map_err(|e| RariError::serialization(e.to_string()))?;
-
+        let args = metadata_args(&layout_paths, &page_path, &params, &search_params)?;
         let collected = self
-            .execute_script_with_args(
+            .execute_script_with_args("collect_metadata".to_string(), COLLECT_METADATA_SCRIPT, args)
+            .await?;
+        parse_collected_metadata(&collected)
+    }
+
+    /// Collects metadata as part of a request, so `generateMetadata` can read its cookies and
+    /// headers and shares `React.cache` with the page.
+    pub async fn collect_request_metadata(
+        &self,
+        request_context: Arc<RequestContext>,
+        layout_paths: Vec<String>,
+        page_path: String,
+        params: FxHashMap<String, ParamValue>,
+        search_params: FxHashMap<String, Vec<String>>,
+    ) -> Result<CollectedMetadata, RariError> {
+        let args = metadata_args(&layout_paths, &page_path, &params, &search_params)?;
+        let args_literal =
+            serde_json::to_string(&args).map_err(|e| RariError::serialization(e.to_string()))?;
+        let script =
+            format!("((__rariArgs) => ({COLLECT_METADATA_SCRIPT}))(JSON.parse({args_literal}))");
+        let collected = self
+            .execute_script_in_request(
+                Arc::clone(&request_context),
                 "collect_metadata".to_string(),
-                COLLECT_METADATA_SCRIPT,
-                data_json,
+                script,
+                None,
             )
             .await?;
-
-        let metadata_array =
-            collected.get("metadata").and_then(Value::as_array).ok_or_else(|| {
-                RariError::serialization("Expected metadata list to be an array".to_string())
-            })?;
-
-        Ok(CollectedMetadata {
-            metadata: merge_metadata_list(metadata_array),
-            cacheable: collected.get("cacheable").and_then(Value::as_bool).unwrap_or(false),
-        })
+        let collected = parse_collected_metadata(&collected)?;
+        request_context.record_metadata(collected.is_dynamic, collected.cache_tags.clone());
+        Ok(collected)
     }
 
     pub async fn execute_function(
@@ -319,7 +376,7 @@ mod tests {
     use tokio::sync::mpsc;
     use uuid::Uuid;
 
-    use super::JsExecutionRuntime;
+    use super::{JsExecutionRuntime, with_render_cache};
     use crate::{
         error::RariError,
         server::{middleware::request_context::RequestContext, routing::types::ParamValue},
@@ -548,6 +605,32 @@ mod tests {
             error.to_string().contains("Promise resolution timeout"),
             "unexpected error: {error}"
         );
+    }
+
+    #[tokio::test]
+    async fn renders_share_react_cache_within_one_request_only() {
+        let runtime = JsExecutionRuntime::with_pool_size(None, 1);
+        let count = "(async () => { const rari = globalThis['~rari']; rari.startRenderCache(); \
+             await new Promise((resolve) => setTimeout(resolve, 1)); \
+             const cache = rari.renderCache(); \
+             cache.set('count', (cache.get('count') ?? 0) + 1); \
+             return cache.get('count'); })()";
+        let in_request = |ctx: &Arc<RequestContext>| {
+            runtime.execute_script_in_request(Arc::clone(ctx), "count".into(), count.into(), None)
+        };
+        let outside = |ctx: Option<&RequestContext>| {
+            runtime.execute_script("count".into(), with_render_cache(ctx, count))
+        };
+        let ada = Arc::new(RequestContext::new("/".to_string()));
+        let bob = Arc::new(RequestContext::new("/".to_string()));
+
+        assert_eq!(in_request(&ada).await.expect("metadata"), 1);
+        assert_eq!(in_request(&ada).await.expect("render"), 2);
+        assert_eq!(outside(Some(&ada)).await.expect("leased render"), 3);
+        assert_eq!(in_request(&bob).await.expect("other request"), 1);
+        assert_eq!(outside(None).await.expect("no request"), 1);
+        assert_eq!(outside(None).await.expect("no request"), 1);
+        assert_eq!(in_request(&ada).await.expect("still active"), 4);
     }
 
     #[tokio::test]

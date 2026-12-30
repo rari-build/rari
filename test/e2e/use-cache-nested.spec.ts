@@ -14,6 +14,7 @@ test.describe('Nested use cache functions', () => {
     }
 
     const sessions = Array.from({ length: 12 }, (_, i) => `nested-${Date.now()}-${i}`)
+    await visit('warm-up')
     const visits = await Promise.all(sessions.map(visit))
 
     for (const { session, html } of visits) {

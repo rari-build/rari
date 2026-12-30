@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::{
     error::RariError,
     rendering::layout::{LayoutRenderer, create_layout_context},
-    runtime::{factory::JsRuntimeInterface, ops::BinarySlot},
+    runtime::{factory::JsRuntimeInterface, ops::BinarySlot, with_render_cache},
     server::{
         ServerState,
         cache::revalidate::{
@@ -571,7 +571,13 @@ async fn compose_action_refresh_route(
     );
     if let Some(runtime) = sticky_runtime {
         layout_renderer
-            .compose_route_for_action_refresh_on(runtime, &route_match, &context, search)
+            .compose_route_for_action_refresh_on(
+                runtime,
+                &route_match,
+                &context,
+                &request_context,
+                search,
+            )
             .await?;
     } else {
         layout_renderer
@@ -679,18 +685,19 @@ async fn handle_server_action_at_path(
         ));
     }
 
-    let (action_handle, _action_load) = match runtime.pick_runtime_for_streaming().await {
-        Ok(picked) => picked,
-        Err(e) => {
-            tracing::error!("Failed to pick a JS runtime for server action: {}", e);
-            return Ok(action_failure_response(
-                &state,
-                &request_context,
-                is_document_form_post,
-                &e,
-            ));
-        }
-    };
+    let (action_handle, _action_load) =
+        match runtime.pick_runtime_for_request(&request_context).await {
+            Ok(picked) => picked,
+            Err(e) => {
+                tracing::error!("Failed to pick a JS runtime for server action: {}", e);
+                return Ok(action_failure_response(
+                    &state,
+                    &request_context,
+                    is_document_form_post,
+                    &e,
+                ));
+            }
+        };
     let action_runtime = Arc::clone(action_handle.runtime());
     let mut discard_result = DiscardActionResult {
         runtime: Some(Arc::clone(&action_runtime)),
@@ -848,6 +855,7 @@ async fn handle_server_action_at_path(
         serde_json::to_string(flight_binary.key()).unwrap_or_default(),
         serde_json::to_string(request_context.request_id()).unwrap_or_default()
     );
+    let encode_script = with_render_cache(Some(&request_context), &encode_script);
     discard_result.runtime = None;
     let flight_body = match async {
         leased.execute_script("encode_action_flight".to_string(), encode_script).await?;

@@ -31,7 +31,6 @@ const REQUEST_ID_GLOBAL: &str = "~rari_script_request_id";
 pub(super) struct PendingRequestScript {
     promise: v8::Global<v8::Value>,
     request_id: String,
-    owns_context: bool,
     stream_sender_id: Option<String>,
     result_tx: Option<oneshot::Sender<Result<Value, RariError>>>,
     start: Instant,
@@ -53,20 +52,16 @@ fn wrap_in_request(script_code: &str) -> String {
     )
 }
 
-fn register_context(js_runtime: &JsRuntime, request_context: Arc<RequestContext>) -> bool {
+fn register_context(js_runtime: &JsRuntime, request_context: Arc<RequestContext>) {
     let op_state = js_runtime.op_state();
     let mut borrowed = op_state.borrow_mut();
     if let Some(store) = borrowed.try_borrow_mut::<RequestContextStore>() {
-        if store.get(request_context.request_id()).is_some() {
-            return false;
-        }
         store.insert(request_context);
     } else {
         let mut store = RequestContextStore::default();
         store.insert(request_context);
         borrowed.put(store);
     }
-    true
 }
 
 fn register_stream_sender(js_runtime: &JsRuntime, stream_id: &str, sender: ChunkSender) -> bool {
@@ -132,7 +127,7 @@ pub(super) fn start_request_script(
     result_tx: oneshot::Sender<Result<Value, RariError>>,
 ) -> Result<Option<PendingRequestScript>, RariError> {
     let request_id = request_context.request_id().to_string();
-    let owns_context = register_context(js_runtime, request_context);
+    register_context(js_runtime, request_context);
     let stream_id = stream.as_ref().map(|stream| stream.id.clone());
     let stream_sender_id =
         match stream.and_then(|stream| stream.chunk_sender.map(|s| (stream.id, s))) {
@@ -140,9 +135,7 @@ pub(super) fn start_request_script(
             None => None,
         };
     let release = |js_runtime: &JsRuntime| {
-        if owns_context {
-            unregister_context(js_runtime, &request_id);
-        }
+        unregister_context(js_runtime, &request_id);
         release_stream_sender(js_runtime, stream_sender_id.as_deref(), None);
     };
 
@@ -179,7 +172,6 @@ pub(super) fn start_request_script(
         return Ok(Some(PendingRequestScript {
             promise: value,
             request_id,
-            owns_context,
             stream_sender_id,
             result_tx: Some(result_tx),
             start: Instant::now(),
@@ -246,9 +238,7 @@ pub(super) fn check_pending_request_scripts(
                 _ => return true,
             },
         };
-        if script.owns_context {
-            unregister_context(js_runtime, &script.request_id);
-        }
+        unregister_context(js_runtime, &script.request_id);
         release_stream_sender(
             js_runtime,
             script.stream_sender_id.as_deref(),
@@ -278,9 +268,7 @@ pub(super) fn fail_pending_request_scripts(
     pending: &mut Vec<PendingRequestScript>,
 ) {
     for mut script in pending.drain(..) {
-        if script.owns_context {
-            unregister_context(js_runtime, &script.request_id);
-        }
+        unregister_context(js_runtime, &script.request_id);
         release_stream_sender(
             js_runtime,
             script.stream_sender_id.as_deref(),

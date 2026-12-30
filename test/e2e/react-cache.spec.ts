@@ -21,7 +21,7 @@ test.describe('React.cache', () => {
     expect(new Set(pages.map(html => testId(html, 'before'))).size).toBe(pages.length)
   })
 
-  test('shares values between the root layout and the page of one request only', async ({
+  test('shares values between metadata, the root layout and the page of one request only', async ({
     request,
   }) => {
     const visitors = Array.from({ length: 12 }, (_, i) => `visitor-${i}`)
@@ -32,6 +32,32 @@ test.describe('React.cache', () => {
       }),
     )
 
-    expect(traces).toEqual(visitors.map(visitor => `root-layout,${visitor}`))
+    expect(traces).toEqual(visitors.map(visitor => `metadata-${visitor},root-layout,${visitor}`))
+  })
+
+  for (const mode of ['document', 'navigation'] as const) {
+    test(`shares values while streaming a ${mode}`, async ({ request }) => {
+      const visitors = Array.from({ length: 12 }, (_, i) => `visitor-${i}`)
+      await Promise.all(
+        visitors.map(async visitor => {
+          const accept = mode === 'document' ? 'text/html' : 'text/x-component'
+          const response = await request.get('/react-cache-streaming', {
+            headers: { 'x-visitor': visitor, accept },
+          })
+          const body = await response.text()
+          expect(body).toContain(`metadata-${visitor},root-layout`)
+          expect(body).toContain(`Streaming for ${visitor}`)
+          for (const other of visitors)
+            if (other !== visitor) expect(body).not.toContain(`metadata-${other},`)
+        }),
+      )
+    })
+  }
+
+  test('never caches a title that depends on the visitor', async ({ request }) => {
+    for (const visitor of ['ada', 'bob', 'ada']) {
+      const response = await request.get('/metadata-visitor', { headers: { 'x-visitor': visitor } })
+      expect(await response.text()).toMatch(new RegExp(`<title[^>]*>Hello ${visitor}</title>`))
+    }
   })
 })

@@ -35,12 +35,14 @@ export default async function ReactCachePage() {
       <p data-testid="after">{after.load}</p>
       <p data-testid="other">{other.load}</p>
       <p data-testid="default-import">{viaDefault.load}</p>
-      <p data-testid="trace">{[...renderTrace()].join(',')}</p>
+      <p data-testid="trace">{[...renderTrace()].sort().join(',')}</p>
       <Child />
     </div>
   )
 }
 
-export const metadata: Metadata = {
-  title: 'React.cache Test',
+export async function generateMetadata(): Promise<Metadata> {
+  const visitor = (await headers()).get('x-visitor') ?? 'none'
+  renderTrace().add(`metadata-${visitor}`)
+  return { title: `React.cache for ${visitor}` }
 }

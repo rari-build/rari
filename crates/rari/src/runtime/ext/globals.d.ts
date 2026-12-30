@@ -134,7 +134,12 @@ interface GlobalThis {
         pagePath: string,
         params: Readonly<Record<string, string>>,
         searchParams: Readonly<Record<string, string>>,
-      ) => Promise<{ metadata: unknown[]; cacheable: boolean }>
+      ) => Promise<{
+        metadata: unknown[]
+        cacheable: boolean
+        dynamic: boolean
+        cacheTags: string[]
+      }>
     }
     injectMetadataIntoDocument?: (element: unknown, metadata: unknown) => unknown
     buildMetadataHeadElements?: (metadata: unknown) => unknown[]
@@ -181,6 +186,7 @@ interface GlobalThis {
     currentRequestId?: () => string
     runInRequest?: (requestId: string, run: () => unknown) => unknown
     startRenderCache?: () => void
+    runWithRenderCache?: (requestId: string, run: () => unknown) => unknown
     renderCache?: () => Map<unknown, unknown> | undefined
     renderStreamingDocument?: (
       options: Readonly<{

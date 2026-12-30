@@ -19,6 +19,8 @@ interface ExtractedMetadata {
 interface CollectedMetadata {
   readonly metadata: PageMetadata[]
   readonly cacheable: boolean
+  readonly dynamic: boolean
+  readonly cacheTags: string[]
 }
 
 const FILE_URL_REGEX = /^file:\/\/.*\/app\//
@@ -72,6 +74,8 @@ async function collectDetailed(
   params: Readonly<Record<string, string>>,
   searchParams: Readonly<Record<string, string>>,
 ): Promise<CollectedMetadata> {
+  const rari = g['~rari']
+  rari?.startRenderCache?.()
   const extracted: ExtractedMetadata[] = []
   for (const layoutPath of layoutPaths)
     extracted.push(await extractMetadata(layoutPath, params, searchParams))
@@ -80,6 +84,8 @@ async function collectDetailed(
   return {
     metadata: extracted.map(item => item.metadata),
     cacheable: extracted.every(item => item.kind === 'none' || item.kind === 'static'),
+    dynamic: (rari?.useCacheDynamicDepth ?? 0) > 0,
+    cacheTags: [...(rari?.pageCacheTags ?? [])],
   }
 }
 
