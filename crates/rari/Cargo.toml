@@ -122,7 +122,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
 # === System Integration ===
-hyper-util = { version = "0.1.23", features = ["client-legacy", "tokio"] }
+hyper-util = { version = "0.1.23", features = ["client-legacy", "client-proxy", "tokio"] }
 libc = { workspace = true }
 nix = { workspace = true, features = ["term"] }
 sys_traits = { workspace = true }

@@ -7,14 +7,13 @@ use std::{
         Arc, PoisonError, RwLock,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
 
 use bytes::Bytes;
 use cow_utils::CowUtils;
 use futures::stream::{self, StreamExt};
 use image::{DynamicImage, imageops::FilterType};
-use reqwest::{Client, header::LOCATION, redirect::Policy};
+use reqwest::header::LOCATION;
 use rustc_hash::FxHashMap;
 use sha2::{Digest, Sha256};
 use tokio::{
@@ -29,7 +28,7 @@ use super::{
     ImageError,
     cache::ImageCache,
     config::{ImageConfig, LocalPattern, RemotePattern},
-    remote_address::{PublicResolver, is_private_address},
+    remote_address::{RemoteImageClient, is_private_address},
     types::{
         BLUR_PLACEHOLDER_QUALITY, BLUR_PLACEHOLDER_WIDTH, DEFAULT_IMAGE_QUALITY, ImageFormat,
         OptimizeParams, OptimizedImage,
@@ -190,7 +189,7 @@ pub struct PreloadImage {
 pub struct ImageOptimizer {
     cache: Arc<ImageCache>,
     config: ImageConfig,
-    http_client: Client,
+    http_client: RemoteImageClient,
     project_path: PathBuf,
     processing_semaphore: Arc<Semaphore>,
     concurrency: usize,
@@ -230,13 +229,7 @@ impl ImageOptimizer {
         };
 
         #[expect(clippy::expect_used, reason = "Infallible operation with valid inputs")]
-        let http_client = Client::builder()
-            .redirect(Policy::none())
-            .timeout(Duration::from_secs(30))
-            .connect_timeout(Duration::from_secs(10))
-            .dns_resolver(Arc::new(PublicResolver::from_env()))
-            .build()
-            .expect("Failed to create HTTP client");
+        let http_client = RemoteImageClient::from_env().expect("Failed to create HTTP client");
 
         let mut concurrency = config.optimization_concurrency.unwrap_or(DEFAULT_CONCURRENCY);
         if concurrency == 0 {
@@ -1385,11 +1378,7 @@ impl ImageOptimizer {
 
     async fn make_validated_request(&self, url: &str) -> Result<reqwest::Response, ImageError> {
         let validated_url = self.validate_remote_url(url)?;
-        self.http_client
-            .get(validated_url)
-            .send()
-            .await
-            .map_err(|e| ImageError::FetchError(e.to_string()))
+        self.http_client.get(validated_url).await.map_err(|e| ImageError::FetchError(e.to_string()))
     }
 
     async fn read_file_bytes_capped(
@@ -1834,6 +1823,7 @@ mod tests {
         env, fs,
         path::PathBuf,
         sync::atomic::{AtomicU64, Ordering},
+        time::Duration,
     };
 
     use tokio::time;

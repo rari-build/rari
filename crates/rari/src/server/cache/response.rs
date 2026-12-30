@@ -461,7 +461,7 @@ impl ResponseCache {
 
                 let params_str = sorted_params
                     .iter()
-                    .map(|(k, v)| format!("{k}={v}"))
+                    .map(|(k, v)| format!("{}={}", urlencoding::encode(k), urlencoding::encode(v)))
                     .collect::<Vec<_>>()
                     .join("&");
 
