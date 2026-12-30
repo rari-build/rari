@@ -1,15 +1,23 @@
 import type { ProxyConfig, ProxyManifest, ProxyRule } from '@/proxy/http/types'
 
-const RUNTIME_MARKER_REGEX =
-  /\.cookies\b|\.headers\b|\.searchParams\b|\.geo\b|\.ip\b|\bwaitUntil\b|\bfetch\s*\(|RariResponse\.json\b|\.startsWith\s*\(|\.includes\s*\(|\.endsWith\s*\(|\bawait\b|`[^`]*\$\{/
+const REQUEST_DATA_MARKER_REGEX =
+  /\.cookies\b|\.headers\b|\.searchParams\b|\.geo\b|\.ip\b|\bwaitUntil\b|\bfetch\s*\(|RariResponse\.json\b|\bawait\b/
+const PATH_TEST_MARKER_REGEX = /\.(?:startsWith|includes|endsWith)(?=\s*\()/
+const TEMPLATE_EXPRESSION_REGEX = /`[^`]*\$\{/
 
 const REDIRECT_OR_REWRITE_CALL_REGEX = /RariResponse\.(?:redirect|rewrite)\s*\(/
 
 const IF_ACTION_REGEX =
-  /if\s*\(([^)]+)\)(?:\s*\{)?\s+return\s+RariResponse\.(redirect|rewrite)\(\s*new\s+URL\(\s*(['"`])([^'"`]+)\3\s*,[^)]+\)(?:\s*,\s*(\d+))?\s*\)/g
+  /if\s*\(((?:[^)[]|\[[^\]]*\]\s*\.includes\([^()]*\))+)\)(?:\s*\{)?\s+return\s+RariResponse\.(redirect|rewrite)\(\s*new\s+URL\(\s*(['"`])([^'"`]+)\3\s*,[^)]+\)(?:\s*,\s*(\d+))?\s*\)/g
 
 const PATH_EQUALITY_CLAUSE_REGEX =
   /^(?:(request\.rariUrl\.pathname|pathname|normalizedPath)\s*(?:===|==)\s*(['"`])([^'"`]+)\2|(['"`])([^'"`]+)\4\s*(?:===|==)\s*(request\.rariUrl\.pathname|pathname|normalizedPath))$/
+
+const PATH_LIST_CLAUSE_REGEX =
+  /^\[([^\]]*)\]\s*\.includes\(\s*(request\.rariUrl\.pathname|pathname|normalizedPath)\s*\)$/
+
+const PASS_THROUGH_RETURN_REGEX =
+  /\breturn(?:\s+RariResponse\.next\b|\s+undefined\b|[ \t]*[;}\r\n])/g
 
 const CONFIG_EXPORT_REGEX = /export\s+const\s+config\s*=/
 const CONFIG_OBJECT_EXPORT_REGEX = /export\s+const\s+config\s*=\s*\{/
@@ -27,6 +35,7 @@ export interface ProxyAnalysis {
   readonly requiresRuntime: boolean
   readonly rules: readonly ProxyRule[]
   readonly matcher?: ProxyManifest['matcher']
+  readonly runtimeReason?: string
 }
 
 function isPermanentStatus(status: number | undefined): boolean {
@@ -646,6 +655,23 @@ function resolveModuleLevelMatcherBinding(code: string): {
   return bindings[0] ?? null
 }
 
+function parsePathClause(
+  clause: string,
+): { readonly ref: string; readonly paths: readonly string[] } | null {
+  const list = PATH_LIST_CLAUSE_REGEX.exec(clause)
+  if (list != null) {
+    const { matcher: paths } = parseStaticStringArrayBody(list[1])
+    return paths != null ? { ref: list[2], paths } : null
+  }
+
+  const match = PATH_EQUALITY_CLAUSE_REGEX.exec(clause)
+  if (match == null) return null
+
+  const ref = match[1] || match[6] || ''
+  const path = match[3] || match[5] || ''
+  return ref !== '' && path !== '' ? { ref, paths: [path] } : null
+}
+
 function extractStaticPathSources(condition: string): string[] | null {
   const trimmed = condition.trim()
   if (trimmed === '' || trimmed.includes('&&')) return null
@@ -655,16 +681,12 @@ function extractStaticPathSources(condition: string): string[] | null {
   let pathRef: string | undefined
 
   for (const clause of clauses) {
-    const match = PATH_EQUALITY_CLAUSE_REGEX.exec(clause.trim())
-    if (match == null) return null
+    const parsed = parsePathClause(clause.trim())
+    if (parsed == null) return null
+    if (pathRef == null) pathRef = parsed.ref
+    else if (pathRef !== parsed.ref) return null
 
-    const ref = match[1] || match[6] || ''
-    const path = match[3] || match[5] || ''
-    if (ref === '' || path === '') return null
-    if (pathRef == null) pathRef = ref
-    else if (pathRef !== ref) return null
-
-    paths.push(path)
+    paths.push(...parsed.paths)
   }
 
   return paths.length > 0 ? paths : null
@@ -698,6 +720,28 @@ function extractStaticRules(code: string): ProxyRule[] {
   }
 
   return rules
+}
+
+function withoutStaticConditions(code: string): string {
+  return code.replace(IF_ACTION_REGEX, (statement: string, condition: string) =>
+    extractStaticPathSources(condition) != null ? statement.replace(condition, '') : statement,
+  )
+}
+
+function findRuntimeReason(code: string): string | undefined {
+  const pathTest = PATH_TEST_MARKER_REGEX.exec(code)
+  if (pathTest != null) return `it uses \`${pathTest[0]}()\``
+  if (REDIRECT_OR_REWRITE_CALL_REGEX.test(code.replace(IF_ACTION_REGEX, '')))
+    return 'some of its redirects or rewrites are not plain path checks'
+  return undefined
+}
+
+function hasLogicOutsideRules(code: string): boolean {
+  const rest = code.replace(IF_ACTION_REGEX, '')
+  return (
+    REDIRECT_OR_REWRITE_CALL_REGEX.test(rest) ||
+    [...rest.matchAll(PASS_THROUGH_RETURN_REGEX)].length > 1
+  )
 }
 
 function extractExportedConfigObject(code: string): string | null {
@@ -1057,18 +1101,40 @@ function extractMatcher(code: string): {
 export function analyzeProxySource(code: string): ProxyAnalysis {
   const { matcher, forceRuntime } = extractMatcher(code)
 
-  if (forceRuntime || RUNTIME_MARKER_REGEX.test(code)) {
-    return { requiresRuntime: true, rules: [], ...(matcher != null ? { matcher } : {}) }
+  const matcherField = matcher != null ? { matcher } : {}
+  const dynamicCode = withoutStaticConditions(code)
+
+  if (
+    forceRuntime ||
+    REQUEST_DATA_MARKER_REGEX.test(dynamicCode) ||
+    TEMPLATE_EXPRESSION_REGEX.test(dynamicCode)
+  ) {
+    return { requiresRuntime: true, rules: [], ...matcherField }
   }
 
   const hasRedirectOrRewrite = REDIRECT_OR_REWRITE_CALL_REGEX.test(code)
   const rules = extractStaticRules(code)
 
-  if (hasRedirectOrRewrite && rules.length === 0) {
-    return { requiresRuntime: true, rules: [], ...(matcher != null ? { matcher } : {}) }
+  if (
+    PATH_TEST_MARKER_REGEX.test(dynamicCode) ||
+    (hasRedirectOrRewrite && (rules.length === 0 || hasLogicOutsideRules(code)))
+  ) {
+    const runtimeReason = findRuntimeReason(dynamicCode)
+    return {
+      requiresRuntime: true,
+      rules: [],
+      ...matcherField,
+      ...(runtimeReason != null ? { runtimeReason } : {}),
+    }
   }
 
-  return { requiresRuntime: false, rules, ...(matcher != null ? { matcher } : {}) }
+  return { requiresRuntime: false, rules, ...matcherField }
+}
+
+export function getProxyRuntimeWarning(proxyFile: string, code: string): string | undefined {
+  const { runtimeReason } = analyzeProxySource(code)
+  if (runtimeReason == null) return undefined
+  return `[rari] ${proxyFile} runs JavaScript on every request it matches, because ${runtimeReason}. Exact path checks, like \`pathname === '/old'\` or \`['/a', '/b'].includes(pathname)\`, become static rules that don't need it.`
 }
 
 export function buildProxyManifest(options: {

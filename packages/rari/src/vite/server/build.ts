@@ -14,7 +14,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { buildProxyManifest } from '@/proxy/build/analyze'
+import { buildProxyManifest, getProxyRuntimeWarning } from '@/proxy/build/analyze'
 import { copyAppIconsToOutDir, parseAppIconsFromManifest } from '@/router/metadata/app-icons'
 import {
   EXPORTED_CONST_FUNCTION_REGEX,
@@ -733,6 +733,9 @@ export class ServerComponentBuilder {
     })
 
     if (!proxyManifest.requiresRuntime) this.serverComponents.delete(filePath)
+
+    const runtimeWarning = getProxyRuntimeWarning(relativePath, component.originalCode)
+    if (runtimeWarning != null) console.warn(runtimeWarning)
 
     await fs.promises.writeFile(proxyManifestPath, JSON.stringify(proxyManifest), 'utf-8')
   }
