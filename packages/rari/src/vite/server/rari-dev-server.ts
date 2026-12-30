@@ -1,5 +1,7 @@
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import process from 'node:process'
 import { createInterface } from 'node:readline'
 
 const LISTENING_LINE = /^rari dev server listening on (http:\/\/127\.0\.0\.1:\d+)$/
@@ -8,6 +10,12 @@ const FORCE_KILL_DELAY_MS = 5000
 const stoppingServers = new Set<Promise<void>>()
 
 export class RariDevServer {
+  private readonly token = randomBytes(32).toString('hex')
+  readonly requestHeaders: Readonly<Record<string, string>> = {
+    'Content-Type': 'application/json',
+    'x-rari-dev-token': this.token,
+  }
+
   private child: ChildProcess | null = null
   private currentUrl: string | null = null
   private stopped = false
@@ -29,7 +37,11 @@ export class RariDevServer {
     await Promise.all(stoppingServers)
     if (this.stopped) return null
 
-    const child = spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(command, args, {
+      ...options,
+      env: { ...(options.env ?? process.env), RARI_DEV_TOKEN: this.token },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
     this.child = child
 
     createInterface({ input: child.stdout }).on('line', line => {
@@ -114,6 +126,6 @@ export function setRariDevServer(viteConfig: object, server: RariDevServer): voi
   rariDevServers.set(viteConfig, server)
 }
 
-export function getRariDevServerUrl(viteConfig: object): string | null {
-  return rariDevServers.get(viteConfig)?.url ?? null
+export function getRariDevServer(viteConfig: object): RariDevServer | null {
+  return rariDevServers.get(viteConfig) ?? null
 }

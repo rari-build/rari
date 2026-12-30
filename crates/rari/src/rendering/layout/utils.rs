@@ -23,6 +23,7 @@ pub fn generate_cache_key(
     route_match: &AppRouteMatch,
     context: &LayoutRenderContext,
     cookie_header: Option<&str>,
+    origin: Option<&str>,
 ) -> u64 {
     let mut hasher = DefaultHasher::new();
 
@@ -45,6 +46,8 @@ pub fn generate_cache_key(
     if let Some(cookie_header) = cookie_header.filter(|value| !value.is_empty()) {
         cookie_header.hash(&mut hasher);
     }
+
+    origin.hash(&mut hasher);
 
     hasher.finish()
 }

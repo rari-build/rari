@@ -33,6 +33,11 @@ pub fn extract_headers(headers: &HeaderMap) -> FxHashMap<String, String> {
     header_map
 }
 
+/// Reads the value [`extract_headers`] would keep when a header is repeated.
+pub fn extracted_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get_all(name).iter().filter_map(|value| value.to_str().ok()).next_back()
+}
+
 #[expect(clippy::implicit_hasher)]
 pub fn filter_headers_for_components(
     headers: FxHashMap<String, String>,

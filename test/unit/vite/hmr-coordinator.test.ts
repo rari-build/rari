@@ -49,6 +49,7 @@ function isHmrErrorEventPayload(value: unknown): value is HmrErrorEventPayload {
 
 describe('hmr coordinator', () => {
   const TEST_DEBOUNCE_MS = 300
+  const REQUEST_HEADERS = { 'Content-Type': 'application/json', 'x-rari-dev-token': 'token' }
   const TEST_PORT = Number(
     process.env.PORT != null && process.env.PORT !== '' ? process.env.PORT : 3000,
   )
@@ -106,7 +107,10 @@ describe('hmr coordinator', () => {
     globalThis.fetch = mockFetch
 
     // @ts-expect-error partial ServerComponentBuilder mock for tests
-    coordinator = new HMRCoordinator(mockBuilder, () => `http://localhost:${TEST_PORT}`)
+    coordinator = new HMRCoordinator(mockBuilder, {
+      url: `http://localhost:${TEST_PORT}`,
+      requestHeaders: REQUEST_HEADERS,
+    })
   })
 
   afterEach(() => {
@@ -243,7 +247,7 @@ describe('hmr coordinator', () => {
         `http://localhost:${TEST_PORT}/_rari/hmr`,
         expect.objectContaining({
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: REQUEST_HEADERS,
           body: JSON.stringify({
             action: 'reload-component',
             component_id: componentId,

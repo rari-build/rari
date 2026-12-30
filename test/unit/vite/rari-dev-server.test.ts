@@ -2,7 +2,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:net'
 import process from 'node:process'
 import {
-  getRariDevServerUrl,
+  getRariDevServer,
   RariDevServer,
   setRariDevServer,
 } from '@rari/vite/server/rari-dev-server'
@@ -61,6 +61,18 @@ describe('rari dev server', () => {
     for (const url of urls) expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
     expect(urls[1]).not.toBe(urls[0])
     expect([first.url, second.url]).toEqual(urls)
+  })
+
+  it('gives its process the token its requests carry', async () => {
+    const first = createDevServer()
+    const second = createDevServer()
+    const firstToken = first.requestHeaders['x-rari-dev-token']
+    const script = `if (process.env.RARI_DEV_TOKEN !== '${firstToken}') process.exit(1)
+      ${LISTEN_AND_REPORT}`
+
+    expect(firstToken).toMatch(/^[0-9a-f]{64}$/)
+    expect(await run(first, script)).not.toBeNull()
+    expect(await run(second, script)).toBeNull()
   })
 
   it('has no address until the process reports one', async () => {
@@ -124,11 +136,11 @@ describe('rari dev server', () => {
   it('looks up the address by Vite config', async () => {
     const config = {}
     const server = createDevServer()
-    expect(getRariDevServerUrl(config)).toBeNull()
+    expect(getRariDevServer(config)?.url ?? null).toBeNull()
 
     setRariDevServer(config, server)
-    expect(getRariDevServerUrl(config)).toBeNull()
+    expect(getRariDevServer(config)?.url ?? null).toBeNull()
     const url = await run(server, LISTEN_AND_REPORT)
-    expect(getRariDevServerUrl(config)).toBe(url)
+    expect(getRariDevServer(config)?.url ?? null).toBe(url)
   })
 })

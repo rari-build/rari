@@ -10,7 +10,7 @@ use std::{
 };
 
 use axum::{
-    Router,
+    Extension, Router,
     body::HttpBody,
     extract::DefaultBodyLimit,
     middleware::{self},
@@ -66,6 +66,7 @@ use crate::{
             cors_preflight_response, root_handler, serve_static_asset, static_or_spa_handler,
         },
         vite::{
+            dev_token::{DevToken, require_dev_token},
             hmr::handle_hmr_action,
             rsc::{health_check, register_client_component, register_component},
             vite_proxy, vite_websocket_proxy,
@@ -327,6 +328,10 @@ impl Server {
     }
 
     fn build_router(config: &Config, state: ServerState) -> Router {
+        Self::build_router_with_token(config, state, DevToken::from_env())
+    }
+
+    fn build_router_with_token(config: &Config, state: ServerState, token: DevToken) -> Router {
         let medium_body_limit = DefaultBodyLimit::max(1024 * 1024);
 
         let image_optimizer = state.image_optimizer.clone().unwrap_or_else(|| {
@@ -368,8 +373,15 @@ impl Server {
             let large_body_limit = DefaultBodyLimit::max(50 * 1024 * 1024);
 
             router = router
-                .route("/_rari/register", routing::post(register_component))
-                .route("/_rari/register-client", routing::post(register_client_component))
+                .route(
+                    "/_rari/register",
+                    routing::post(register_component).layer(middleware::from_fn(require_dev_token)),
+                )
+                .route(
+                    "/_rari/register-client",
+                    routing::post(register_client_component)
+                        .layer(middleware::from_fn(require_dev_token)),
+                )
                 .layer(large_body_limit)
                 .route("/_rari/hmr", routing::post(handle_hmr_action))
                 .route("/_rari/hmr", routing::options(|| async { cors_preflight_response() }))
@@ -377,7 +389,8 @@ impl Server {
                 .route("/vite-server", routing::get(vite_websocket_proxy))
                 .route("/vite-server/", routing::get(vite_websocket_proxy))
                 .route("/vite-server/{*path}", routing::any(vite_proxy))
-                .route("/src/{*path}", routing::any(vite_proxy));
+                .route("/src/{*path}", routing::any(vite_proxy))
+                .layer(Extension(token));
         }
 
         let has_app_router = state.app_router.is_some();
@@ -478,9 +491,8 @@ impl Server {
             if host == "0.0.0.0" || host == "::" {
                 tracing::warn!(
                     host = %host,
-                    "Dev server is bound to all interfaces; /_rari/register and /_rari/hmr \
-                     endpoints accept unauthenticated code. Bind to 127.0.0.1 unless you \
-                     intentionally need LAN access."
+                    "Dev server is bound to all interfaces, so anyone on your network can open \
+                     your app and read its source. Bind to 127.0.0.1 unless you need that."
                 );
             }
         }
@@ -515,10 +527,103 @@ fn display_server_url(addr: SocketAddr) -> String {
 }
 
 #[cfg(test)]
+#[expect(clippy::expect_used)]
 mod tests {
-    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+    use std::{
+        fs,
+        net::{Ipv4Addr, Ipv6Addr, SocketAddr},
+    };
+
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode},
+    };
+    use serde_json::{Value, json};
+    use tower::ServiceExt;
 
     use super::*;
+    use crate::server::config::Mode;
+
+    async fn post_to_dev_server(uri: &str, body: &Value) -> StatusCode {
+        post_with_token(uri, body, Some("expected"), None).await
+    }
+
+    async fn post_with_token(
+        uri: &str,
+        body: &Value,
+        expected: Option<&str>,
+        sent: Option<&str>,
+    ) -> StatusCode {
+        let config = Config::new(Mode::Development);
+        let router = Server::build_router_with_token(
+            &config,
+            ServerState::for_tests(config.clone()),
+            DevToken::new(expected.map(str::to_string)),
+        );
+        let mut request = Request::post(uri).header("content-type", "application/json");
+        if let Some(sent) = sent {
+            request = request.header("x-rari-dev-token", sent);
+        }
+        let request = request.body(Body::from(body.to_string())).expect("request");
+        router.oneshot(request).await.expect("response").status()
+    }
+
+    #[tokio::test]
+    async fn code_sent_by_a_stranger_is_never_run() {
+        let marker = env::temp_dir().join(format!("rari-register-{}", uuid::Uuid::new_v4()));
+        let code = format!(
+            "Deno.writeTextFileSync({}, 'ran'); export default function Probe() {{ return null }}",
+            json!(marker)
+        );
+        let body = json!({ "component_id": "probe", "component_code": code });
+
+        let status = post_to_dev_server("/_rari/register", &body).await;
+        let has_run = marker.exists();
+        let _ = fs::remove_file(&marker);
+
+        assert!(!has_run, "the code ran, status {status}");
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn only_the_right_token_is_accepted() {
+        let body = json!({ "component_id": "a", "file_path": "src/a.tsx", "export_name": "a" });
+        let post =
+            |expected, sent| post_with_token("/_rari/register-client", &body, expected, sent);
+
+        assert_eq!(post(Some("right"), Some("right")).await, StatusCode::OK);
+        assert_eq!(post(Some("right"), Some("wrong")).await, StatusCode::FORBIDDEN);
+        assert_eq!(post(None, None).await, StatusCode::FORBIDDEN);
+        assert_eq!(post(None, Some("")).await, StatusCode::FORBIDDEN);
+        assert_eq!(post(Some(""), Some("")).await, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn the_browser_can_still_ask_for_a_reload() {
+        let body = json!({ "action": "invalidate", "componentId": "app/page" });
+        assert_eq!(post_to_dev_server("/_rari/hmr", &body).await, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_stranger_cannot_reach_the_other_code_loading_endpoints() {
+        let client = json!({ "component_id": "a", "file_path": "src/a.tsx", "export_name": "a" });
+        assert_eq!(
+            post_to_dev_server("/_rari/register-client", &client).await,
+            StatusCode::FORBIDDEN
+        );
+
+        for body in [
+            json!({ "action": "reload-component", "component_id": "a", "bundle_path": "a.js" }),
+            json!({ "action": "reload", "componentId": "a", "filePath": "src/a.tsx" }),
+            json!({ "action": "invalidate-api-route", "filePath": "src/a.ts" }),
+        ] {
+            assert_eq!(
+                post_to_dev_server("/_rari/hmr", &body).await,
+                StatusCode::FORBIDDEN,
+                "{body}"
+            );
+        }
+    }
 
     #[test]
     fn display_server_url_maps_loopback_and_unspecified_to_localhost() {

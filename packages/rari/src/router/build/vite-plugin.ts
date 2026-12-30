@@ -1,6 +1,7 @@
 import type { HmrContext, Plugin, ViteDevServer } from 'vite-plus'
 import type { AppRouteManifest } from './types'
 import type { RariPlugin } from '@/vite/plugin/types'
+import type { RariDevServer } from '@/vite/server/rari-dev-server'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
@@ -13,7 +14,7 @@ import {
   warnInvalidStaticParams,
 } from '@/shared/utils/type-guards'
 import { toRariPlugin } from '@/vite/plugin/types'
-import { getRariDevServerUrl } from '@/vite/server/rari-dev-server'
+import { getRariDevServer } from '@/vite/server/rari-dev-server'
 import { evaluateGenerateStaticParams } from './evaluate-static-params'
 import { generateAppRouteManifest, isGroupSegment } from './routes'
 
@@ -179,17 +180,16 @@ function isAppRouteManifest(value: unknown): value is AppRouteManifest {
 }
 
 async function notifyApiRouteInvalidation(
-  serverUrl: string | null,
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types
+  server: RariDevServer | null,
   filePath: string,
 ): Promise<void> {
-  if (serverUrl == null) return
+  if (server?.url == null) return
 
   try {
-    const response = await fetch(`${serverUrl}/_rari/hmr`, {
+    const response = await fetch(`${server.url}/_rari/hmr`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers: server.requestHeaders,
       body: JSON.stringify({
         action: 'invalidate-api-route',
         filePath,
@@ -431,7 +431,7 @@ export function rariRouter(options: RariRouterPluginOptions = {}): RariPlugin {
                   methods = detectHttpMethods(fileContent)
 
                   await notifyApiRouteInvalidation(
-                    getRariDevServerUrl(server.config),
+                    getRariDevServer(server.config),
                     path.relative(appDir, file),
                   )
                 } catch (error) {

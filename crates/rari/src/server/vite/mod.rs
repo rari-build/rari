@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+pub mod dev_token;
 pub mod hmr;
 pub mod rsc;
 

@@ -58,10 +58,12 @@ The `remotePatterns` array defines which external domains are allowed to serve i
 Each pattern can include:
 
 - `protocol` - Optional: `'http'` or `'https'`
-- `hostname` - Required: The domain name (e.g., `'images.unsplash.com'`)
+- `hostname` - Required: The domain name (e.g., `'images.unsplash.com'`). `'*.example.com'` allows `example.com` and all its subdomains
 - `port` - Optional: Specific port number
 - `pathname` - Optional: Path pattern (e.g., `'/images/**'`)
 - `search` - Optional: Query string pattern
+
+rari never downloads an image from a private or local address, such as `10.0.0.5` or `localhost`, even when a pattern allows the hostname.
 
 ### Local Patterns
 

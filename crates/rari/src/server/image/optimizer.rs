@@ -1,4 +1,3 @@
-#![expect(clippy::too_many_lines)]
 use std::{
     collections::HashSet,
     fs::Metadata,
@@ -30,6 +29,7 @@ use super::{
     ImageError,
     cache::ImageCache,
     config::{ImageConfig, LocalPattern, RemotePattern},
+    remote_address::{PublicResolver, is_private_address},
     types::{
         BLUR_PLACEHOLDER_QUALITY, BLUR_PLACEHOLDER_WIDTH, DEFAULT_IMAGE_QUALITY, ImageFormat,
         OptimizeParams, OptimizedImage,
@@ -234,6 +234,7 @@ impl ImageOptimizer {
             .redirect(Policy::none())
             .timeout(Duration::from_secs(30))
             .connect_timeout(Duration::from_secs(10))
+            .dns_resolver(Arc::new(PublicResolver::from_env()))
             .build()
             .expect("Failed to create HTTP client");
 
@@ -1296,7 +1297,8 @@ impl ImageOptimizer {
 
     fn hostname_matches(host: &str, pattern: &str) -> bool {
         if let Some(domain) = pattern.strip_prefix("*.") {
-            host.ends_with(domain) || host == &domain[1..]
+            host.strip_suffix(domain)
+                .is_some_and(|subdomain| subdomain.is_empty() || subdomain.ends_with('.'))
         } else {
             host == pattern
         }
@@ -1332,86 +1334,17 @@ impl ImageOptimizer {
 
         if let Some(host_enum) = parsed.host() {
             match host_enum {
-                url::Host::Ipv4(ip) => {
-                    let octets = ip.octets();
-                    if octets[0] == 10
-                        || octets[0] == 127
-                        || (octets[0] == 172 && (octets[1] >= 16 && octets[1] <= 31))
-                        || (octets[0] == 192 && octets[1] == 168)
-                        || (octets[0] == 169 && octets[1] == 254)
-                        || (octets[0] == 100 && (octets[1] >= 64 && octets[1] <= 127))
-                        || octets[0] == 0
-                    {
-                        return Err(ImageError::UnauthorizedDomain(format!(
-                            "Private or reserved IP address '{host}' is not allowed"
-                        )));
-                    }
+                url::Host::Ipv4(ip) if is_private_address(ip.into()) => {
+                    return Err(ImageError::UnauthorizedDomain(format!(
+                        "Private or reserved IP address '{host}' is not allowed"
+                    )));
                 }
-                url::Host::Ipv6(ip) => {
-                    let segments = ip.segments();
-
-                    let is_private_ipv4 = |octets: [u8; 4]| -> bool {
-                        octets[0] == 10
-                            || octets[0] == 127
-                            || (octets[0] == 172 && (octets[1] >= 16 && octets[1] <= 31))
-                            || (octets[0] == 192 && octets[1] == 168)
-                            || (octets[0] == 169 && octets[1] == 254)
-                            || (octets[0] == 100 && (octets[1] >= 64 && octets[1] <= 127))
-                            || octets[0] == 0
-                    };
-
-                    if let Some(ipv4) = ip.to_ipv4_mapped() {
-                        let octets = ipv4.octets();
-                        if is_private_ipv4(octets) {
-                            return Err(ImageError::UnauthorizedDomain(format!(
-                                "Private or reserved IPv6 address '{host}' is not allowed"
-                            )));
-                        }
-                    } else if segments[0] == 0x2002 {
-                        let octets = [
-                            (segments[1] >> 8) as u8,
-                            (segments[1] & 0xff) as u8,
-                            (segments[2] >> 8) as u8,
-                            (segments[2] & 0xff) as u8,
-                        ];
-                        if is_private_ipv4(octets) {
-                            return Err(ImageError::UnauthorizedDomain(format!(
-                                "Private or reserved IPv6 address '{host}' is not allowed"
-                            )));
-                        }
-                    } else if segments[0] == 0x2001 && segments[1] == 0x0000 {
-                        let server_octets = [
-                            (segments[2] >> 8) as u8,
-                            (segments[2] & 0xff) as u8,
-                            (segments[3] >> 8) as u8,
-                            (segments[3] & 0xff) as u8,
-                        ];
-                        if is_private_ipv4(server_octets) {
-                            return Err(ImageError::UnauthorizedDomain(format!(
-                                "Private or reserved IPv6 address '{host}' is not allowed"
-                            )));
-                        }
-
-                        let client_octets = [
-                            utils::u16_to_u8((segments[6] >> 8) ^ 0xff),
-                            utils::u16_to_u8((segments[6] & 0xff) ^ 0xff),
-                            utils::u16_to_u8((segments[7] >> 8) ^ 0xff),
-                            utils::u16_to_u8((segments[7] & 0xff) ^ 0xff),
-                        ];
-                        if is_private_ipv4(client_octets) {
-                            return Err(ImageError::UnauthorizedDomain(format!(
-                                "Private or reserved IPv6 address '{host}' is not allowed"
-                            )));
-                        }
-                    } else if ip.is_loopback()
-                        || (segments[0] & 0xfe00) == 0xfc00
-                        || (segments[0] & 0xffc0) == 0xfe80
-                    {
-                        return Err(ImageError::UnauthorizedDomain(format!(
-                            "Private or reserved IPv6 address '{host}' is not allowed"
-                        )));
-                    }
+                url::Host::Ipv6(ip) if is_private_address(ip.into()) => {
+                    return Err(ImageError::UnauthorizedDomain(format!(
+                        "Private or reserved IPv6 address '{host}' is not allowed"
+                    )));
                 }
+                url::Host::Ipv4(_) | url::Host::Ipv6(_) => {}
                 url::Host::Domain(domain) => {
                     let domain_lower = domain.cow_to_ascii_lowercase();
                     if domain_lower.ends_with(".local")
@@ -1926,6 +1859,61 @@ mod tests {
             0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0xc9, 0xfe, 0x92,
             0xef, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
         ]
+    }
+
+    fn remote_config(hostname: &str) -> ImageConfig {
+        ImageConfig {
+            remote_patterns: vec![RemotePattern {
+                protocol: None,
+                hostname: hostname.to_string(),
+                port: None,
+                pathname: None,
+                search: None,
+            }],
+            ..ImageConfig::default()
+        }
+    }
+
+    #[test]
+    fn a_wildcard_only_allows_real_subdomains() {
+        let project = test_project("wildcard");
+        let optimizer = ImageOptimizer::new(remote_config("*.trusted.com"), &project);
+        let is_allowed =
+            |host: &str| optimizer.validate_remote_url(&format!("https://{host}/a.png")).is_ok();
+
+        for host in ["cdn.trusted.com", "a.b.trusted.com", "trusted.com"] {
+            assert!(is_allowed(host), "{host} should be allowed");
+        }
+        for host in ["eviltrusted.com", "rusted.com", "trusted.com.evil.com"] {
+            assert!(!is_allowed(host), "{host} should be rejected");
+        }
+        let _ = fs::remove_dir_all(&project);
+    }
+
+    #[tokio::test]
+    async fn an_allowed_name_that_resolves_to_this_machine_is_not_fetched() {
+        use tokio::{io::AsyncWriteExt, net::TcpListener};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        let server = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\ncontent-length: 6\r\nconnection: close\r\n\r\nsecret",
+                    )
+                    .await;
+            }
+        });
+
+        let project = test_project("private-dns");
+        let optimizer = ImageOptimizer::new(remote_config("localhost."), &project);
+        let response =
+            optimizer.make_validated_request(&format!("http://localhost.:{port}/a.png")).await;
+        server.abort();
+
+        assert!(response.is_err(), "a private address was fetched");
+        let _ = fs::remove_dir_all(&project);
     }
 
     #[test]

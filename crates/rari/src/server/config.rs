@@ -946,6 +946,41 @@ impl Config {
         format!("{}:{}", self.server.host, self.server.port)
     }
 
+    /// The origin a page's absolute URLs are built from: the configured one, or
+    /// the one this request was sent to.
+    pub fn base_url<'a>(&self, header: impl Fn(&str) -> Option<&'a str>) -> Option<String> {
+        if let Some(origin) =
+            self.server.origin.as_deref().map(str::trim).filter(|origin| !origin.is_empty())
+        {
+            return Some(origin.trim_end_matches('/').to_string());
+        }
+
+        let host = header("host")?;
+        let forwarded = header("x-forwarded-proto")
+            .or_else(|| header("x-forwarded-protocol"))
+            .unwrap_or_default();
+        let protocol = if forwarded.eq_ignore_ascii_case("https") {
+            "https"
+        } else if forwarded.eq_ignore_ascii_case("http") {
+            "http"
+        } else if self.is_production() {
+            "https"
+        } else {
+            "http"
+        };
+
+        Some(format!("{protocol}://{host}"))
+    }
+
+    /// What cached pages must be kept apart by when their URLs come from the
+    /// request. `None` when every request gets the same ones.
+    pub fn origin_partition<'a>(&self, header: impl Fn(&str) -> Option<&'a str>) -> Option<String> {
+        if self.server.origin.as_deref().is_some_and(|origin| !origin.trim().is_empty()) {
+            return None;
+        }
+        self.base_url(header)
+    }
+
     pub fn vite_address(&self) -> String {
         format!("{}:{}", self.vite.host, self.vite.port)
     }

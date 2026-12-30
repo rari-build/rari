@@ -495,6 +495,13 @@ impl ResponseCache {
         Self::generate_cache_key_with_mode(route, params, None, cookie_header)
     }
 
+    pub fn append_origin_partition(key: String, origin: Option<&str>) -> String {
+        match origin {
+            Some(origin) => format!("{key}#origin:{origin}"),
+            None => key,
+        }
+    }
+
     pub fn cache_key_matches_route(cache_key: &str, route: &str) -> bool {
         cache_key == route
             || cache_key.starts_with(&format!("{route}?"))
