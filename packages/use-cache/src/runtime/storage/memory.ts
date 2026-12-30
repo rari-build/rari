@@ -49,7 +49,7 @@ export class MemoryCacheStorage implements CacheStorage {
     if (!areTagsUnchangedSince(tags, revalidations)) return Promise.resolve()
 
     this.cache.set(key, { value, tags, revalidations, life: options.life }, options.ttlMs)
-    registerUseCacheEntryTags(key, tags)
+    registerUseCacheEntryTags(key, tags, options.startedAt)
 
     return Promise.resolve()
   }

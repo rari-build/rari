@@ -64,6 +64,23 @@ export function cacheLifeToFreshUntil({ revalidate }: CacheLifeProfile, now: num
   return now + Math.min((revalidate ?? DEFAULT_PROFILE.revalidate) * 1000, ONE_YEAR_MS)
 }
 
+/** What is left of a stored value's lifetime. */
+export function remainingCacheLife(
+  profile: CacheLifeProfile,
+  freshUntil: number,
+  now: number,
+): CacheLifeProfile {
+  const age = (cacheLifeToFreshUntil(profile, now) - freshUntil) / 1000
+  if (!Number.isFinite(age) || age <= 0) return profile
+
+  const { stale, revalidate = DEFAULT_PROFILE.revalidate, expire } = profile
+  return {
+    stale,
+    revalidate: Math.max(revalidate - age, 0),
+    ...(expire === undefined ? {} : { expire: Math.max(expire - age, 0) }),
+  }
+}
+
 function shortest(a: number | undefined, b: number | undefined): number | undefined {
   if (a === undefined) return b
   return b === undefined ? a : Math.min(a, b)

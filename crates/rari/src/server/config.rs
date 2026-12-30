@@ -200,6 +200,15 @@ impl CacheConfig {
             .collect()
     }
 
+    /// Layers whose handler can't be used fall back to memory.
+    fn is_kept_in_memory(&self, layer: &CacheLayerConfig) -> bool {
+        match layer.handler.as_str() {
+            "redis" => layer.url.as_deref().is_none_or(|url| url.trim().is_empty()),
+            "noop" => false,
+            name => !self.handlers.contains_key(name),
+        }
+    }
+
     pub fn apply_total_byte_budget(&mut self) {
         if self.max_bytes == 0 {
             return;
@@ -209,7 +218,7 @@ impl CacheConfig {
         let mut unset: Vec<String> = Vec::new();
 
         for (name, layer) in &self.layers {
-            if !layer_participates_in_byte_budget(layer) {
+            if !self.is_kept_in_memory(layer) {
                 continue;
             }
             if layer.max_bytes == 0 {
@@ -257,10 +266,6 @@ impl CacheConfig {
             }
         }
     }
-}
-
-fn layer_participates_in_byte_budget(layer: &CacheLayerConfig) -> bool {
-    layer.handler == "memory"
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1588,9 +1593,21 @@ mod tests {
     }
 
     #[test]
+    fn test_cache_total_byte_budget_covers_layers_that_fall_back_to_memory() {
+        for handler in ["redis", "misspelled"] {
+            let mut cache = CacheConfig { max_bytes: 12 * 1024 * 1024, ..CacheConfig::default() };
+            cache.layers.get_mut(CACHE_LAYER_FETCH).unwrap().handler = handler.to_string();
+            cache.apply_total_byte_budget();
+            assert_eq!(cache.layer(CACHE_LAYER_FETCH).max_bytes, 2 * 1024 * 1024, "{handler}");
+        }
+    }
+
+    #[test]
     fn test_cache_total_byte_budget_skips_a_fetch_layer_outside_memory() {
         let mut cache = CacheConfig { max_bytes: 12 * 1024 * 1024, ..CacheConfig::default() };
-        cache.layers.get_mut(CACHE_LAYER_FETCH).unwrap().handler = "redis".to_string();
+        let fetch = cache.layers.get_mut(CACHE_LAYER_FETCH).unwrap();
+        fetch.handler = "redis".to_string();
+        fetch.url = Some("redis://127.0.0.1:6379".to_string());
         cache.apply_total_byte_budget();
 
         let share = (12 * 1024 * 1024) / 5;

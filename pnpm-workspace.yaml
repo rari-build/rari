@@ -69,7 +69,7 @@ catalogs:
     oxc-transform-react: ^0.163.0
     rolldown: ^1.5.1
     vite: ^8.4.4
-    vite-plus: ^1.11.0
+    vite-plus: ^1.12.0
   cli:
     '@clack/prompts': ^1.9.0
   deploy:

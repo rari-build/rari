@@ -7,6 +7,10 @@ async function load() {
   return `${(await cookies()).get('session')?.value ?? 'guest'}/${crypto.randomUUID()}`
 }
 
+export async function generateMetadata() {
+  return { title: await load() }
+}
+
 export default async function PrivateLifePage() {
   return <p data-testid="value">{await load()}</p>
 }

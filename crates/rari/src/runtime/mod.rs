@@ -376,9 +376,15 @@ mod tests {
     };
 
     use cow_utils::CowUtils;
+    use futures::future::try_join_all;
     use rustc_hash::FxHashMap;
     use serde_json::Value;
-    use tokio::sync::mpsc;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        sync::mpsc,
+        time,
+    };
     use uuid::Uuid;
 
     use super::{JsExecutionRuntime, with_render_cache};
@@ -636,6 +642,91 @@ mod tests {
         assert_eq!(outside(None).await.expect("no request"), 1);
         assert_eq!(outside(None).await.expect("no request"), 1);
         assert_eq!(in_request(&ada).await.expect("still active"), 4);
+    }
+
+    #[tokio::test]
+    async fn an_unhandled_rejection_does_not_make_later_scripts_run_as_its_request() {
+        let runtime = Arc::new(JsExecutionRuntime::with_pool_size(None, 1));
+        let visitor = |name: &str| {
+            let cookies = Some(format!("session={name}"));
+            Arc::new(RequestContext::new("/".to_string()).with_cookies(cookies))
+        };
+        let page = r"(async () => {
+            Promise.reject(new Error('nobody handles this'));
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            return 'done';
+        })()";
+        let page =
+            runtime.execute_script_in_request(visitor("ada"), "page".into(), page.into(), None);
+        let route = async {
+            time::sleep(Duration::from_millis(100)).await;
+            let script = "Deno.core.ops.op_get_cookies(globalThis['~rari'].currentRequestId())";
+            runtime
+                .with_request_context(visitor("bob"), move |rt| async move {
+                    rt.execute_script("route".into(), script.into()).await
+                })
+                .await
+        };
+        let (page, cookies) = tokio::join!(page, route);
+        assert_eq!(page.expect("page"), "done");
+        assert_eq!(cookies.expect("route"), "session=bob");
+    }
+
+    #[tokio::test]
+    async fn page_lifetimes_of_scripts_running_together_stay_apart() {
+        let runtime = JsExecutionRuntime::with_pool_size(None, 1);
+        let script = r"(async () => {
+            const rari = globalThis['~rari'];
+            const pause = () => new Promise((resolve) => setTimeout(resolve, 1));
+            const streaming = rari.runWithRenderCache('a', async () => {
+                rari.pageCacheLife = { stale: 60, revalidate: 60, expire: 60 };
+                rari.pageExpiresAt = Date.now() + 60_000;
+                rari.readsRequestData = true;
+                await pause();
+                return rari.pageLife().stale;
+            });
+            const navigation = rari.runWithRenderCache('b', async () => {
+                await pause();
+                return rari.pageLife() ?? null;
+            });
+            return [await streaming, await navigation, rari.pageLife() ?? null];
+        })()";
+        let lives = runtime.execute_script("lives".into(), script.into()).await.expect("script");
+        assert_eq!(lives, serde_json::json!([0, null, null]));
+    }
+
+    #[tokio::test]
+    async fn requests_that_share_a_fetch_all_record_its_tags() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("http://{}/", listener.local_addr().expect("address"));
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let _ = socket.read(&mut [0; 1024]).await;
+                    time::sleep(Duration::from_millis(200)).await;
+                    let _ = socket
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok",
+                        )
+                        .await;
+                });
+            }
+        });
+        let runtime = JsExecutionRuntime::with_pool_size(None, 1);
+        let script = format!(
+            "fetch('{url}', {{ rari: {{ revalidate: 60, tags: ['joined'] }} }}).then(r => r.text())"
+        );
+        let contexts = [(); 2].map(|()| Arc::new(RequestContext::new("/".to_string())));
+        let bodies = try_join_all(contexts.iter().map(|ctx| {
+            runtime.execute_script_in_request(Arc::clone(ctx), "fetch".into(), script.clone(), None)
+        }))
+        .await
+        .expect("fetch");
+        assert_eq!(bodies, ["ok", "ok"]);
+        for ctx in contexts {
+            ctx.record_render(false, Vec::new());
+            assert_eq!(ctx.render_cache_info().expect("recorded").cache_tags, ["joined"]);
+        }
     }
 
     #[tokio::test]

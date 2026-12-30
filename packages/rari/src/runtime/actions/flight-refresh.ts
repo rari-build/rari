@@ -70,6 +70,7 @@ export function scheduleActionFlightRefresh(
     return
   }
 
+  flightRouteCache.forgetReusableResponses()
   const revalidatedPath = response.headers.get('x-action-revalidated-path') ?? undefined
 
   const applyRefresh = () => {

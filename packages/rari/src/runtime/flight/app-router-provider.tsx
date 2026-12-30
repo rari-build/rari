@@ -925,6 +925,7 @@ export function AppRouterProvider({
     }
 
     const handleAppRouterRerender = async () => {
+      flightRouteCache.forgetReusableResponses()
       scrollPositionRef.current = {
         x: window.scrollX,
         y: window.scrollY,

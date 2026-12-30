@@ -68,9 +68,13 @@ export function areTagsUnchangedSince(tags: readonly string[], since: number): b
   return tags.every(tag => (tagRevalidatedAt.get(tag) ?? forgottenTagsRevalidatedAt) <= since)
 }
 
-export function registerUseCacheEntryTags(key: string, tags: readonly string[]): void {
+export function registerUseCacheEntryTags(
+  key: string,
+  tags: readonly string[],
+  startedAt = Date.now(),
+): void {
   if (hasSharedUseCacheOps()) {
-    getSharedUseCacheOp('registerTags')?.(key, [...new Set(tags)])
+    getSharedUseCacheOp('registerTags')?.(key, [...new Set(tags)], startedAt)
     return
   }
   removeKeyTags(key)

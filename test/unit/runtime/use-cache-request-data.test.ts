@@ -3,6 +3,7 @@ import { cookies, headers } from '@rari/headers'
 import {
   $$cache__,
   cacheTag,
+  connection,
   revalidateTag,
   setUseCacheBuildId,
 } from '@rari/use-cache/runtime/cache-wrapper'
@@ -121,6 +122,20 @@ describe('request data inside cached functions', () => {
     expect(await asVisitor('alice', twice)).toEqual([2, 2, 2])
   })
 
+  it('reuses a private result between the metadata and the page of one request', async () => {
+    let calls = 0
+    const count = () => ++calls
+    const rendering = new Map()
+    Object.defineProperty(getRariGlobal(), 'renderCache', {
+      configurable: true,
+      value: () => rendering,
+    })
+    const read = async () => asVisitor('alice', async () => call('private', 'two-scripts', count))
+
+    expect([await read(), await read()]).toEqual([1, 1])
+    Reflect.deleteProperty(getRariGlobal(), 'renderCache')
+  })
+
   it('computes a private result again after its tag is revalidated', async () => {
     let calls = 0
     const count = () => {
@@ -150,6 +165,30 @@ describe('request data inside cached functions', () => {
       await call('private', 'dynamic', () => 'value')
       expect(visitors.getStore()?.dynamicDepth).toBeGreaterThan(0)
     })
+  })
+
+  it('marks the page as different for every request after connection()', async () => {
+    await asVisitor('alice', async () => {
+      await connection()
+      expect(visitors.getStore()?.dynamicDepth).toBeGreaterThan(0)
+      expect(getRariGlobal().readsRequestData).toBe(true)
+    })
+    getRariGlobal().readsRequestData = undefined
+  })
+
+  it('gives each run of a shared cached function its own React.cache', async () => {
+    const seen: unknown[] = []
+    const remember = () => {
+      seen.push(getRariGlobal().sharedReactCache?.())
+    }
+    await asVisitor('alice', async () => {
+      await call('default', 'react-cache-a', remember)
+      await call('default', 'react-cache-b', remember)
+      await call('private', 'react-cache-private', remember)
+      remember()
+    })
+    expect(seen).toEqual([expect.any(Map), expect.any(Map), undefined, undefined])
+    expect(seen[0]).not.toBe(seen[1])
   })
 
   it('allows request data in components that a cached function returns', async () => {

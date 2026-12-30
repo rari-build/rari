@@ -167,7 +167,7 @@ export class SharedMemoryCacheStorage implements CacheStorage {
       const stamped = `${JSON.stringify(stamp).slice(0, -1)},"value":${json}}`
       getSharedUseCacheOp('set')?.(key, stamped, options.ttlMs)
     }
-    registerUseCacheEntryTags(key, stamp.tags)
+    registerUseCacheEntryTags(key, stamp.tags, options.startedAt)
 
     return Promise.resolve()
   }

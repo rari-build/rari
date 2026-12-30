@@ -105,6 +105,9 @@ export function passLifeToCaller(
   }
   const rari = getRariGlobal()
   rari.pageCacheLife = shortestCacheLife(rari.pageCacheLife, life)
+  const { revalidate = 0, expire = revalidate } = life
+  const expiresAt = Date.now() + Math.min(revalidate, expire) * 1000
+  rari.pageExpiresAt = Math.min(rari.pageExpiresAt ?? Infinity, expiresAt)
 }
 
 export function registerPageCacheTags(...tags: readonly string[]): void {

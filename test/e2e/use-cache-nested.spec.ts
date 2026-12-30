@@ -37,7 +37,10 @@ test.describe('Nested use cache functions', () => {
       const response = await request.get('/use-cache-nested', {
         headers: { cookie: `session=${session}` },
       })
-      seen.add(testId(await response.text(), 'arrow'))
+      expect(response.ok()).toBe(true)
+      const value = testId(await response.text(), 'arrow')
+      expect(value).toContain(`${session}:x/`)
+      seen.add(value)
     }
     expect(seen.size).toBeLessThan(visits / 2)
   })

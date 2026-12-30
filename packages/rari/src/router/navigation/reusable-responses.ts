@@ -61,11 +61,11 @@ export class ReusableResponses {
     const stored = this.entries.get(key)
     if (!stored) return undefined
 
-    const body = await stored.body
-    const isUsable =
-      body !== null && Date.now() < stored.expiresAt && stored.revalidationMark === revalidationMark
-    if (!isUsable) {
-      this.entries.delete(key)
+    const isUsable = () =>
+      Date.now() < stored.expiresAt && stored.revalidationMark === revalidationMark
+    const body = isUsable() ? await stored.body : null
+    if (body === null || !isUsable()) {
+      if (this.entries.get(key) === stored) this.entries.delete(key)
       return undefined
     }
     const { headers, status, url } = stored

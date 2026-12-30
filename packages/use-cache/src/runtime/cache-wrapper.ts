@@ -17,7 +17,12 @@ import {
   passTagsToCaller,
   runWithCacheContext,
 } from './context/cache-context'
-import { cacheLifeToFreshUntil, cacheLifeToTtlMs, effectiveCacheLife } from './context/cache-life'
+import {
+  cacheLifeToFreshUntil,
+  cacheLifeToTtlMs,
+  effectiveCacheLife,
+  remainingCacheLife,
+} from './context/cache-life'
 import {
   getUseCacheBuildId,
   resetUseCacheBuildIdForTests,
@@ -49,6 +54,8 @@ interface CachedResult {
   readonly value: unknown
   readonly tags: readonly string[]
   readonly life: CacheLifeProfile
+  /** An old value that is being refreshed, so nothing made from it may be kept. */
+  readonly isOld?: boolean
 }
 
 interface PendingCall {
@@ -188,6 +195,7 @@ async function computeAndStore<Args extends unknown[]>(
       tags,
       life: { profile: life, freshUntil },
       writeToken,
+      startedAt,
     })
   return result
 }
@@ -224,16 +232,18 @@ async function readOrCompute<Args extends unknown[]>(
     runWithCacheContext(kind, async () => computeAndStore(kind, storage, key, writeToken, fn, args))
   if (entry === null) return compute()
 
-  if (isDueForRefresh(entry)) {
+  const isOld = isDueForRefresh(entry)
+  if (isOld) {
     if (isNested) return compute()
     refreshInBackground(key, compute)
-    markUseCacheDynamicContext()
-    markReadsRequestData()
   }
   return {
+    isOld,
     value: entry.value,
     tags: entry.tags ?? [],
-    life: entry.life?.profile ?? effectiveCacheLife(undefined, undefined),
+    life: entry.life
+      ? remainingCacheLife(entry.life.profile, entry.life.freshUntil, Date.now())
+      : effectiveCacheLife(undefined, undefined),
   }
 }
 
@@ -248,7 +258,10 @@ async function joinOrStart<Args extends unknown[]>(
   const pending = pendingCalls(storage)
   let inflight = pending.get(key)
   while (inflight) {
-    if (await startedAtVersion(inflight, storage)) return inflight.promise
+    if (await startedAtVersion(inflight, storage)) {
+      const result = await inflight.promise
+      if (!isNested || result.isOld !== true) return result
+    }
     const latest = pending.get(key)
     if (latest === inflight) break
     inflight = latest
@@ -283,13 +296,17 @@ export function $$cache__<Args extends unknown[]>(
   if (kind === 'private') markUseCacheDynamicContext()
 
   const promise = cacheKey(buildId, kind, id, name, args, locals).then(async key => {
-    const { value, tags, life } =
+    const { value, tags, life, isOld } =
       key === undefined
         ? await runWithCacheContext(kind, async () => run(fn, args))
         : await joinOrStart(kind, getStorage(kind), key, caller !== undefined, fn, args)
     passTagsToCaller(caller, tags)
     passLifeToCaller(caller, life)
     if (!caller && cacheLifeToTtlMs(life) === 0) markUseCacheDynamicContext()
+    if (isOld === true) {
+      markUseCacheDynamicContext()
+      markReadsRequestData()
+    }
     return value
   })
 

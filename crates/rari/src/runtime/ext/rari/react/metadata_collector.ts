@@ -21,7 +21,7 @@ interface CollectedMetadata {
   readonly cacheable: boolean
   readonly dynamic: boolean
   readonly cacheTags: string[]
-  readonly pageLife: { maxAge: number; stale: number } | undefined
+  readonly pageLife: { maxAge?: number; stale: number } | undefined
 }
 
 const FILE_URL_REGEX = /^file:\/\/.*\/app\//

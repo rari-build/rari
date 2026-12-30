@@ -54,6 +54,17 @@ describe('action-flight-refresh', () => {
     flightRouteCache.clear()
   })
 
+  it('stops earlier responses from being reused before the action returns', () => {
+    const before = flightRouteCache.currentRevalidationMark()
+    vi.stubGlobal('requestAnimationFrame', () => 0)
+    const response = new Response('', { headers: { 'x-action-revalidated': '1' } })
+
+    scheduleActionFlightRefresh(response, { f: refreshElement }, undefined)
+
+    expect(refreshes).toHaveLength(0)
+    expect(flightRouteCache.currentRevalidationMark()).not.toBe(before)
+  })
+
   it('refreshes after an action that returns an object', async () => {
     const response = new Response('', {
       headers: {

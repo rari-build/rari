@@ -73,9 +73,19 @@ if (globalThis['~rari']) {
     globalThis['~rari'].pageCacheTags ??= new Set();
     globalThis['~rari'].pageCacheTags.clear();
     globalThis['~rari'].pageCacheLife = undefined;
+    globalThis['~rari'].pageExpiresAt = undefined;
     globalThis['~rari'].readsRequestData = undefined;
 }
 ";
+
+/// A script can leave its request's async context behind, for example when an unhandled
+/// rejection stops JS. The next script would then run with that visitor's cookies.
+fn leave_request(js_runtime: &mut deno_core::JsRuntime) {
+    with_scope!(js_runtime, |scope| {
+        let none = v8::undefined(scope);
+        scope.set_continuation_preserved_embedder_data(none.into());
+    });
+}
 
 fn reset_use_cache_dynamic_context(js_runtime: &mut deno_core::JsRuntime) {
     let _ = js_runtime.execute_script(
@@ -690,6 +700,7 @@ async fn handle_js_request(
     pending_scripts: &mut Vec<PendingRequestScript>,
     batch_id_counter: &mut u64,
 ) -> Result<(), RariError> {
+    leave_request(js_runtime);
     match request {
         JsRequest::ExecuteScriptInRequest {
             script_name,

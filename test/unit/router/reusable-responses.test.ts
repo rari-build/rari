@@ -53,6 +53,41 @@ describe('reusable navigation responses', () => {
     expect(await textOf(responses, '/a', 0)).toBeUndefined()
   })
 
+  it('are not waited for when they could not be used anyway', async () => {
+    const unfinished = () =>
+      new Response(new ReadableStream(), { headers: { 'x-rari-stale-time': '60' } })
+    const responses = new ReusableResponses()
+    responses.remember('/revalidated', unfinished(), 0)
+    responses.remember('/expired', unfinished(), 0)
+    expect(await responses.find('/revalidated', 1)).toBeUndefined()
+    vi.advanceTimersByTime(60_000)
+    expect(await responses.find('/expired', 0)).toBeUndefined()
+  }, 1000)
+
+  it('are fetched once and then reused', async () => {
+    const responses = new ReusableResponses()
+    const fetchPage = vi.fn(async () => Promise.resolve(page('a', 60)))
+    for (let i = 0; i < 2; i++) {
+      const { response } = await responses.findOrFetch('/a', 0, fetchPage)
+      expect(await response.text()).toBe('a')
+    }
+    expect(fetchPage).toHaveBeenCalledOnce()
+  })
+
+  it('are fetched again when their body could not be read', async () => {
+    const broken = new Response(
+      new ReadableStream({
+        start: controller => {
+          controller.error(new Error('connection lost'))
+        },
+      }),
+      { headers: { 'x-rari-stale-time': '60' } },
+    )
+    const responses = new ReusableResponses()
+    responses.remember('/a', broken, 0)
+    expect(await textOf(responses, '/a')).toBeUndefined()
+  })
+
   it('drop the oldest first when there are too many', async () => {
     const responses = new ReusableResponses()
     for (let i = 0; i <= 50; i++) responses.remember(`/${i}`, page(`${i}`, 60), 0)

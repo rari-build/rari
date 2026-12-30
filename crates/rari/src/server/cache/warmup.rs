@@ -195,6 +195,7 @@ async fn warm_route(
                 cached_at: Instant::now(),
                 tags: merged_tags.clone(),
                 revalidations: request_context.revalidations_at_start(),
+                started_at_ms: request_context.computed_since().at_ms,
                 route: None,
                 max_age: request_context.page_max_age(),
             }),

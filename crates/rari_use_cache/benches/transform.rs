@@ -51,7 +51,7 @@ export async function getUser(id: string) {
 }
 
 export async function listUsers(page: number) {
-  'use cache: stale-while-revalidate'
+  'use cache: remote'
   const offset = page * PAGE_SIZE
   const rows = await db.users.list(offset, PAGE_SIZE)
   return rows.map((row) => formatUser(row))

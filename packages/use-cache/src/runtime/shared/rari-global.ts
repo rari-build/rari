@@ -10,6 +10,8 @@ export interface RariGlobalSlice {
   useCacheBuildId?: string
   pageCacheTags?: Set<string>
   pageCacheLife?: CacheLifeProfile
+  /** When the first of the page's cached data has to be loaded again. */
+  pageExpiresAt?: number
   readsRequestData?: boolean
   invalidateUseCache?: (input: InvalidateUseCacheInput) => Promise<void>
   markUseCacheDynamic?: () => void
@@ -17,6 +19,7 @@ export interface RariGlobalSlice {
   sharedReactCache?: () => Map<unknown, unknown> | undefined
   requestStorage?: { readonly getStore: () => object | undefined }
   currentRequestId?: () => string
+  renderCache?: () => Map<unknown, unknown> | undefined
 }
 
 export interface RariGlobal {

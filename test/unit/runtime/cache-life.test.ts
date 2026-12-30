@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import {
   $$cache__,
   cacheLife,
@@ -108,6 +109,58 @@ describe('cacheLife', () => {
     expect(await call('expire-only', load)).toBe(1)
     vi.advanceTimersByTime(2 * SECOND)
     expect(await call('expire-only', load)).toBe(2)
+  })
+
+  it('gives a caller only the time a stored value has left', async () => {
+    const inner = counter(() => {
+      cacheLife({ expire: 60 })
+    })
+    const outer = async () => call('has-time-left', inner)
+    await call('has-time-left', inner)
+
+    vi.advanceTimersByTime(59 * SECOND)
+    expect(await call('reads-old-value', outer)).toBe(1)
+    vi.advanceTimersByTime(2 * SECOND)
+    expect(await call('reads-old-value', outer)).toBe(2)
+  })
+
+  it('tells every request that shares an old value not to keep its page', async () => {
+    const load = counter(() => {
+      cacheLife({ revalidate: 60, expire: 3600 })
+    })
+    await call('old-for-all', load)
+    vi.advanceTimersByTime(61 * SECOND)
+
+    const requests = new AsyncLocalStorage<{ readsRequestData?: boolean }>()
+    vi.stubGlobal('~rari', {
+      get readsRequestData() {
+        return requests.getStore()?.readsRequestData
+      },
+      set readsRequestData(value) {
+        const request = requests.getStore()
+        if (request) request.readsRequestData = value
+      },
+    })
+    const visits: { readsRequestData?: boolean }[] = [{}, {}]
+    await Promise.all(
+      visits.map(async visit => requests.run(visit, async () => call('old-for-all', load))),
+    )
+    vi.unstubAllGlobals()
+    expect(visits).toEqual([{ readsRequestData: true }, { readsRequestData: true }])
+  })
+
+  it('gives a page only the time a stored value has left', async () => {
+    const load = counter(() => {
+      cacheLife({ revalidate: 100, expire: 600 })
+    })
+    await call('page-time-left', load)
+    vi.advanceTimersByTime(40 * SECOND)
+
+    const rari: { pageCacheLife?: unknown } = {}
+    vi.stubGlobal('~rari', rari)
+    await call('page-time-left', load)
+    vi.unstubAllGlobals()
+    expect(rari.pageCacheLife).toEqual({ stale: 300, revalidate: 60, expire: 560 })
   })
 
   it('rejects an expire that is not longer than the given revalidate', async () => {

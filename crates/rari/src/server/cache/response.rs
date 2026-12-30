@@ -39,6 +39,7 @@ pub struct PrebuiltResponse {
     pub cached_at: Instant,
     pub tags: Vec<String>,
     pub revalidations: u64,
+    pub started_at_ms: u64,
     /// Matched route pattern, reported as `x-rari-route` on hits (guest
     /// renderers); `None` where the renderer does not label responses.
     pub route: Option<String>,
@@ -209,7 +210,7 @@ pub fn insert_static_fast_cache(
         return;
     }
 
-    watch_tags(&value.tags);
+    watch_tags(&value.tags, value.started_at_ms);
     let _guard = cache.insert_lock.lock();
     let replacing = cache.map.insert(key.to_string(), value).is_some();
     if !replacing {
@@ -1479,6 +1480,7 @@ mod tests {
                 cached_at: Instant::now(),
                 tags: Vec::new(),
                 revalidations: 0,
+                started_at_ms: 0,
                 route: None,
                 max_age: None,
             })
@@ -1515,6 +1517,7 @@ mod tests {
                 cached_at: Instant::now(),
                 tags: Vec::new(),
                 revalidations: 0,
+                started_at_ms: 0,
                 route: None,
                 max_age: None,
             })
@@ -1556,6 +1559,7 @@ mod tests {
                 cached_at: Instant::now(),
                 tags: Vec::new(),
                 revalidations: 0,
+                started_at_ms: 0,
                 route: None,
                 max_age: None,
             })
@@ -1601,6 +1605,7 @@ mod tests {
                         cached_at: Instant::now(),
                         tags: Vec::new(),
                         revalidations: 0,
+                        started_at_ms: 0,
                         route: None,
                         max_age: None,
                     });
@@ -1637,6 +1642,7 @@ mod tests {
                 cached_at,
                 tags: Vec::new(),
                 revalidations: 0,
+                started_at_ms: 0,
                 route: None,
                 max_age: None,
             }),
@@ -1663,6 +1669,7 @@ mod tests {
                 cached_at,
                 tags: Vec::new(),
                 revalidations: 0,
+                started_at_ms: 0,
                 route: None,
                 max_age: None,
             }),
@@ -1688,6 +1695,7 @@ mod tests {
             cached_at: stale_at,
             tags: Vec::new(),
             revalidations: 0,
+            started_at_ms: 0,
             route: None,
             max_age: None,
         });
@@ -1705,6 +1713,7 @@ mod tests {
             cached_at: Instant::now(),
             tags: Vec::new(),
             revalidations: 0,
+            started_at_ms: 0,
             route: None,
             max_age: None,
         });
