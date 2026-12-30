@@ -779,7 +779,7 @@ export async function action() { return {} }`)
         }),
       )
       expect(fsSync.promises.writeFile).toHaveBeenCalledWith(
-        path.resolve(mockProjectRoot, mockOptions.outDir, 'server/cache-handlers/store.js'),
+        path.resolve(mockProjectRoot, mockOptions.outDir, 'cache-handlers/store.js'),
         expect.any(String),
         'utf-8',
       )
@@ -788,7 +788,7 @@ export async function action() { return {} }`)
         JSON.stringify({
           cache: {
             layers: { response: { handler: 'store' } },
-            handlers: { store: 'server/cache-handlers/store.js' },
+            handlers: { store: 'cache-handlers/store.js' },
           },
         }),
         'utf-8',

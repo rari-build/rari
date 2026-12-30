@@ -112,7 +112,7 @@ for (const { name, handler, isAvailable } of BACKENDS)
       return {
         useCache: handler === 'redis' ? {} : { remote: layer, buildId: `shared-cache-${run}` },
         cache: {
-          handlers: { sqlite: 'server/cache-handlers/sqlite.js' },
+          handlers: { sqlite: 'cache-handlers/sqlite.js' },
           layers: { response: layer, layout: layer, fetch: layer },
         },
       }
