@@ -1335,9 +1335,11 @@ mod tests {
                     const vm = await import('node:vm');
                     const cachedData = new vm.Script('1 + 1').createCachedData();
                     const script = new vm.Script('1 + 1', { cachedData });
-                    const fn = vm.compileFunction('return 1 + 1', [], { cachedData });
+                    const produced = vm.compileFunction('return 1 + 1', [], { produceCachedData: true });
+                    const fn = vm.compileFunction('return 1 + 1', [], { cachedData: produced.cachedData });
                     return {
                         script: [script.cachedDataRejected, script.runInThisContext()],
+                        produced: produced.cachedData.length > 0,
                         fn: [fn.cachedDataRejected, fn()],
                         without: new vm.Script('1').cachedDataRejected,
                     };
@@ -1348,7 +1350,9 @@ mod tests {
             .expect("vm script should run");
         assert_eq!(
             value,
-            serde_json::json!({ "script": [true, 2], "fn": [true, 2], "without": false })
+            serde_json::json!({
+                "script": [true, 2], "produced": true, "fn": [true, 2], "without": false,
+            })
         );
     }
 
@@ -1360,10 +1364,11 @@ mod tests {
                 r"(async () => {
                     const { createRequire, registerHooks } = await import('node:module');
                     const require = createRequire('file:///app/index.js');
-                    const load = (url) => {
+                    const load = (url, hook) => {
                         const hooks = registerHooks({
                             resolve: (specifier, context, next) =>
                                 specifier === 'app' ? { url, shortCircuit: true } : next(specifier, context),
+                            load: hook,
                         });
                         try {
                             return typeof require('app');
@@ -1373,13 +1378,17 @@ mod tests {
                             hooks.deregister();
                         }
                     };
-                    return { internal: load('node:internal/util'), builtin: load('node:path') };
+                    const delegate = (url, context, next) => next(url, context);
+                    return [undefined, delegate].map((hook) => [
+                        load('node:internal/util', hook),
+                        load('node:path', hook),
+                    ]);
                 })()"
                     .into(),
             )
             .await
             .expect("module hooks script should run");
-        assert_eq!(value, serde_json::json!({ "internal": "ENOENT", "builtin": "object" }));
+        assert_eq!(value, serde_json::json!([["ENOENT", "object"], ["ENOENT", "object"]]));
     }
 
     #[tokio::test]
