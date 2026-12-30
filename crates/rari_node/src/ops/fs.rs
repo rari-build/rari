@@ -134,6 +134,27 @@ fn file_for_fd(state: &OpState, fd: i32) -> Result<Rc<dyn deno_io::fs::File>, Fs
     state.borrow::<deno_io::FdTable>().get(fd).cloned().ok_or_else(ebadf)
 }
 
+/// Like [`file_for_fd`], but re-checks permissions against the path(s) the fd was opened with,
+/// mirroring the checks done by `Deno.FsFile` ops. Fds without a known path (stdio, pipes) are not
+/// checked.
+fn checked_file_for_fd(
+    state: &OpState,
+    fd: i32,
+    access_kind: OpenAccessKind,
+    api_name: &'static str,
+) -> Result<Rc<dyn deno_io::fs::File>, FsError> {
+    let file = file_for_fd(state, fd)?;
+    if let Some(path) = file.maybe_path() {
+        state.borrow::<PermissionsContainer>().check_opened_file(
+            path,
+            file.maybe_resolved_path(),
+            access_kind,
+            Some(api_name),
+        )?;
+    }
+    Ok(file)
+}
+
 /// When `sync_fs` is enabled, `FileSystemRc` is `Arc` (Send) and we can
 /// offload work to a blocking thread. Otherwise, run inline.
 macro_rules! maybe_spawn_blocking {
@@ -1067,14 +1088,14 @@ impl From<deno_io::fs::FsStat> for NodeFsStat {
 
 #[op2]
 pub fn op_node_fs_fstat_sync(state: &mut OpState, fd: i32) -> Result<NodeFsStat, FsError> {
-    let file = file_for_fd(state, fd)?;
+    let file = checked_file_for_fd(state, fd, OpenAccessKind::Read, "node:fs.fstatSync()")?;
     let stat = file.stat_sync()?;
     Ok(NodeFsStat::from(stat))
 }
 
 #[op2]
 pub async fn op_node_fs_fstat(state: Rc<RefCell<OpState>>, fd: i32) -> Result<NodeFsStat, FsError> {
-    let file = file_for_fd(&state.borrow(), fd)?;
+    let file = checked_file_for_fd(&state.borrow(), fd, OpenAccessKind::Read, "node:fs.fstat()")?;
     let stat = file.stat_async().await?;
     Ok(NodeFsStat::from(stat))
 }
@@ -1138,7 +1159,8 @@ pub fn op_node_fs_futimes_sync(
     #[number] mtime_secs: i64,
     #[smi] mtime_nanos: u32,
 ) -> Result<(), FsError> {
-    let file = file_for_fd(state, fd)?;
+    let file =
+        checked_file_for_fd(state, fd, OpenAccessKind::WriteNoFollow, "node:fs.futimesSync()")?;
     file.utime_sync(atime_secs, atime_nanos, mtime_secs, mtime_nanos)?;
     Ok(())
 }
@@ -1152,7 +1174,12 @@ pub async fn op_node_fs_futimes(
     #[number] mtime_secs: i64,
     #[smi] mtime_nanos: u32,
 ) -> Result<(), FsError> {
-    let file = file_for_fd(&state.borrow(), fd)?;
+    let file = checked_file_for_fd(
+        &state.borrow(),
+        fd,
+        OpenAccessKind::WriteNoFollow,
+        "node:fs.futimes()",
+    )?;
     file.utime_async(atime_secs, atime_nanos, mtime_secs, mtime_nanos).await?;
     Ok(())
 }
@@ -1163,7 +1190,8 @@ pub fn op_node_fs_fchmod_sync(
     fd: i32,
     #[smi] mode: u32,
 ) -> Result<(), FsError> {
-    let file = file_for_fd(state, fd)?;
+    let file =
+        checked_file_for_fd(state, fd, OpenAccessKind::WriteNoFollow, "node:fs.fchmodSync()")?;
     file.chmod_sync(mode)?;
     Ok(())
 }
@@ -1174,7 +1202,12 @@ pub async fn op_node_fs_fchmod(
     fd: i32,
     #[smi] mode: u32,
 ) -> Result<(), FsError> {
-    let file = file_for_fd(&state.borrow(), fd)?;
+    let file = checked_file_for_fd(
+        &state.borrow(),
+        fd,
+        OpenAccessKind::WriteNoFollow,
+        "node:fs.fchmod()",
+    )?;
     file.chmod_async(mode).await?;
     Ok(())
 }
@@ -1186,7 +1219,8 @@ pub fn op_node_fs_fchown_sync(
     #[smi] uid: u32,
     #[smi] gid: u32,
 ) -> Result<(), FsError> {
-    let file = file_for_fd(state, fd)?;
+    let file =
+        checked_file_for_fd(state, fd, OpenAccessKind::WriteNoFollow, "node:fs.fchownSync()")?;
     file.chown_sync(Some(uid), Some(gid))?;
     Ok(())
 }
@@ -1198,7 +1232,12 @@ pub async fn op_node_fs_fchown(
     #[smi] uid: u32,
     #[smi] gid: u32,
 ) -> Result<(), FsError> {
-    let file = file_for_fd(&state.borrow(), fd)?;
+    let file = checked_file_for_fd(
+        &state.borrow(),
+        fd,
+        OpenAccessKind::WriteNoFollow,
+        "node:fs.fchown()",
+    )?;
     file.chown_async(Some(uid), Some(gid)).await?;
     Ok(())
 }
@@ -3114,7 +3153,44 @@ fn op_node_cp_on_link_sync(
 
 #[cfg(test)]
 mod tests {
-    use super::is_src_subdir;
+    use std::{borrow::Cow, path::Path, rc::Rc, sync::Arc};
+
+    use deno_core::OpState;
+    use deno_fs::{FileSystem, OpenOptions, RealFs};
+    use deno_permissions::{
+        OpenAccessKind, Permissions, PermissionsContainer, PermissionsOptions,
+        RuntimePermissionDescriptorParser,
+    };
+    use sys_traits::impls::RealSys;
+
+    use super::{checked_file_for_fd, is_src_subdir};
+
+    #[test]
+    fn a_file_opened_for_reading_cannot_be_changed_through_its_fd() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let parser = Arc::new(RuntimePermissionDescriptorParser::new(RealSys));
+        let options = PermissionsOptions {
+            allow_read: Some(vec![path.to_string_lossy().into_owned()]),
+            ..Default::default()
+        };
+        let permissions = PermissionsContainer::new(
+            parser.clone(),
+            Permissions::from_options(parser.as_ref(), &options).unwrap(),
+        );
+        let checked =
+            permissions.check_open(Cow::Borrowed(&path), OpenAccessKind::Read, None).unwrap();
+        let file = RealFs.open_sync(&checked, OpenOptions::read()).unwrap();
+
+        let fd = 1000;
+        let mut state = OpState::new(None);
+        let mut fds = deno_io::FdTable::default();
+        assert!(fds.register(fd, Rc::clone(&file)));
+        state.put(fds);
+        state.put(permissions.clone());
+
+        assert!(checked_file_for_fd(&state, fd, OpenAccessKind::Read, "fstat").is_ok());
+        assert!(checked_file_for_fd(&state, fd, OpenAccessKind::WriteNoFollow, "fchmod").is_err());
+    }
 
     #[test]
     fn test_is_src_subdir() {
