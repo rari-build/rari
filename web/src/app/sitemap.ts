@@ -79,13 +79,7 @@ export default async function sitemap(): Promise<Sitemap> {
       priority: 0.7,
     })),
     {
-      url: `${siteUrl}/enterprise`,
-      lastModified: new Date(),
-      changeFrequency: 'monthly',
-      priority: 0.6,
-    },
-    {
-      url: `${siteUrl}/enterprise/sponsors`,
+      url: `${siteUrl}/partners`,
       lastModified: new Date(),
       changeFrequency: 'monthly',
       priority: 0.6,
