@@ -7076,6 +7076,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "clap",
+ "codspeed-divan-compat",
  "colored",
  "cow-utils",
  "dashmap 6.2.1",
@@ -7200,6 +7201,7 @@ name = "rari_ast"
 version = "0.0.0"
 dependencies = [
  "base64 0.23.1",
+ "codspeed-divan-compat",
  "deno_error",
  "deno_media_type",
  "oxc",

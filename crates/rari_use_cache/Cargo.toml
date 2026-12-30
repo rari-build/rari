@@ -21,7 +21,7 @@ sha2 = { workspace = true }
 napi-build = "2.8.0"
 
 [dev-dependencies]
-divan = { package = "codspeed-divan-compat", version = "6.2.0" }
+divan = { workspace = true }
 
 [[bench]]
 name = "transform"
