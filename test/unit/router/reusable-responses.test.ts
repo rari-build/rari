@@ -82,7 +82,7 @@ describe('reusable navigation responses', () => {
 
     let mark = 0
     const found = responses.findOrFetch(
-      '/a',
+      () => '/a',
       () => mark,
       async () => Promise.resolve(page('new', 60)),
     )
@@ -95,11 +95,43 @@ describe('reusable navigation responses', () => {
     expect(await textOf(responses, '/a', 1)).toBe('new')
   })
 
+  it('are fetched again when the page they were for changes while waiting for them', async () => {
+    let finish = () => {}
+    const slow = new Response(
+      new ReadableStream({
+        start: controller => {
+          finish = () => {
+            controller.close()
+          }
+        },
+      }),
+      { headers: { 'x-rari-stale-time': '60' } },
+    )
+    const responses = new ReusableResponses()
+    responses.remember('/a from /old', slow, 0)
+
+    let key = '/a from /old'
+    const found = responses.findOrFetch(
+      () => key,
+      () => 0,
+      async () => Promise.resolve(page(key, 60)),
+    )
+    key = '/a from /new'
+    finish()
+
+    expect(await (await found).response.text()).toBe('/a from /new')
+    expect(await textOf(responses, '/a from /new')).toBe('/a from /new')
+  })
+
   it('are fetched once and then reused', async () => {
     const responses = new ReusableResponses()
     const fetchPage = vi.fn(async () => Promise.resolve(page('a', 60)))
     for (let i = 0; i < 2; i++) {
-      const { response } = await responses.findOrFetch('/a', () => 0, fetchPage)
+      const { response } = await responses.findOrFetch(
+        () => '/a',
+        () => 0,
+        fetchPage,
+      )
       expect(await response.text()).toBe('a')
     }
     expect(fetchPage).toHaveBeenCalledOnce()

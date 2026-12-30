@@ -1,5 +1,8 @@
 use rari_ast::oxc::{
-    ast::{AstKind, ast::BindingPattern},
+    ast::{
+        AstKind,
+        ast::{BindingPattern, Expression},
+    },
     semantic::{AstNode, NodeId, Reference, Semantic, SymbolId},
     span::{GetSpan, Span},
 };
@@ -34,6 +37,25 @@ fn writes<'s>(
     semantic.scoping().get_resolved_references(symbol).filter(|reference| reference.is_write())
 }
 
+/// The functions, classes and objects that a value can be.
+fn push_code_of(value: &Expression<'_>, spans: &mut Vec<Span>) {
+    match value.get_inner_expression() {
+        Expression::ConditionalExpression(choice) => {
+            push_code_of(&choice.consequent, spans);
+            push_code_of(&choice.alternate, spans);
+        }
+        Expression::LogicalExpression(choice) => {
+            push_code_of(&choice.left, spans);
+            push_code_of(&choice.right, spans);
+        }
+        code @ (Expression::FunctionExpression(_)
+        | Expression::ArrowFunctionExpression(_)
+        | Expression::ClassExpression(_)
+        | Expression::ObjectExpression(_)) => spans.push(code.span()),
+        _ => {}
+    }
+}
+
 /// The code of a function and of every function, class or object in the file it can reach.
 fn reachable_code(semantic: &Semantic<'_>, function: Span) -> Vec<Span> {
     let mut spans = vec![function];
@@ -51,6 +73,13 @@ fn reachable_code(semantic: &Semantic<'_>, function: Span) -> Vec<Span> {
                 AstKind::Function(_) | AstKind::Class(_) | AstKind::VariableDeclarator(_)
             ) {
                 spans.push(declaration.span());
+            }
+            for write in writes(semantic, symbol) {
+                if let AstKind::AssignmentExpression(assignment) =
+                    semantic.nodes().parent_kind(write.node_id())
+                {
+                    push_code_of(&assignment.right, &mut spans);
+                }
             }
         }
     }
