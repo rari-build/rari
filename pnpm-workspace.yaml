@@ -1,4 +1,5 @@
 catalogMode: prefer
+cleanupUnusedCatalogs: true
 
 minimumReleaseAgeExcludePrune: true
 minimumReleaseAgeExclude:
@@ -57,9 +58,6 @@ packages:
   - test/fixtures/*
   - tools/bundle-react-esm
   - web
-
-catalog:
-  unused: prune
 
 catalogs:
   analytics:

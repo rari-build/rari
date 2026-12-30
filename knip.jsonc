@@ -2,17 +2,15 @@
   "$schema": "https://unpkg.com/knip@latest/schema.json",
   "workspaces": {
     ".": {
-      "entry": ["test/**/*.test.ts"],
-      "project": ["test/**/*.ts"]
+      "entry": ["test/**/*.test.{ts,tsx}"],
+      "project": ["test/**/*.{ts,tsx}"]
     },
     "packages/rari": {
-      "entry": [
-        "src/**/*.ts",
-        "src/runtime/**/*.tsx",
-        // Pack entry; consumed via virtual:client-router at runtime, not a direct import.
-        "src/router/navigation/client-router.tsx"
-      ],
+      "entry": ["src/**/*.ts", "src/runtime/**/*.tsx"],
       "project": ["src/**/*.{ts,tsx,js,jsx,mdx}"],
+      "ignoreDependencies": [
+        "@rari/font" // Optional peer, loaded only when the app has it installed
+      ],
       "ignoreBinaries": [
         "npx.cmd" // Windows-specific npx command used in cross-platform spawn logic
       ]
@@ -41,6 +39,13 @@
       "entry": ["src/**/*.ts"],
       "project": ["src/**/*.ts"]
     },
+    "examples/custom-cache-handler": {
+      "entry": [
+        "src/app/**/*.{ts,tsx}",
+        "src/cache-handler.ts" // Loaded by path from the cache handlers in vite.config.ts
+      ],
+      "project": ["src/**/*.{ts,tsx}"]
+    },
     "examples/playground": {
       "entry": ["src/app/**/*.{ts,tsx}"],
       "project": ["src/**/*.{ts,tsx,css}"],
@@ -57,7 +62,7 @@
       ]
     },
     "tools/bundle-react-esm": {
-      "ignoreDependencies": ["react-dom", "react-server-dom-webpack"]
+      "ignoreDependencies": ["react", "react-dom", "react-server-dom-webpack"]
     },
     "test/fixtures/app": {
       "ignore": [
