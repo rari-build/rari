@@ -78,7 +78,11 @@ fn parse(
         }
     };
 
-    let parse_options = ParseOptions { parse_regular_expression: false, ..Default::default() };
+    let parse_options = ParseOptions {
+        parse_regular_expression: false,
+        build_module_record: true,
+        ..Default::default()
+    };
 
     let source_in_arena = allocator.alloc_str(source.as_ref());
 
@@ -118,7 +122,10 @@ fn parse(
         ));
     }
 
-    if source_type.is_script() && ret.module_record.has_module_syntax {
+    #[expect(clippy::expect_used, reason = "requested in the parse options")]
+    let module_record = ret.module_record.expect("the parser builds a module record");
+
+    if source_type.is_script() && module_record.has_module_syntax {
         let span =
             first_module_decl_span(&ret.program).unwrap_or_else(|| oxc::span::Span::new(0, 0));
         return Err(ParseDiagnostic::from_message(
@@ -156,7 +163,7 @@ fn parse(
         text: source,
         source_text_info: OnceLock::default(),
         program: ret.program,
-        module_record: ret.module_record,
+        module_record,
         tokens: ret.tokens,
         diagnostics,
         scoping,
