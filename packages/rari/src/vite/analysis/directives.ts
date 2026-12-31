@@ -489,6 +489,7 @@ export interface ModuleAnalysis {
   readonly hasDefaultExport: boolean
   readonly hasComponentExport: boolean
   readonly importSources: readonly string[]
+  readonly reExportSources: readonly string[]
 }
 
 interface ModuleScanState {
@@ -498,6 +499,7 @@ interface ModuleScanState {
   hasDefaultExportResult: boolean
   hasComponentExportResult: boolean
   importSources: string[]
+  reExportSources: string[]
   directivesPhase: boolean
   sawFirstDirective: boolean
 }
@@ -655,6 +657,40 @@ function scanExportBraceListForDefault(
   }
 }
 
+function skipExportBraceList(source: string, openBrace: number, len: number): number {
+  let k = openBrace + 1
+  while (k < len && source.charCodeAt(k) !== CH_CLOSE_BRACE) {
+    const skipped = skipNonCodeToken(source, k, len)
+    k = skipped === -1 ? k + 1 : skipped
+  }
+  return k + 1
+}
+
+function skipExportStar(source: string, star: number, len: number): number {
+  const k = skipTrivia(source, star + 1, len)
+  if (!isKeywordAt(source, k, 'as')) return k
+
+  const name = skipTrivia(source, k + 2, len)
+  const skipped = skipNonCodeToken(source, name, len)
+  if (skipped !== -1) return skipped
+
+  let end = name
+  while (end < len && isIdentifierPartCode(source.charCodeAt(end))) end++
+  return end
+}
+
+function readReExportSource(source: string, i: number, len: number): string | null {
+  const ch = source.charCodeAt(i)
+  let k = -1
+  if (ch === CH_OPEN_BRACE) k = skipExportBraceList(source, i, len)
+  else if (ch === CH_STAR) k = skipExportStar(source, i, len)
+  if (k === -1) return null
+
+  k = skipTrivia(source, k, len)
+  if (!isKeywordAt(source, k, 'from')) return null
+  return readImportModuleSpecifier(source, k + 4, len)?.source ?? null
+}
+
 function noteExportAt(
   source: string,
   i: number,
@@ -666,6 +702,8 @@ function noteExportAt(
   if (!isExportKeywordBoundary(source, afterExport, len)) return null
 
   const j = skipTrivia(source, afterExport, len)
+  const reExportSource = readReExportSource(source, j, len)
+  if (reExportSource != null) state.reExportSources.push(reExportSource)
 
   if (isDefaultAt(source, j)) {
     markDefaultExportFlags(state)
@@ -728,6 +766,7 @@ export function analyzeModuleSource(source: string): ModuleAnalysis {
     hasDefaultExportResult: false,
     hasComponentExportResult: false,
     importSources: [],
+    reExportSources: [],
     directivesPhase: true,
     sawFirstDirective: false,
   }
@@ -746,6 +785,7 @@ export function analyzeModuleSource(source: string): ModuleAnalysis {
     hasDefaultExport: state.hasDefaultExportResult,
     hasComponentExport: state.hasComponentExportResult,
     importSources: [...new Set(state.importSources)],
+    reExportSources: [...new Set(state.reExportSources)],
   }
 }
 

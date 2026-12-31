@@ -1264,6 +1264,7 @@ export function rari(
 
   const componentTypeCache = new Map<string, 'client' | 'server' | 'unknown'>()
   const clientComponents = new Set<string>()
+  const importedByClientFiles = new Set<string>()
   const moduleAnalysisCache = new ModuleAnalysisCache()
   let devServerComponentBuilder: ServerComponentBuilder | null = null
   let rariDevServer: RariDevServer | null = null
@@ -1759,8 +1760,9 @@ if (import.meta.hot) {
     return modifiedCode
   }
 
-  function trackClientImportsFromAnalysis(id: string, moduleAnalysis: ModuleAnalysis): void {
-    for (const importPath of moduleAnalysis.importSources) {
+  function resolveClientImports(id: string, moduleAnalysis: ModuleAnalysis): string[] {
+    const resolvedImports: string[] = []
+    for (const importPath of [...moduleAnalysis.importSources, ...moduleAnalysis.reExportSources]) {
       if (
         !LOCAL_IMPORT_SOURCE_REGEX.test(importPath) &&
         !matchesAliasImport(importPath, resolvedAlias)
@@ -1771,9 +1773,19 @@ if (import.meta.hot) {
       if (!fs.existsSync(resolvedImportPath)) continue
       const importedAnalysis = moduleAnalysisCache.get(resolvedImportPath)
       if (importedAnalysis.topLevelUseServer) continue
-      setComponentType(resolvedImportPath, 'client')
-      addTrackedClientComponent(resolvedImportPath)
+      resolvedImports.push(resolvedImportPath)
     }
+    return resolvedImports
+  }
+
+  function trackClientImports(id: string, moduleAnalysis: ModuleAnalysis): string[] {
+    const imports = resolveClientImports(id, moduleAnalysis)
+    for (const file of imports) importedByClientFiles.add(resolveModuleCachePath(file))
+    return imports
+  }
+
+  function isImportedByClientFile(filePath: string): boolean {
+    return importedByClientFiles.has(resolveModuleCachePath(filePath))
   }
 
   function shouldRewriteImportAsClientRef(
@@ -1939,15 +1951,21 @@ ${clientTransformedCode}`
     if (moduleAnalysis.topLevelUseClient) {
       setComponentType(id, 'client')
       addTrackedClientComponent(id)
-      trackClientImportsFromAnalysis(id, moduleAnalysis)
+      for (const file of trackClientImports(id, moduleAnalysis)) {
+        setComponentType(file, 'client')
+        addTrackedClientComponent(file)
+      }
       return transformClientModuleForClient(code, id, moduleAnalysis)
     }
 
     if (
       environmentName !== 'rsc' &&
       environmentName !== 'ssr' &&
-      (getComponentType(id) === 'client' || hasTrackedClientComponent(id))
+      (getComponentType(id) === 'client' ||
+        hasTrackedClientComponent(id) ||
+        isImportedByClientFile(id))
     ) {
+      trackClientImports(id, moduleAnalysis)
       return transformClientModuleForClient(code, id, moduleAnalysis)
     }
 
