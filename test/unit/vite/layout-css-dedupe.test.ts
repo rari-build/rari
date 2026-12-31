@@ -98,6 +98,18 @@ describe('layout css already in the client stylesheet', () => {
     expect(read().page.join('')).toContain('@layer components{')
   })
 
+  it('keeps print layers out of the screen layer order', async () => {
+    const { read } = await buildApp({
+      'globals.css':
+        '@media print { @layer a { h1 { margin: 0 } } }\n@layer b { h1 { margin: 1px } }',
+      'layout.tsx': LAYOUT,
+      'page.css': '@layer c, a;\n@layer c { h1 { margin: 9px } }',
+      'page.tsx': "import './page.css'\nexport default function Page() { return null }\n",
+    })
+
+    expect(read().layout).toEqual(['@media print{@layer a;}@layer b;'])
+  })
+
   it('keeps its layer order when a page uses an unnamed layer', async () => {
     const { read } = await buildApp({
       'globals.css': GLOBALS,
