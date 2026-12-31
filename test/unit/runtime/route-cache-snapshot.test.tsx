@@ -40,6 +40,37 @@ describe('restoring a snapshot of the route cache', () => {
     expect(flightRouteCache.hasPendingRevalidation()).toBe(true)
   })
 
+  it.each([
+    [
+      'the abandoned page',
+      () => {
+        flightRouteCache.discardRevalidationsCoveredBy(flightRouteCache.currentRevalidationMark())
+      },
+    ],
+    [
+      'an action',
+      () => {
+        flightRouteCache.applyPendingRevalidation()
+      },
+    ],
+  ])('still refreshes data that changed after the snapshot, once used by %s', (_, use) => {
+    flightRouteCache.ingest(page('stale'), '/stale', '')
+    const snapshot = flightRouteCache.snapshot()
+    flightRouteCache.markRevalidated({ kind: 'route', pathname: '/stale', search: '' })
+    use()
+    expect(flightRouteCache.hasPendingRevalidation()).toBe(false)
+    flightRouteCache.restore(snapshot)
+
+    expect(flightRouteCache.hasPendingRevalidation()).toBe(true)
+  })
+
+  it('has nothing to refresh when no data changed', () => {
+    flightRouteCache.ingest(page('page'), '/page', '')
+    flightRouteCache.restore(flightRouteCache.snapshot())
+
+    expect(flightRouteCache.hasPendingRevalidation()).toBe(false)
+  })
+
   it('keeps a refresh that was asked for after the snapshot', () => {
     flightRouteCache.ingest(page('page'), '/page', '')
     const snapshot = flightRouteCache.snapshot()

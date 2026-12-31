@@ -9,6 +9,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 
 const slow = Promise.withResolvers<string>()
+const lateRoot = Promise.withResolvers<undefined>()
 
 function SlowText() {
   return use(slow.promise)
@@ -26,7 +27,11 @@ function page(text: string) {
 }
 
 vi.mock('virtual:react-flight-client', () => ({
-  createFromFetch: async (response: Promise<Response>) => page(await (await response).text()),
+  createFromFetch: async (response: Promise<Response>) => {
+    const text = await (await response).text()
+    if (text === 'late') await lateRoot.promise
+    return page(text)
+  },
 }))
 
 describe('restoring the page', () => {
@@ -52,6 +57,37 @@ describe('restoring the page', () => {
     })
     flightRouteCache.clear()
     vi.unstubAllGlobals()
+  })
+
+  it('keeps an abandoned page that arrives late out of the cache', async () => {
+    const shell = flightRouteCache.getShell()
+    await act(async () => {
+      emitRariEvent(RARI_EVENTS.navigationStart, { navigationId: 1, targetPath: '/late' })
+      emitRariEvent(RARI_EVENTS.navigate, {
+        from: '/reading',
+        to: '/late',
+        navigationId: 1,
+        options: {},
+        rscResponse: new Response('late'),
+        pendingHistory: { url: '/late', state: {} },
+      })
+      await new Promise(resolve => {
+        setTimeout(resolve, 20)
+      })
+    })
+
+    await act(async () => {
+      emitRariEvent(RARI_EVENTS.navigationStart, { navigationId: 2, targetPath: '/reading' })
+      emitRariEvent(RARI_EVENTS.restoreRoute)
+      lateRoot.resolve(undefined)
+      await new Promise(resolve => {
+        setTimeout(resolve, 20)
+      })
+    })
+
+    expect(flightRouteCache.hasRoute('/late', '')).toBe(false)
+    expect(flightRouteCache.getShell()).toBe(shell)
+    expect(document.body.textContent).toBe('reading')
   })
 
   it('never shows an abandoned page that React was still rendering', async () => {
