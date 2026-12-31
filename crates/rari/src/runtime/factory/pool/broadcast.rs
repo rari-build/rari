@@ -11,6 +11,7 @@ use tokio::time;
 use super::{
     super::{component_ops, interface::JsRuntimeInterface},
     JsRuntimePool,
+    journal::SetupStep,
 };
 use crate::error::RariError;
 
@@ -29,6 +30,21 @@ fn default_aggregate_error(label: &str, total: usize, errors: &[String]) -> Rari
 }
 
 impl JsRuntimePool {
+    pub(super) async fn record_broadcast(
+        &self,
+        step: SetupStep,
+        broadcast: impl Future<Output = Result<(), RariError>>,
+    ) -> Result<(), RariError> {
+        self.probe_and_heal().await;
+        let Some(journal) = self.journal.get() else {
+            return broadcast.await;
+        };
+        let _membership = journal.membership.read().await;
+        broadcast.await?;
+        journal.record(step);
+        Ok(())
+    }
+
     async fn broadcast_to_healthy<F, Fut, T, FormatError, MakeAggregateError>(
         &self,
         format_error: FormatError,
@@ -41,8 +57,7 @@ impl JsRuntimePool {
         FormatError: Fn(usize, &RariError) -> String,
         MakeAggregateError: FnOnce(usize, &[String]) -> RariError,
     {
-        self.probe_and_heal().await;
-
+        self.broadcasts.fetch_add(1, Ordering::SeqCst);
         let healthy_snapshot: Vec<bool> =
             self.healthy.iter().map(|h| h.load(Ordering::Acquire)).collect();
         let timeout_ms = self.timeout_ms;
@@ -59,7 +74,7 @@ impl JsRuntimePool {
             let expected = Arc::clone(&runtime);
             let fut = op(idx, runtime);
             slot_futs.push(async move {
-                let _lease = match pool.acquire_slot_lease_for_execute(idx, &expected).await {
+                let _lease = match pool.acquire_slot_lease_for_broadcast(idx, &expected).await {
                     Ok(guard) => guard,
                     Err(e) => return Err((idx, e)),
                 };
@@ -99,6 +114,7 @@ impl JsRuntimePool {
         let script = build_invalidate_script(component_id);
         let script_name = invalidate_script_name(component_id);
         let component_id_msg = component_id.to_string();
+        self.probe_and_heal().await;
         self.broadcast_to_healthy(
             default_slot_error,
             |total, errors: &[String]| {
@@ -125,7 +141,8 @@ impl JsRuntimePool {
         let component_id_msg = component_id.to_string();
         let component_id_op = component_id.to_string();
         let code = code.to_string();
-        self.broadcast_to_healthy(
+        let step = SetupStep::LoadComponent { id: component_id.into(), code: code.as_str().into() };
+        let broadcast = self.broadcast_to_healthy(
             default_slot_error,
             |total, errors: &[String]| {
                 default_aggregate_error(
@@ -141,6 +158,29 @@ impl JsRuntimePool {
                     load_component_code(runtime.as_ref(), &component_id_local, &code_local).await
                 }
             },
+        );
+        self.record_broadcast(step, broadcast).await
+    }
+
+    /// Like [`Self::broadcast_script`], for a script that new isolates don't need.
+    pub async fn broadcast_transient_script(
+        &self,
+        script_name: &str,
+        script_code: &str,
+    ) -> Result<(), RariError> {
+        let name = script_name.to_string();
+        let code = script_code.to_string();
+        self.probe_and_heal().await;
+        self.broadcast_to_healthy(
+            default_slot_error,
+            |total, errors: &[String]| {
+                default_aggregate_error(
+                    &format!("Failed to broadcast script {script_name}"),
+                    total,
+                    errors,
+                )
+            },
+            |_idx, runtime: DynRuntime| runtime.execute_script(name.clone(), code.clone()),
         )
         .await
     }
@@ -153,7 +193,9 @@ impl JsRuntimePool {
         let script_name_msg = script_name.to_string();
         let script_name_op = script_name.to_string();
         let script_code = script_code.to_string();
-        self.broadcast_to_healthy(
+        let step =
+            SetupStep::Script { name: script_name.into(), code: script_code.as_str().into() };
+        let broadcast = self.broadcast_to_healthy(
             default_slot_error,
             |total, errors: &[String]| {
                 default_aggregate_error(
@@ -167,8 +209,8 @@ impl JsRuntimePool {
                 let code_local = script_code.clone();
                 async move { runtime.execute_script(name_local, code_local).await }
             },
-        )
-        .await
+        );
+        self.record_broadcast(step, broadcast).await
     }
 
     pub async fn broadcast_add_module_to_loader(
@@ -178,7 +220,11 @@ impl JsRuntimePool {
     ) -> Result<(), RariError> {
         let specifier = specifier.to_string();
         let code = code.to_string();
-        self.broadcast_to_healthy(
+        let step = SetupStep::AddModule {
+            specifier: specifier.as_str().into(),
+            code: code.as_str().into(),
+        };
+        let broadcast = self.broadcast_to_healthy(
             default_slot_error,
             |total, errors: &[String]| {
                 default_aggregate_error("Failed to broadcast add_module_to_loader", total, errors)
@@ -188,8 +234,8 @@ impl JsRuntimePool {
                 let code_local = code.clone();
                 async move { runtime.add_module_to_loader(&specifier_local, code_local).await }
             },
-        )
-        .await
+        );
+        self.record_broadcast(step, broadcast).await
     }
 
     pub async fn broadcast_load_and_evaluate_module(
@@ -197,7 +243,8 @@ impl JsRuntimePool {
         specifier: &str,
     ) -> Result<(), RariError> {
         let specifier = specifier.to_string();
-        self.broadcast_to_healthy(
+        let step = SetupStep::EvaluateModule { specifier: specifier.as_str().into() };
+        let broadcast = self.broadcast_to_healthy(
             |_idx, err: &RariError| err.to_string(),
             |total, errors: &[String]| {
                 RariError::js_runtime(format!(
@@ -217,8 +264,8 @@ impl JsRuntimePool {
                     })
                 }
             },
-        )
-        .await
+        );
+        self.record_broadcast(step, broadcast).await
     }
 
     pub async fn broadcast_clear_module_loader_caches(
@@ -227,6 +274,7 @@ impl JsRuntimePool {
     ) -> Result<(), RariError> {
         let component_id_msg = component_id.to_string();
         let component_id_op = component_id.to_string();
+        self.probe_and_heal().await;
         self.broadcast_to_healthy(
             default_slot_error,
             |total, errors: &[String]| {

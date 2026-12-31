@@ -12,7 +12,8 @@ use std::sync::Arc;
 
 pub use interface::{ChunkSender, JsRuntimeInterface, RequestStream, script_with_inline_args};
 pub use pool::{
-    JsRuntimePool, LeasedRequestRuntime, PooledRuntime, PostRebuildHook, StreamingSlotGuard,
+    AdaptivePoolOptions, JsRuntimePool, LeasedRequestRuntime, PooledRuntime, PostRebuildHook,
+    StreamingSlotGuard,
 };
 pub use runtime::RariRuntime;
 use rustc_hash::FxHashMap;
