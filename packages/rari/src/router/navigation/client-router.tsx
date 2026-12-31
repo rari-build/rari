@@ -11,6 +11,7 @@ import { normalizePath } from '@/shared/utils/path'
 import { isAbortError, isHistoryState, isRecord } from '@/shared/utils/type-guards'
 import { debounce } from './debounce'
 import { NavigationErrorHandler } from './error-handler'
+import { followFragment, hasFragmentTarget } from './fragment'
 import { extractPathname, isExternalUrl } from './match'
 import { deregisterNavigate, registerNavigate } from './navigate'
 import { ReusableResponses } from './reusable-responses'
@@ -91,6 +92,10 @@ async function waitForNavigationSettlement(
     )
     signal.addEventListener('abort', onAbort, { once: true })
   })
+}
+
+function currentUrl(): string {
+  return `${window.location.pathname}${window.location.search}${window.location.hash}`
 }
 
 export interface ClientRouterProps {
@@ -209,24 +214,17 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
     hash: string,
     options: Readonly<{ replace?: boolean }> = {},
   ) => {
-    const pathAndSearch = `${window.location.pathname}${window.location.search}`
-    const nextUrl = hash ? `${pathAndSearch}#${hash}` : pathAndSearch
-
     if (hash) {
-      const element = document.getElementById(hash)
-      if (element) element.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    }
-
-    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`
-    if (nextUrl !== currentUrl) {
-      if (options.replace) {
-        window.history.replaceState(window.history.state, '', nextUrl)
-      } else {
-        window.history.pushState(window.history.state, '', nextUrl)
+      followFragment(hash, options)
+    } else {
+      const nextUrl = `${window.location.pathname}${window.location.search}`
+      if (window.location.hash) {
+        if (options.replace) window.history.replaceState(window.history.state, '', nextUrl)
+        else window.history.pushState(window.history.state, '', nextUrl)
       }
     }
 
-    committedUrlRef.current = nextUrl
+    committedUrlRef.current = currentUrl()
   }
 
   const handleScrollAfterNavigation = (
@@ -240,9 +238,10 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
       })
     } else if (hash) {
       requestAnimationFrame(() => {
+        const settledUrl = currentUrl()
         const scrollToHash = (attempts = 0) => {
-          const element = document.getElementById(hash)
-          if (element) element.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          if (currentUrl() !== settledUrl) return
+          if (hasFragmentTarget(hash)) followFragment(hash, { replace: true })
           else if (attempts < 10) setTimeout(scrollToHash, 50, attempts + 1)
         }
         scrollToHash()
@@ -506,14 +505,8 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
 
     if (href.startsWith('#')) {
       event.preventDefault()
-      const hash = href.slice(1)
-      const element = document.getElementById(hash)
-      if (element) {
-        element.scrollIntoView({ behavior: 'smooth', block: 'start' })
-        const nextUrl = `${window.location.pathname}${window.location.search}#${hash}`
-        window.history.pushState(window.history.state, '', nextUrl)
-        committedUrlRef.current = nextUrl
-      }
+      followFragment(href.slice(1))
+      committedUrlRef.current = currentUrl()
 
       return
     }
@@ -526,7 +519,13 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
   }
 
   const handlePopState = (event: PopStateEvent) => {
-    const href = `${window.location.pathname}${window.location.search}${window.location.hash}`
+    const href = currentUrl()
+    const route = `${window.location.pathname}${window.location.search}`
+    if (normalizePath(route) === normalizePath(currentRouteRef.current)) {
+      committedUrlRef.current = href
+      return
+    }
+
     const historyState = isHistoryState(event.state) ? event.state : null
 
     if (navigateRef.current) {
