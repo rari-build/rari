@@ -6,6 +6,8 @@ type Statement = Program['body'][number]
 type NodeOf<Type extends Statement['type']> = Extract<Statement, { type: Type }>
 type Expression = NodeOf<'ExpressionStatement'>['expression']
 type VariableDeclaration = NodeOf<'VariableDeclaration'>
+type ObjectProperty = Extract<Expression, { type: 'ObjectExpression' }>['properties'][number]
+type ArrayElement = Extract<Expression, { type: 'ArrayExpression' }>['elements'][number]
 
 interface PathBinding {
   readonly name: string
@@ -26,14 +28,20 @@ export type StaticRulesResult =
   | { readonly rules: readonly ProxyRule[] }
   | { readonly dynamicAt: number }
 
+export const CONFIG_OBJECT_EXPORT_REGEX = /export\s+const\s+config(?:\s*:\s*[\w$.]+)?\s*=\s*\{/
+
 const TRAILING_SLASH_PATTERNS = new Set(['\\/$', '\\/+$'])
 const RESERVED_NAMES = new Set(['RariResponse', 'URL'])
-const INERT_STATEMENTS = new Set<Statement['type']>([
-  'ExportNamedDeclaration',
+const INERT_DECLARATIONS = new Set<Statement['type']>([
   'FunctionDeclaration',
-  'VariableDeclaration',
   'TSInterfaceDeclaration',
   'TSTypeAliasDeclaration',
+])
+const INERT_EXPRESSIONS = new Set<Expression['type']>([
+  'Literal',
+  'Identifier',
+  'ArrowFunctionExpression',
+  'FunctionExpression',
 ])
 const PLACEHOLDER_ORIGIN = 'http://rari.invalid'
 
@@ -172,19 +180,24 @@ function readPathSources(
   requestName: string,
   bindings: readonly PathBinding[],
 ): readonly string[] | undefined {
-  const node = unwrap(condition)
+  const paths: string[] = []
+  const pending = [condition]
 
-  if (node.type === 'LogicalExpression') {
-    if (node.operator !== '||') return undefined
-    const left = readPathSources(node.left, requestName, bindings)
-    const right = readPathSources(node.right, requestName, bindings)
-    return left != null && right != null ? [...left, ...right] : undefined
+  for (let next = pending.pop(); next != null; next = pending.pop()) {
+    const node = unwrap(next)
+    if (node.type === 'LogicalExpression') {
+      if (node.operator !== '||') return undefined
+      pending.push(node.right, node.left)
+      continue
+    }
+
+    const sources = readPathTest(node, requestName, bindings)
+    if (sources?.paths.every(path => isExactSource(path, sources.binding)) !== true)
+      return undefined
+    paths.push(...sources.paths)
   }
 
-  const sources = readPathTest(node, requestName, bindings)
-  return sources?.paths.every(path => isExactSource(path, sources.binding)) === true
-    ? sources.paths
-    : undefined
+  return paths
 }
 
 function readPathTest(
@@ -311,10 +324,58 @@ function declaresReservedName(statement: Statement): boolean {
   return false
 }
 
+function isInertProperty(property: ObjectProperty): boolean {
+  if (property.type === 'SpreadElement') return isInertExpression(property.argument)
+  return !property.computed && isInertExpression(property.value)
+}
+
+function isInertElement(element: ArrayElement): boolean {
+  if (element == null) return true
+  return isInertExpression(element.type === 'SpreadElement' ? element.argument : element)
+}
+
+function isInertExpression(node: Expression): boolean {
+  if (INERT_EXPRESSIONS.has(node.type)) return true
+  if (node.type === 'TemplateLiteral') return node.expressions.length === 0
+  if (node.type === 'UnaryExpression') return node.argument.type === 'Literal'
+  if (node.type === 'ArrayExpression') return node.elements.every(isInertElement)
+  if (node.type === 'ObjectExpression') return node.properties.every(isInertProperty)
+  if (
+    node.type === 'ParenthesizedExpression' ||
+    node.type === 'TSAsExpression' ||
+    node.type === 'TSSatisfiesExpression'
+  )
+    return isInertExpression(node.expression)
+  return false
+}
+
+function isInertDeclaration(node: Statement): boolean {
+  if (node.type === 'VariableDeclaration')
+    return node.declarations.every(({ init }) => init == null || isInertExpression(init))
+  return INERT_DECLARATIONS.has(node.type)
+}
+
 function isInertStatement(statement: Statement): boolean {
   if (declaresReservedName(statement)) return false
   if (statement.type === 'ImportDeclaration') return statement.specifiers.length > 0
-  return INERT_STATEMENTS.has(statement.type)
+  if (statement.type !== 'ExportNamedDeclaration') return isInertDeclaration(statement)
+  return statement.declaration == null || isInertDeclaration(statement.declaration)
+}
+
+function exportsConfig(statement: Statement): boolean {
+  if (statement.type !== 'ExportNamedDeclaration') return false
+  if (statement.declaration?.type === 'VariableDeclaration')
+    return statement.declaration.declarations.some(({ id }) => isIdentifier(id, 'config'))
+  return statement.specifiers.some(
+    ({ exported }) => (exported.type === 'Literal' ? exported.value : exported.name) === 'config',
+  )
+}
+
+function isConfigReadable(statement: Statement, code: string): boolean {
+  return (
+    !exportsConfig(statement) ||
+    code.slice(statement.start, statement.end).search(CONFIG_OBJECT_EXPORT_REGEX) === 0
+  )
 }
 
 function readRulesFromIf(
@@ -359,7 +420,8 @@ export function extractStaticRules(code: string): StaticRulesResult {
 
   let proxy: ProxyFunction | undefined
   for (const statement of program.body) {
-    if (!isInertStatement(statement)) return { dynamicAt: statement.start }
+    if (!isInertStatement(statement) || !isConfigReadable(statement, code))
+      return { dynamicAt: statement.start }
     proxy ??= readProxyExport(statement)
   }
 

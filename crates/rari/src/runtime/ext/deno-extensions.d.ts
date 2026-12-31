@@ -120,6 +120,10 @@ declare module 'ext:deno_web/00_url.js' {
   export const URLSearchParams: typeof globalThis.URLSearchParams
 }
 
+declare module 'ext:deno_web/01_urlpattern.js' {
+  export const URLPattern: typeof globalThis.URLPattern
+}
+
 declare module 'ext:deno_web/01_console.js' {
   export function getDefaultInspectOptions(): unknown
   export function getStderrNoColor(): boolean
