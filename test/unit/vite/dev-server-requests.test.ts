@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
+import { isRecord } from '@rari/shared/utils/type-guards'
 import { rari } from '@rari/vite'
 import { getRariDevServer } from '@rari/vite/server/rari-dev-server'
 import { createServer } from 'vite-plus'
@@ -47,8 +48,16 @@ const APP_FILES = {
   'src/components/Greeting.tsx': 'export default function Greeting() { return <p>hi</p> }',
   'src/components/Counter.tsx': `'use client'
 export default function Counter() { return <button>0</button> }`,
+  'src/app/globals.css': 'p { color: red }',
+  'src/app/extra.css': 'p { margin: 0 }',
+  'src/app/layout.tsx': `import './globals.css'
+export default function Layout({ children }) { return <main>{children}</main> }`,
   'src/app/page.tsx': 'export default function Page() { return <h1>home</h1> }',
   'src/app/api/hello/route.ts': `export function GET() { return new Response('hello') }`,
+}
+
+function isLayoutCssReload(payload: unknown): boolean {
+  return isRecord(payload) && payload.type === 'full-reload' && payload.path == null
 }
 
 function parseAccepted(value: unknown): string[] {
@@ -126,5 +135,28 @@ describe.skipIf(process.platform === 'win32')('requests from the Vite plugin', (
 
     expect(response.status).toBe(403)
     expect(await accepted()).toEqual(before)
+  })
+
+  it('reload the page when a layout imports another stylesheet', { timeout: 30_000 }, async () => {
+    const client = server.environments.client
+    const entry = await client.moduleGraph.ensureEntryFromUrl('virtual:rari-entry-client.ts')
+    const invalidated = vi.spyOn(client.moduleGraph, 'invalidateModule')
+    const sent = vi.spyOn(client.hot, 'send')
+    const reloads = () => sent.mock.calls.filter(([payload]) => isLayoutCssReload(payload)).length
+    const layout = path.join(root, 'src/app/layout.tsx')
+    const saveLayout = async (source: string) => {
+      await writeFile(layout, source)
+      server.watcher.emit('change', layout)
+    }
+    const updates = () =>
+      sent.mock.calls.filter(([event]) => event === 'rari:server-component-updated').length
+
+    await saveLayout(APP_FILES['src/app/layout.tsx'].replaceAll('main', 'section'))
+    await expect.poll(updates, POLL).toBeGreaterThan(0)
+    expect(reloads()).toBe(0)
+
+    await saveLayout(`import './extra.css'\n${APP_FILES['src/app/layout.tsx']}`)
+    await expect.poll(reloads, POLL).toBe(1)
+    expect(invalidated).toHaveBeenCalledWith(entry)
   })
 })

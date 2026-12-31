@@ -1298,6 +1298,27 @@ export function rari(
 
   const appRouterHmrInFlight = new Map<string, Promise<boolean>>()
   const appRouterHmrDirty = new Set<string>()
+  let servedLayoutCss = ''
+
+  function readLayoutCssImports(): string {
+    const projectRoot =
+      options.projectRoot != null && options.projectRoot !== ''
+        ? options.projectRoot
+        : process.cwd()
+    return buildLayoutCssImportStatements(projectRoot, resolvedAlias)
+  }
+
+  function reloadForNewLayoutCss(viteServer: ViteDevServer): void {
+    const layoutCss = readLayoutCssImports()
+    if (layoutCss === servedLayoutCss) return
+    servedLayoutCss = layoutCss
+
+    const { moduleGraph, hot } = viteServer.environments.client
+    const entry = moduleGraph.getModuleById('virtual:rari-entry-client.ts')
+    if (entry != null) moduleGraph.invalidateModule(entry)
+    hot.send({ type: 'full-reload' })
+  }
+
   async function rebuildAppRouterFile(file: string, viteServer: ViteDevServer): Promise<boolean> {
     const existing = appRouterHmrInFlight.get(file)
     if (existing != null) {
@@ -1317,6 +1338,7 @@ export function rari(
         try {
           await hmrCoordinator.rebuildAndNotifyNow(file, viteServer)
           succeeded = true
+          reloadForNewLayoutCss(viteServer)
         } catch (error) {
           console.error(
             '[rari] HMR: Failed to rebuild app router file',
@@ -2043,6 +2065,7 @@ ${clientTransformedCode}`
     async configureServer(server) {
       const rariServer = rariDevServer ?? new RariDevServer()
       setRariDevServer(server.config, rariServer)
+      servedLayoutCss = readLayoutCssImports()
 
       const projectRoot = path.resolve(
         options.projectRoot != null && options.projectRoot !== ''

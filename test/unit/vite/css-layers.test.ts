@@ -58,6 +58,14 @@ describe('cssLayerOrder', () => {
       '@supports ((display: grid) and (gap: 1px)){@media screen and (width > 1px){@layer a;}}',
     ],
     ['comments', '/* @layer no; */ @layer a /* , no */, b;', '@layer a, b;'],
+    ['escaped commas in names', '@layer a\\,b { .x {} } @layer c;', '@layer a\\,b, c;'],
+    ['hex escapes in names', '@layer a\\2c b, c;', '@layer a\\2c b, c;'],
+    [
+      'escaped braces and semicolons in names',
+      '@layer a\\{b\\;c {} @layer d;',
+      '@layer a\\{b\\;c, d;',
+    ],
+    ['escaped names in imports', '@import "x.css" layer(a\\)b); @layer c;', '@layer a\\)b, c;'],
     ['strings', '.x { content: "@layer no; {" } @layer a;', '@layer a;'],
     ['urls', '.x { background: url(data:x;{) } @layer a;', '@layer a;'],
     ['escaped braces in selectors', '.\\{x { top: 0 } @layer a { @layer b; }', '@layer a, a.b;'],
@@ -75,6 +83,7 @@ describe('layer use', () => {
 
   it('separates bare layer orders from styles', () => {
     expect(isOnlyCssLayerOrder('@layer a,b\n')).toBe(true)
+    expect(isOnlyCssLayerOrder('@layer a\\;b\\,c;')).toBe(true)
     expect(isOnlyCssLayerOrder('@layer a,b;.x{top:0}')).toBe(false)
     expect(isOnlyCssLayerOrder('@layer a{.x{top:0}}')).toBe(false)
     expect(isOnlyCssLayerOrder('@supports (a:b){@media print{@layer a;}}@layer b;')).toBe(true)

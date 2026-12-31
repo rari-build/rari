@@ -1,10 +1,11 @@
 export const LAYOUT_CSS_PLACEHOLDER = '/*! rari:layout-css */'
 
 const CSS_LAYER_TOKEN_RE =
-  /\\[\s\S]|\/\*[\s\S]*?\*\/|@import\s+(?:url\([^)]*\)|"[^"]*"|'[^']*')\s*layer\(([^)]*)\)([^;]*)|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|url\([^)"']*\)|@layer\b([^;{}]*)([;{])|[{};]/gi
+  /\\[\s\S]|\/\*[\s\S]*?\*\/|@import\s+(?:url\([^)]*\)|"[^"]*"|'[^']*')\s*layer\(((?:\\[\s\S]|[^)\\])*)\)([^;]*)|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|url\([^)"']*\)|@layer\b((?:\\[\s\S]|[^;{}\\])*)([;{])|[{};]/gi
 const CSS_COMMENT_RE = /\/\*[\s\S]*?\*\//g
 const LAYER_USE_RE = /@layer\b|@import\b[^;]+\blayer\b/i
-const LAYER_STATEMENT_RE = /@layer\b[^;{}]*(?:;|$)/gi
+const LAYER_STATEMENT_RE = /@layer\b(?:\\[\s\S]|[^;{}\\])*(?:;|$)/gi
+const LAYER_NAME_RE = /(?:\\(?:[\da-f]{1,6}\s?|[^\da-f])|[^\s,\\])+/gi
 const EMPTY_AT_RULE_RE = /@[^;{}]*\{\s*\}/g
 const LEADING_COMMENTS_RE = /^(?:\s|\/\*[\s\S]*?\*\/)+/
 const IMPORT_SUPPORTS_RE = /^supports\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)/i
@@ -22,11 +23,7 @@ interface LayerGroup {
 const ROOT_SCOPE: LayerScope = { layer: '', conditions: [] }
 
 function layerNames(list: string): string[] {
-  return list
-    .replace(CSS_COMMENT_RE, '')
-    .split(',')
-    .map(name => name.trim())
-    .filter(name => name !== '')
+  return list.replace(CSS_COMMENT_RE, '').match(LAYER_NAME_RE) ?? []
 }
 
 function importConditions(modifiers: string): string[] {
