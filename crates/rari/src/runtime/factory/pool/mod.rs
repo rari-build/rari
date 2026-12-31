@@ -476,7 +476,8 @@ impl JsRuntimePool {
         Err(RariError::js_runtime("No healthy JS runtime available in pool".to_string()))
     }
 
-    /// Replace the isolate in `idx`. Caller must hold the slot lease.
+    /// Replace the isolate in `idx`. Caller must hold the slot lease, and clear `needs_rebuild`
+    /// once the replacement is set up.
     ///
     /// In-flight sticky handles keep the old `Arc` until dropped; new picks see the replacement.
     fn rebuild_slot_held(&self, idx: usize) -> Result<Arc<dyn JsRuntimeInterface>, RariError> {
@@ -487,6 +488,7 @@ impl JsRuntimePool {
         }
         let replacement = (self.runtime_factory)();
         let installed = Arc::clone(&replacement);
+        self.mark_needs_rebuild(idx);
         if !self.replace_runtime_at(idx, Some(replacement)) {
             return Err(RariError::js_runtime(format!(
                 "Cannot rebuild JS runtime pool slot {idx}: slot missing"
