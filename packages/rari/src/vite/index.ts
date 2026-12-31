@@ -1264,6 +1264,7 @@ export function rari(
 
   const componentTypeCache = new Map<string, 'client' | 'server' | 'unknown'>()
   const clientComponents = new Set<string>()
+  const clientEntries = new Set<string>()
   const clientImports = new Map<string, ReadonlySet<string>>()
   const clientImporters = new Map<string, Set<string>>()
   const moduleAnalysisCache = new ModuleAnalysisCache()
@@ -1787,11 +1788,17 @@ if (import.meta.hot) {
     }
   }
 
+  function setClientEntry(filePath: string, isEntry: boolean): void {
+    const file = resolveModuleCachePath(filePath)
+    if (isEntry) clientEntries.add(file)
+    else clientEntries.delete(file)
+  }
+
   function isImportedByClientFile(filePath: string): boolean {
     const visited = new Set([resolveModuleCachePath(filePath)])
     for (const file of visited) {
       for (const importer of clientImporters.get(file) ?? []) {
-        if (isClientEntry(importer)) return true
+        if (clientEntries.has(importer)) return true
         visited.add(importer)
       }
     }
@@ -1828,6 +1835,7 @@ if (import.meta.hot) {
 
   function trackClientImports(id: string, moduleAnalysis: ModuleAnalysis): string[] {
     const imports = resolveClientImports(id, moduleAnalysis)
+    setClientEntry(id, moduleAnalysis.topLevelUseClient)
     setClientImports(id, imports)
     return imports
   }
@@ -2680,6 +2688,7 @@ ${clientTransformedCode}`
       deleteComponentType(file)
       removeTrackedClientComponent(file)
       moduleAnalysisCache.invalidate(file)
+      setClientEntry(file, isClientEntry(file))
       invalidateMdxRegistryModuleCache()
 
       if (file.includes('/dist/') || file.includes('\\dist\\')) return []
@@ -2717,6 +2726,7 @@ ${clientTransformedCode}`
       deleteComponentType(file)
       removeTrackedClientComponent(file)
       moduleAnalysisCache.invalidate(file)
+      setClientEntry(file, isClientEntry(file))
       if (type === 'delete' || !belongsInBrowser(file)) setClientImports(file, [])
 
       if (isAppRouterSpecialRouteFile(file)) {
