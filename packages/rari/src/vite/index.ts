@@ -1,5 +1,6 @@
 import type { IncomingMessage } from 'node:http'
 import type {
+  BuildEnvironmentOptions,
   Connect,
   CSSModulesOptions,
   Plugin,
@@ -737,11 +738,25 @@ function tryResolveProductionServerComponent(
 
 const RARI_IMAGE_MODULE_REGEX = /node_modules[/\\]rari[/\\]dist[/\\]image\.mjs$/
 
-function vendorChunkNameForModule(
+const FRAMEWORK_CHUNKS = [
+  { name: 'react', packages: ['react'], priority: -1 },
+  { name: 'react-dom', packages: ['react-dom', 'scheduler'], priority: -2 },
+  { name: 'rari', packages: ['rari'], priority: -3 },
+] as const
+
+function packageNameOf(moduleId: string): string {
+  const [scopeOrName, name] = moduleId
+    .slice(moduleId.lastIndexOf('node_modules') + 'node_modules'.length + 1)
+    .split(/[/\\]/)
+  return scopeOrName.startsWith('@') ? `${scopeOrName}/${name}` : scopeOrName
+}
+
+function belongsToPackages(
   moduleId: string,
+  packages: readonly string[],
   userGroups: ReadonlyArray<{ readonly test?: unknown }>,
-): string | null {
-  if (!moduleId.includes('node_modules') || RARI_IMAGE_MODULE_REGEX.test(moduleId)) return null
+): boolean {
+  if (!moduleId.includes('node_modules') || RARI_IMAGE_MODULE_REGEX.test(moduleId)) return false
 
   for (const group of userGroups) {
     if (group.test == null) continue
@@ -755,12 +770,10 @@ function vendorChunkNameForModule(
     } else if (typeof group.test === 'string') {
       testResult = moduleId.includes(group.test)
     }
-    if (testResult) return null
+    if (testResult) return false
   }
 
-  if (moduleId.includes('node_modules/react-dom')) return 'react-dom'
-  if (moduleId.includes('node_modules/react')) return 'react'
-  return 'vendor'
+  return packages.includes(packageNameOf(moduleId))
 }
 
 function copyProxyRequestHeaders(
@@ -1156,44 +1169,48 @@ function applyRariServerProxy(config: UserConfig, rariServer: RariDevServer | nu
   config.server.proxy['/assets'] = createProxy()
 }
 
-const RARI_VENDOR_GROUP_DEBUG_NAME = 'rari-vendor'
-const rariVendorGroupOwners = new WeakMap<object, object>()
+const rariFrameworkGroupOwners = new WeakMap<object, object>()
 
-function ensureRariVendorGroup(
+function ensureRariFrameworkGroups(
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types
   userGroups: Array<object & { test?: unknown; name?: unknown; debugName?: string }>,
 ): void {
-  let hasOwnedVendorGroup = false
+  let hasOwnedFrameworkGroups = false
   for (let i = userGroups.length - 1; i >= 0; i--) {
     const group = userGroups[i]
-    if (!rariVendorGroupOwners.has(group)) continue
-    if (rariVendorGroupOwners.get(group) === userGroups) {
-      hasOwnedVendorGroup = true
+    if (!rariFrameworkGroupOwners.has(group)) continue
+    if (rariFrameworkGroupOwners.get(group) === userGroups) {
+      hasOwnedFrameworkGroups = true
       continue
     }
     userGroups.splice(i, 1)
   }
-  if (hasOwnedVendorGroup) return
+  if (hasOwnedFrameworkGroups) return
 
-  const vendorGroup = {
-    debugName: RARI_VENDOR_GROUP_DEBUG_NAME,
-    name(moduleId: string) {
-      return vendorChunkNameForModule(moduleId, userGroups)
-    },
+  for (const { name, packages, priority } of FRAMEWORK_CHUNKS) {
+    const frameworkGroup = {
+      debugName: `rari-framework:${name}`,
+      name: (moduleId: string) => (belongsToPackages(moduleId, packages, userGroups) ? name : null),
+      priority,
+    }
+    rariFrameworkGroupOwners.set(frameworkGroup, userGroups)
+    userGroups.push(frameworkGroup)
   }
-  rariVendorGroupOwners.set(vendorGroup, userGroups)
-  userGroups.push(vendorGroup)
 }
 
 function applyRariBuildCodeSplitting(config: UserConfig): void {
   config.build ??= {}
   config.build.rolldownOptions ??= {}
   config.build.rolldownOptions.input = { main: VIRTUAL_CLIENT_ENTRY }
-  config.build.rolldownOptions.output ??= {}
+  splitFrameworkChunks(config.build)
+}
 
-  const outputs = Array.isArray(config.build.rolldownOptions.output)
-    ? config.build.rolldownOptions.output
-    : [config.build.rolldownOptions.output]
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types
+function splitFrameworkChunks(build: Pick<BuildEnvironmentOptions, 'rolldownOptions'>): void {
+  build.rolldownOptions ??= {}
+  build.rolldownOptions.output ??= {}
+  const { output: configured } = build.rolldownOptions
+  const outputs = Array.isArray(configured) ? configured : [configured]
 
   for (const output of outputs) {
     if (output.codeSplitting !== false && typeof output.codeSplitting !== 'object') {
@@ -1201,7 +1218,7 @@ function applyRariBuildCodeSplitting(config: UserConfig): void {
     }
     if (typeof output.codeSplitting === 'object') {
       output.codeSplitting.groups ??= []
-      ensureRariVendorGroup(output.codeSplitting.groups)
+      ensureRariFrameworkGroups(output.codeSplitting.groups)
     }
   }
 }
@@ -2136,8 +2153,10 @@ ${clientTransformedCode}`
     configResolved(config) {
       const paths = resolvePluginPaths(config)
       resolvedAssetsDir = paths.assetsDir
-      if (config.command === 'build')
+      if (config.command === 'build') {
         assertSupportedOutDir(paths.projectRoot, config.environments.client.build.outDir)
+        splitFrameworkChunks(config.environments.client.build)
+      }
       resolvedClientOutDir = resolveClientOutDir(paths.projectRoot)
       resolvedDistRoot = resolveDistRoot(paths.projectRoot)
       Object.assign(resolvedAlias, readViteAliases(config))
