@@ -465,7 +465,6 @@ export function rariRouter(options: RariRouterPluginOptions = {}): RariPlugin {
         }
 
         cachedManifestContent = await generateAppRoutes(server.config.root)
-        return []
       }
 
       return undefined

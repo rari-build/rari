@@ -2774,7 +2774,7 @@ ${clientTransformedCode}`
       const componentType = hmrCoordinator?.detectComponentType(file) ?? 'unknown'
       if (componentType === 'server' && hmrCoordinator) {
         await hmrCoordinator.handleServerComponentUpdate(file, server)
-        return []
+        return belongsInBrowser(file) ? undefined : []
       }
 
       return undefined

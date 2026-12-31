@@ -45,6 +45,23 @@ server.listen(0, '127.0.0.1', () => {
 })
 `
 
+const CLIENT_IMPORT_FILES = {
+  'letters.ts': `export const letters = 'before'`,
+  'logo.tsx': `import { letters } from './letters'
+export function Logo() { return <b>{letters}</b> }`,
+  'label.ts': `export const label = 'before'`,
+  'header.tsx': `'use client'
+import { label } from './label'
+import { Logo } from './logo'
+export function Header() { return <p title="before">{label}<Logo /></p> }`,
+  'server-only.ts': `export const text = 'before'`,
+}
+
+const LIVE_DIRS = ['src/app/live', 'src/live']
+const LIVE_FILES = LIVE_DIRS.flatMap(dir =>
+  Object.entries(CLIENT_IMPORT_FILES).map(([name, source]) => [`${dir}/${name}`, source] as const),
+)
+
 const APP_FILES = {
   'vite.config.mjs': 'export default () => globalThis.createRariTestConfig()',
   'src/components/Greeting.tsx': 'export default function Greeting() { return <p>hi</p> }',
@@ -66,6 +83,13 @@ export default function Blog({ children }) { return <section>{children}</section
 
 function isLayoutCssReload(payload: unknown): boolean {
   return isRecord(payload) && payload.type === 'full-reload' && payload.path == null
+}
+
+function updatedPaths(payload: unknown): string[] {
+  if (!isRecord(payload) || payload.type !== 'update' || !Array.isArray(payload.updates)) return []
+  return payload.updates.flatMap((update: unknown) =>
+    isRecord(update) && typeof update.path === 'string' ? [update.path] : [],
+  )
 }
 
 function parseAccepted(value: unknown): string[] {
@@ -109,7 +133,7 @@ describe.skipIf(process.platform === 'win32')('requests from the Vite plugin', (
 
   beforeEach(async () => {
     root = await realpath(await mkdtemp(path.join(tmpdir(), 'rari-dev-requests-')))
-    for (const [name, source] of Object.entries(APP_FILES)) {
+    for (const [name, source] of [...Object.entries(APP_FILES), ...LIVE_FILES]) {
       const file = path.join(root, name)
       await mkdir(path.dirname(file), { recursive: true })
       await writeFile(file, source)
@@ -254,5 +278,38 @@ describe.skipIf(process.platform === 'win32')('requests from the Vite plugin', (
     await expect
       .poll(layoutCssUpdates, POLL)
       .toEqual(['/src/app/docs/docs.css,/src/app/extra.css,/src/app/globals.css'])
+  })
+
+  describe.each(LIVE_DIRS)('edits in %s', dir => {
+    const edit = async (name: keyof typeof CLIENT_IMPORT_FILES): Promise<() => string[]> => {
+      const { client } = server.environments
+      await expect
+        .poll(accepted, POLL)
+        .toContainEqual(expect.stringContaining('/_rari/register-client Counter'))
+      for (const file of ['header.tsx', 'label.ts', 'logo.tsx', 'letters.ts'])
+        await client.transformRequest(`/${dir}/${file}`)
+      const sent = vi.spyOn(client.hot, 'send')
+      await saveFile(`${dir}/${name}`, CLIENT_IMPORT_FILES[name].replace('before', 'after'))
+      return () => sent.mock.calls.flatMap(([payload]) => updatedPaths(payload))
+    }
+
+    it.each([
+      ['header.tsx', 'header.tsx'],
+      ['label.ts', 'header.tsx'],
+      ['letters.ts', 'logo.tsx'],
+    ] as const)('to %s update the open page', { timeout: 30_000 }, async (name, updated) => {
+      const paths = await edit(name)
+
+      await expect.poll(paths, POLL).toContain(`/${dir}/${updated}`)
+    })
+
+    it('to a file only the server uses stay out of the browser', { timeout: 30_000 }, async () => {
+      const rebuild = vi.spyOn(HMRCoordinator.prototype, 'handleServerComponentUpdate')
+      const paths = await edit('server-only.ts')
+
+      await expect.poll(() => rebuild.mock.calls.length, POLL).toBeGreaterThan(0)
+      await setTimeout(200)
+      expect(paths()).toEqual([])
+    })
   })
 })
