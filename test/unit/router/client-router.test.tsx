@@ -91,6 +91,71 @@ describe('navigating with ClientRouter', () => {
     expect(fetchPage).not.toHaveBeenCalled()
   })
 
+  function goBackTo(path: string) {
+    const state = { route: path, navigationId: 0, timestamp: 0, key: 'earlier' }
+    window.history.replaceState(state, '', path)
+    window.dispatchEvent(new PopStateEvent('popstate', { state }))
+  }
+
+  it('fetches the page when only a trailing slash in the search differs', async () => {
+    window.history.replaceState(null, '', '/find?q=docs')
+    await visit('/find?q=docs')
+    fetchPage.mockClear()
+
+    await act(async () => {
+      goBackTo('/find?q=docs/')
+      await Promise.resolve()
+    })
+    expect(fetchPage.mock.calls.map(([url]) => new URL(url).search)).toEqual(['?q=docs/'])
+  })
+
+  it('drops a page that is still loading when going back to a section', async () => {
+    window.history.replaceState(null, '', '/reading')
+    await visit('/reading')
+    const held = Promise.withResolvers<Response>()
+    fetchPage.mockImplementation(async () => held.promise)
+    const shown = vi.fn<(detail: unknown) => void>()
+    const stopWatching = onRariEvent(RARI_EVENTS.navigate, shown)
+
+    const slow = navigate('/slow')
+    await vi.waitFor(() => {
+      expect(fetchesOf('/slow')).toBe(1)
+    })
+    goBackTo('/reading')
+    held.resolve(pageAt(`${window.location.origin}/slow`))
+    await act(async () => slow)
+
+    expect(shown).not.toHaveBeenCalled()
+    stopWatching()
+  })
+
+  it('drops a page that is still rendering when going back to a section', async () => {
+    window.history.replaceState(null, '', '/reading-on')
+    await visit('/reading-on')
+    stopCommitting()
+    const rendering: unknown[] = []
+    const started: unknown[] = []
+    const stopWatching = [
+      onRariEvent(RARI_EVENTS.navigate, detail => {
+        rendering.push(detail)
+      }),
+      onRariEvent(RARI_EVENTS.navigationStart, detail => {
+        started.push(detail)
+      }),
+    ]
+
+    const slow = navigate('/rendering')
+    await vi.waitFor(() => {
+      expect(rendering).toHaveLength(1)
+    })
+    goBackTo('/reading-on')
+
+    expect(started).toHaveLength(2)
+    expect(started[1]).toMatchObject({ targetPath: '/reading-on' })
+    await act(async () => slow)
+    for (const stop of stopWatching) stop()
+  })
+
   it('replaces the entry when leaving a section with replace', async () => {
     await visit('/replaced')
     window.history.replaceState(null, '', '/replaced#answer')

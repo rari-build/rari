@@ -23,6 +23,12 @@ export function normalizePath(path: string, options: NormalizePathOptions = {}):
   return normalized
 }
 
+export function normalizeRoute(route: string): string {
+  const searchStart = route.indexOf('?')
+  if (searchStart === -1) return normalizePath(route)
+  return `${normalizePath(route.slice(0, searchStart))}${route.slice(searchStart)}`
+}
+
 export function pathnameFromUrl(url: string, base = 'http://localhost'): string {
   const parsed = URL.parse(url, base)
   if (parsed != null) return parsed.pathname

@@ -3,11 +3,11 @@
 import type { ReactNode } from 'react'
 import type { NavigationError } from './error-handler'
 import type { NavigationOptions } from './types'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { flightRouteCache, navigationRouterState } from '@/runtime/flight/route-cache'
 import { RARI_EVENTS } from '@/shared/rari-events'
 import { emitRariEvent, onRariEvent } from '@/shared/router-bus'
-import { normalizePath } from '@/shared/utils/path'
+import { normalizePath, normalizeRoute } from '@/shared/utils/path'
 import { isAbortError, isHistoryState, isRecord } from '@/shared/utils/type-guards'
 import { debounce } from './debounce'
 import { NavigationErrorHandler } from './error-handler'
@@ -200,6 +200,15 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
     pendingNavigationsRef.current.clear()
   }
 
+  const supersedePendingNavigations = (targetPath: string): number => {
+    cancelAllPendingNavigations()
+    cancelNavigation()
+    navigationIdCounterRef.current += 1
+    const navigationId = navigationIdCounterRef.current
+    emitRariEvent(RARI_EVENTS.navigationStart, { navigationId, targetPath })
+    return navigationId
+  }
+
   const cleanupAbortedNavigation = (pendingPath: string, navigationId: number) => {
     pendingNavigationsRef.current.delete(pendingPath)
 
@@ -311,7 +320,7 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
     if (!href || typeof href !== 'string') return
 
     const [pathWithoutHash, hash] = href.includes('#') ? href.split('#') : [href, '']
-    const targetPath = normalizePath(pathWithoutHash)
+    const targetPath = normalizeRoute(pathWithoutHash)
 
     if (targetPath === currentRouteRef.current) {
       handleSameRouteNavigation(hash, { replace: options.replace === true })
@@ -321,16 +330,9 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
     const existingPending = pendingNavigationsRef.current.get(targetPath)
     if (existingPending) return existingPending.promise
 
-    cancelAllPendingNavigations()
-    cancelNavigation()
-
+    const navigationId = supersedePendingNavigations(targetPath)
     const abortController = new AbortController()
     abortControllerRef.current = abortController
-
-    navigationIdCounterRef.current += 1
-    const navigationId = navigationIdCounterRef.current
-
-    emitRariEvent(RARI_EVENTS.navigationStart, { navigationId, targetPath })
 
     const navigationPromise = (async () => {
       const fromRoute = committedUrlRef.current
@@ -518,15 +520,18 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
     debouncedNavigateRef.current?.(pathname, { replace: false })
   }
 
-  const handlePopState = (event: PopStateEvent) => {
+  const handlePopState = useEffectEvent((event: PopStateEvent) => {
     const href = currentUrl()
-    const route = `${window.location.pathname}${window.location.search}`
-    if (normalizePath(route) === normalizePath(currentRouteRef.current)) {
+    const route = normalizeRoute(`${window.location.pathname}${window.location.search}`)
+    const historyState = isHistoryState(event.state) ? event.state : null
+
+    if (route === normalizeRoute(currentRouteRef.current)) {
+      const movedThroughHistory = historyState != null
+      if (movedThroughHistory && pendingNavigationsRef.current.size > 0)
+        supersedePendingNavigations(route)
       committedUrlRef.current = href
       return
     }
-
-    const historyState = isHistoryState(event.state) ? event.state : null
 
     if (navigateRef.current) {
       void navigateRef.current(href, {
@@ -535,7 +540,7 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
         historyKey: historyState?.key,
       })
     }
-  }
+  })
 
   useEffect(() => {
     const currentHistoryState = isHistoryState(window.history.state) ? window.history.state : null
