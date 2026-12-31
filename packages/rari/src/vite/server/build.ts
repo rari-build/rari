@@ -636,17 +636,20 @@ export class ServerComponentBuilder {
   }
 
   isOnlyImportedByClientComponents(filePath: string): boolean {
-    const importers = this.fileImporters.get(filePath)
+    const visited = new Set([filePath])
+    let reachesClientComponent = false
 
-    if (!importers || importers.size === 0) return false
+    for (const file of visited) {
+      const importers = this.fileImporters.get(file)
+      if (!importers || importers.size === 0) return false
 
-    for (const importer of importers) {
-      if (this.isClientComponent(importer)) continue
-
-      if (!this.isOnlyImportedByClientComponents(importer)) return false
+      for (const importer of importers) {
+        if (this.isClientComponent(importer)) reachesClientComponent = true
+        else visited.add(importer)
+      }
     }
 
-    return true
+    return reachesClientComponent
   }
 
   addServerComponent(filePath: string, source?: string, analysis?: ModuleAnalysis) {

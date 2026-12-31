@@ -70,6 +70,26 @@ export async function load() {
     expect(analysis.importSources).toContain('@acme/pkg')
   })
 
+  it('collects the files a module re-exports from', () => {
+    const source = `
+export * from './a'
+export * as b from './b'
+export { c, default as d } from './c'
+export { "quoted } name" as e } from './e'
+export type { T } from './types'
+export type * from './all-types'
+const local = 1
+export { local }
+import { other } from './imported'
+// export * from './comment'
+const text = "export * from './string'"
+`
+    const analysis = analyzeModuleSource(source)
+
+    expect(analysis.reExportSources).toEqual(['./a', './b', './c', './e'])
+    expect(analysis.importSources).toEqual(['./imported'])
+  })
+
   it('ignores import() used as a type', () => {
     const source = `
 type Res = import('node:http').ServerResponse
