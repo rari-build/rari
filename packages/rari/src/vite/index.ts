@@ -1300,6 +1300,7 @@ export function rari(
   const appRouterHmrInFlight = new Map<string, Promise<boolean>>()
   const appRouterHmrDirty = new Set<string>()
   let servedLayoutCss = ''
+  let layoutCssRefreshes: Promise<void> = Promise.resolve()
 
   function readLayoutCssHrefs(): string[] {
     const projectRoot =
@@ -1309,7 +1310,10 @@ export function rari(
     return collectLayoutCssDevHrefs(projectRoot, resolvedAlias)
   }
 
-  async function reloadForNewLayoutCss(viteServer: ViteDevServer): Promise<void> {
+  async function refreshLayoutCss(viteServer: ViteDevServer): Promise<void> {
+    if (hmrCoordinator == null) await ensureHmrReady?.()
+    if (hmrCoordinator == null) return
+
     const hrefs = readLayoutCssHrefs()
     const layoutCss = hrefs.join()
     if (layoutCss === servedLayoutCss) return
@@ -1317,9 +1321,30 @@ export function rari(
     const { moduleGraph, hot } = viteServer.environments.client
     const entry = moduleGraph.getModuleById('virtual:rari-entry-client.ts')
     if (entry != null) moduleGraph.invalidateModule(entry)
-    await hmrCoordinator?.updateLayoutCss(hrefs)
+    await hmrCoordinator.updateLayoutCss(hrefs)
     servedLayoutCss = layoutCss
     hot.send({ type: 'full-reload' })
+  }
+
+  async function reloadForNewLayoutCss(viteServer: ViteDevServer): Promise<void> {
+    const refresh = layoutCssRefreshes.then(async () => refreshLayoutCss(viteServer))
+    layoutCssRefreshes = refresh.catch(() => {})
+    return refresh
+  }
+
+  async function reloadForDeletedAppRouterFile(
+    file: string,
+    viteServer: ViteDevServer,
+  ): Promise<void> {
+    try {
+      await reloadForNewLayoutCss(viteServer)
+    } catch (error) {
+      console.error(
+        '[rari] HMR: Failed to update layout CSS after deleting',
+        `${file}:`,
+        errorMessage(error, String(error)),
+      )
+    }
   }
 
   async function rebuildAppRouterFile(file: string, viteServer: ViteDevServer): Promise<boolean> {
@@ -2611,10 +2636,10 @@ ${clientTransformedCode}`
       // oxlint-disable-next-line typescript/prefer-readonly-parameter-types
       this: { environment: { name: string } },
       // oxlint-disable-next-line typescript/prefer-readonly-parameter-types
-      ctx: { file: string; server: ViteDevServer },
+      ctx: { type: 'create' | 'update' | 'delete'; file: string; server: ViteDevServer },
     ) {
       if (this.environment.name !== 'client') return undefined
-      const { file, server } = ctx
+      const { type, file, server } = ctx
       if (!TSX_EXT_REGEX.test(file)) return undefined
       if (file.includes('/dist/') || file.includes('\\dist\\')) return undefined
 
@@ -2625,6 +2650,10 @@ ${clientTransformedCode}`
       moduleAnalysisCache.invalidate(file)
 
       if (isAppRouterSpecialRouteFile(file)) {
+        if (type === 'delete') {
+          await reloadForDeletedAppRouterFile(file, server)
+          return undefined
+        }
         const rebuilt = await rebuildAppRouterFile(file, server)
         return rebuilt ? [] : undefined
       }
