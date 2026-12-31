@@ -1,7 +1,8 @@
 use std::{
     env, error, future,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
+    thread,
     time::Duration,
 };
 
@@ -19,6 +20,8 @@ use rari::{
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
 use tokio::{fs, runtime, sync::oneshot, time};
 use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
+
+const EXIT_WITH_PARENT_ENV: &str = "RARI_EXIT_WITH_PARENT";
 
 fn main() -> Result<(), Box<dyn error::Error + Send + Sync>> {
     let matches = cli().get_matches();
@@ -386,6 +389,29 @@ fn validate_configuration(config: &Config) -> Result<(), RariError> {
 }
 
 async fn setup_shutdown_signal() {
+    tokio::select! {
+        () = stop_requested() => {}
+        () = parent_exited() => {}
+    }
+}
+
+async fn parent_exited() {
+    if env::var_os(EXIT_WITH_PARENT_ENV).is_none() {
+        return future::pending().await;
+    }
+    pipe_closed(io::stdin()).await;
+}
+
+async fn pipe_closed(mut pipe: impl Read + Send + 'static) {
+    let (closed_tx, closed_rx) = oneshot::channel::<()>();
+    thread::spawn(move || {
+        let _ = io::copy(&mut pipe, &mut io::sink());
+        let _ = closed_tx.send(());
+    });
+    let _ = closed_rx.await;
+}
+
+async fn stop_requested() {
     #[cfg(unix)]
     {
         setup_shutdown_signal_unix().await;
@@ -434,5 +460,23 @@ fn apply_v8_flags_from_env() {
     let unrecognized = deno_core::v8_set_flags(args);
     if unrecognized.len() > 1 {
         tracing::warn!("Unrecognized V8 flags in RARI_V8_FLAGS: {:?}", &unrecognized[1..]);
+    }
+}
+
+#[cfg(test)]
+#[expect(clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_parent_counts_as_gone_only_once_its_pipe_closes() {
+        let (reader, writer) = io::pipe().expect("pipe");
+        let closed = pipe_closed(reader);
+        tokio::pin!(closed);
+
+        assert!(time::timeout(Duration::from_millis(100), &mut closed).await.is_err());
+
+        drop(writer);
+        time::timeout(Duration::from_secs(5), closed).await.expect("closed pipe is noticed");
     }
 }

@@ -103,6 +103,7 @@ import {
   isWildcardDocumentRequest,
 } from './server/document-request'
 import { createLayoutCssPlugin } from './server/layout-css-plugin'
+import { DEV_CLI_PID_ENV, parseProcessId, watchProcess } from './server/process-watch'
 import { RariDevServer, setRariDevServer } from './server/rari-dev-server'
 import { clearViteEmitBuilder, getOrCreateViteEmitBuilder } from './server/rsc-vite-build'
 import { emitTransformed } from './sourcemap'
@@ -2492,7 +2493,16 @@ ${clientTransformedCode}`
         })()
       })
 
+      const cliPid = parseProcessId(process.env[DEV_CLI_PID_ENV])
+      const stopWatchingCli =
+        cliPid == null
+          ? null
+          : watchProcess(cliPid, () => {
+              process.kill(process.pid, 'SIGTERM')
+            })
+
       server.httpServer?.on('close', () => {
+        stopWatchingCli?.()
         rariServer.close()
         clearViteEmitBuilder(projectRoot)
         if (devServerComponentBuilder != null) {

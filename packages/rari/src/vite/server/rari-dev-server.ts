@@ -39,8 +39,12 @@ export class RariDevServer {
 
     const child = spawn(command, args, {
       ...options,
-      env: { ...(options.env ?? process.env), RARI_DEV_TOKEN: this.token },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      env: {
+        ...(options.env ?? process.env),
+        RARI_DEV_TOKEN: this.token,
+        RARI_EXIT_WITH_PARENT: '1',
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
     })
     this.child = child
 
