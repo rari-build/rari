@@ -98,6 +98,47 @@ test.describe('Links to a section', () => {
     expect(await page.evaluate(() => 'samePage' in window)).toBe(true)
   })
 
+  async function holdPages(page: Page): Promise<() => void> {
+    let release = () => {}
+    const released = new Promise<void>(resolve => {
+      release = resolve
+    })
+    await page.route('**/in-page-links/elsewhere', async route => {
+      await released
+      await route.continue().catch(() => {})
+    })
+    return release
+  }
+
+  test('going back between sections drops a page that is still loading', async ({ page }) => {
+    await page.getByRole('link', { name: 'Same page' }).click()
+    await expect(page).toHaveURL(/#answer$/)
+    const release = await holdPages(page)
+    const requested = page.waitForRequest('**/in-page-links/elsewhere')
+    await page.evaluate(() => {
+      document.querySelector<HTMLAnchorElement>('a[href$="/elsewhere"]')?.click()
+    })
+    await requested
+    await page.goBack()
+    await expect(page).toHaveURL(/\/in-page-links$/)
+    release()
+    await page.waitForTimeout(500)
+    await expect(page).toHaveURL(/\/in-page-links$/)
+    await expect(page.getByRole('heading', { name: 'Elsewhere' })).toBeHidden()
+  })
+
+  test('following a section link keeps a page that is still loading', async ({ page }) => {
+    const release = await holdPages(page)
+    const requested = page.waitForRequest('**/in-page-links/elsewhere')
+    await page.getByRole('link', { name: 'Elsewhere', exact: true }).click()
+    await requested
+    await page.getByRole('link', { name: 'Same page' }).click()
+    await expect(page).toHaveURL(/#answer$/)
+    release()
+    await expect(page.getByRole('heading', { name: 'Elsewhere' })).toBeVisible()
+    await expect(page).toHaveURL(/\/elsewhere$/)
+  })
+
   test('do not fetch the page again, even with a trailing slash', async ({ page }) => {
     await page.goto('/in-page-links/')
     await page.waitForLoadState('networkidle')
