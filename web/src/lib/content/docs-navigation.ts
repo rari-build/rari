@@ -41,6 +41,10 @@ export const docsNavigation: NavItem[] = [
   },
 ]
 
+export function getBlogPostBreadcrumbs(title: string): Array<{ label: string; href?: string }> {
+  return [{ label: 'Blog', href: '/blog' }, { label: title }]
+}
+
 export function getBreadcrumbs(path: string): Array<{ label: string; href?: string }> {
   const breadcrumbs: Array<{ label: string; href?: string }> = [
     { label: 'Docs', href: '/docs/getting-started' },

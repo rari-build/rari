@@ -1,12 +1,14 @@
-import { getBreadcrumbs } from '@/lib/content/docs-navigation'
+import { getBlogPostBreadcrumbs, getBreadcrumbs } from '@/lib/content/docs-navigation'
 import ChevronRight from '../icons/ChevronRight'
 
 interface BreadcrumbsProps {
   readonly pathname: string
+  readonly postTitle?: string
 }
 
-export default function Breadcrumbs({ pathname }: BreadcrumbsProps) {
-  const breadcrumbs = getBreadcrumbs(pathname)
+export default function Breadcrumbs({ pathname, postTitle }: BreadcrumbsProps) {
+  const breadcrumbs =
+    postTitle == null ? getBreadcrumbs(pathname) : getBlogPostBreadcrumbs(postTitle)
 
   if (breadcrumbs.length <= 1) return null
 
@@ -21,10 +23,12 @@ export default function Breadcrumbs({ pathname }: BreadcrumbsProps) {
           const uniqueKey = `breadcrumb-${index}-${crumb.href ?? crumb.label}`
 
           return (
-            <li key={uniqueKey} className="flex items-center">
-              {index > 0 && <ChevronRight className="w-4 h-4 mx-2 text-fg-muted" />}
+            <li key={uniqueKey} className={`flex items-center ${isLast ? 'min-w-0' : 'shrink-0'}`}>
+              {index > 0 && <ChevronRight className="w-4 h-4 mx-2 shrink-0 text-fg-muted" />}
               {isLast || crumb.href == null || crumb.href === '' ? (
-                <span className="text-fg-muted">{crumb.label}</span>
+                <span aria-current={isLast ? 'page' : undefined} className="truncate text-fg-muted">
+                  {crumb.label}
+                </span>
               ) : (
                 <a href={crumb.href} className="text-fg-secondary hover:text-fg transition-colors">
                   {crumb.label}

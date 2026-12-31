@@ -19,7 +19,7 @@ export default async function BlogPage({ params }: PageProps) {
   return (
     <PageTransition>
       <article className="max-w-4xl mx-auto px-4 lg:px-8 py-8 lg:py-12 pt-16 lg:pt-12 w-full">
-        <MdxRenderer filePath={`blog/${slug}.mdx`} />
+        <MdxRenderer filePath={`blog/${slug}.mdx`} pathname={`/blog/${slug}`} />
       </article>
     </PageTransition>
   )

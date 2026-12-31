@@ -82,6 +82,8 @@ export default async function MdxRenderer({
   const content = await findContentFile(filePath)
   if (content == null || content === '') return <NotFoundPage />
 
+  const postTitle = filePath.startsWith('blog/') ? extractBlogMetadata(content).title : undefined
+
   let MDXContent: ComponentType
   try {
     MDXContent = await withMdxEvaluateCache(filePath, content, async () =>
@@ -100,7 +102,9 @@ export default async function MdxRenderer({
         overflowWrap: 'break-word',
       }}
     >
-      {pathname != null && pathname !== '' && <Breadcrumbs pathname={pathname} />}
+      {pathname != null && pathname !== '' && (
+        <Breadcrumbs pathname={pathname} postTitle={postTitle} />
+      )}
       <MDXContent />
     </div>
   )
