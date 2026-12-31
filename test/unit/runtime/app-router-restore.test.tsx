@@ -1,0 +1,91 @@
+// @vitest-environment happy-dom
+import type { Root } from 'react-dom/client'
+import { AppRouterProvider } from '@rari/runtime/flight/app-router-provider'
+import { flightRouteCache } from '@rari/runtime/flight/route-cache'
+import { RARI_EVENTS } from '@rari/shared/rari-events'
+import { emitRariEvent, onRariEvent } from '@rari/shared/router-bus'
+import { act, use } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
+
+const slow = Promise.withResolvers<string>()
+
+function SlowText() {
+  return use(slow.promise)
+}
+
+function page(text: string) {
+  return (
+    <html lang="en">
+      <head />
+      <body>
+        <p>{text === 'slow' ? <SlowText /> : text}</p>
+      </body>
+    </html>
+  )
+}
+
+vi.mock('virtual:react-flight-client', () => ({
+  createFromFetch: async (response: Promise<Response>) => page(await (await response).text()),
+}))
+
+describe('restoring the page', () => {
+  let root: Root
+
+  beforeEach(async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    window.history.replaceState(null, '', '/reading')
+    flightRouteCache.clear()
+    root = createRoot(document)
+    await act(async () => {
+      root.render(
+        <AppRouterProvider initialPayload={{ element: page('reading') }}>{null}</AppRouterProvider>,
+      )
+      await Promise.resolve()
+    })
+  })
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount()
+      await Promise.resolve()
+    })
+    flightRouteCache.clear()
+    vi.unstubAllGlobals()
+  })
+
+  it('never shows an abandoned page that React was still rendering', async () => {
+    const committed = vi.fn<(detail: unknown) => void>()
+    const stopWatching = onRariEvent(RARI_EVENTS.navigateCommitted, committed)
+    await act(async () => {
+      emitRariEvent(RARI_EVENTS.navigationStart, { navigationId: 1, targetPath: '/slow' })
+      emitRariEvent(RARI_EVENTS.navigate, {
+        from: '/reading',
+        to: '/slow',
+        navigationId: 1,
+        options: {},
+        rscResponse: new Response('slow'),
+        pendingHistory: { url: '/slow', state: {} },
+      })
+      await vi.waitFor(() => {
+        expect(window.location.pathname).toBe('/slow')
+      })
+    })
+    expect(document.body.textContent).toBe('reading')
+
+    await act(async () => {
+      window.history.replaceState(null, '', '/reading')
+      emitRariEvent(RARI_EVENTS.navigationStart, { navigationId: 2, targetPath: '/reading' })
+      emitRariEvent(RARI_EVENTS.restoreRoute)
+      await Promise.resolve()
+    })
+    await act(async () => {
+      slow.resolve('slow page')
+      await slow.promise
+    })
+
+    expect(document.body.textContent).toBe('reading')
+    expect(committed).not.toHaveBeenCalled()
+    stopWatching()
+  })
+})

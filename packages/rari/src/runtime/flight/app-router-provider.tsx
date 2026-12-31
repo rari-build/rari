@@ -6,6 +6,7 @@ import type { PendingLeafEviction } from './apply-flight-patch'
 import type { PendingLoadingLeaf } from './pending-loading'
 import type { PendingScrollToTop } from './pending-scroll'
 import type { FlightContent } from './react-helpers'
+import type { FlightRouteCacheSnapshot } from './route-cache'
 import type { NavigationOptions } from '@/router/navigation/types'
 import {
   isValidElement,
@@ -348,6 +349,7 @@ export function AppRouterProvider({
   const pendingNavigateCommittedIdRef = useRef<number | null>(null)
   const [committedNavigationId, setCommittedNavigationId] = useState<number | null>(null)
   const pendingEvictLeavesRef = useRef<PendingLeafEviction[]>([])
+  const cacheBeforeNavigationRef = useRef<FlightRouteCacheSnapshot | null>(null)
   const pendingFetchesRef = useRef<Map<string, Promise<FlightPayload | undefined>>>(new Map())
   const failureHistoryRef = useRef<HmrFailure[]>([])
   const lastSuccessfulPayloadRef = useRef<string | null>(null)
@@ -388,6 +390,10 @@ export function AppRouterProvider({
     }
     emitRariEvent(RARI_EVENTS.navigateCommitted, { navigationId: pendingNavigationId })
   }, [flightPayload, renderKey, committedNavigationId])
+
+  useLayoutEffect(() => {
+    cacheBeforeNavigationRef.current = null
+  }, [flightPayload])
 
   useEffect(() => {
     syncNavigationTransitionFromWindow()
@@ -732,6 +738,7 @@ export function AppRouterProvider({
       revalidationMark: number,
     ): Promise<FlightPayload | null> => {
       try {
+        cacheBeforeNavigationRef.current ??= flightRouteCache.snapshot()
         const merged = await mergeNavigatedFlightPayload(
           parsedPayload,
           flightPayloadRef.current?.element,
@@ -1090,8 +1097,20 @@ export function AppRouterProvider({
       setPendingLoadingLeaf(null)
     }
 
+    const restoreCommittedRoute = () => {
+      pendingNavigateCommittedIdRef.current = null
+      pendingEvictLeavesRef.current = []
+      if (cacheBeforeNavigationRef.current != null) {
+        flightRouteCache.restore(cacheBeforeNavigationRef.current)
+        cacheBeforeNavigationRef.current = null
+      }
+      setRouteLocation(currentRouteLocation())
+      setFlightPayload(flightPayloadRef.current)
+    }
+
     const unsubscribers = [
       onRariEvent(RARI_EVENTS.navigationStart, handleNavigationStart),
+      onRariEvent(RARI_EVENTS.restoreRoute, restoreCommittedRoute),
       onRariEvent(RARI_EVENTS.navigate, detail => {
         void handleNavigate(detail)
       }),

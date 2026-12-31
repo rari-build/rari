@@ -43,6 +43,29 @@ function createCacheNode(): CacheNode {
   return { rsc: null, data: new Map(), layoutPaths: new Map(), slots: null }
 }
 
+function copyCacheNode(node: CacheNode): CacheNode {
+  return {
+    rsc: node.rsc,
+    data: new Map(node.data),
+    layoutPaths: new Map(node.layoutPaths),
+    slots:
+      node.slots == null
+        ? null
+        : new Map([...node.slots].map(([segment, child]) => [segment, copyCacheNode(child)])),
+  }
+}
+
+interface PendingRevalidation {
+  readonly revalidation: RouteRevalidation
+  readonly mark: number
+}
+
+export interface FlightRouteCacheSnapshot {
+  readonly shell: ReactElement | null
+  readonly root: CacheNode
+  readonly pendingRevalidations: readonly PendingRevalidation[]
+}
+
 function ensureChildSlot(parent: CacheNode, segment: string): CacheNode {
   parent.slots ??= new Map()
   let child = parent.slots.get(segment)
@@ -322,10 +345,7 @@ class FlightRouteCache {
   private version = 0
   private readonly listeners = new Set<CacheListener>()
   private documentSnapshot: DocumentSnapshot | null = null
-  private pendingRevalidations: {
-    readonly revalidation: RouteRevalidation
-    readonly mark: number
-  }[] = []
+  private pendingRevalidations: PendingRevalidation[] = []
   private revalidationMark = 0
 
   subscribe = (listener: CacheListener): (() => void) => {
@@ -345,6 +365,23 @@ class FlightRouteCache {
   notify(): void {
     this.documentSnapshot = null
     this.bump()
+  }
+
+  snapshot(): FlightRouteCacheSnapshot {
+    return {
+      shell: this.shell,
+      root: copyCacheNode(this.root),
+      pendingRevalidations: [...this.pendingRevalidations],
+    }
+  }
+
+  restore({ shell, root, pendingRevalidations }: FlightRouteCacheSnapshot): void {
+    this.shell = shell
+    this.root = root
+    this.pendingRevalidations = [
+      ...new Set([...pendingRevalidations, ...this.pendingRevalidations]),
+    ]
+    this.notify()
   }
 
   getShell(): ReactElement | null {
