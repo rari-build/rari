@@ -56,6 +56,7 @@ import {
   resolveMdxRegistryEntries,
 } from '../mdx/registry'
 import { collectExportNames } from '../transform/client-reference-stub'
+import { isOnlyCssLayerOrder, usesCssLayers, withoutLayoutCssPlaceholder } from './css-layers'
 import { collectComponentServerCssSources, resolveLayoutCssServerSkipSet } from './css-server-asset'
 import {
   buildRscEntriesWithViteEnvironment,
@@ -418,12 +419,13 @@ export class ServerComponentBuilder {
     componentId: string,
     cssModules: string[],
   ): Promise<string[]> {
-    if (cssModules.length === 0) return []
+    const sources = cssModules.map(withoutLayoutCssPlaceholder).filter(css => css !== '')
+    if (sources.length === 0) return []
 
     const assetsDir = path.join(this.options.clientOutDir, 'assets', 'server')
     await fs.promises.mkdir(assetsDir, { recursive: true })
 
-    const cssContent = `${cssModules.join('\n')}\n`
+    const cssContent = `${sources.join('\n')}\n`
     const cssFileName = `${contentHash(componentId + cssContent, 12)}.css`
     const cssPath = path.join(assetsDir, cssFileName)
     await fs.promises.writeFile(cssPath, cssContent, 'utf-8')
@@ -435,6 +437,41 @@ export class ServerComponentBuilder {
     return this.getComponentId(path.join(this.projectRoot, 'src', 'app', filePath))
   }
 
+  private routeComponentIds(entries: unknown): Set<string> {
+    if (!Array.isArray(entries)) return new Set()
+    return new Set(
+      entries
+        .filter(isRecord)
+        .map(entry => entry.filePath)
+        .filter(filePath => typeof filePath === 'string')
+        .map(filePath => this.getComponentIdFromRouteManifestPath(filePath)),
+    )
+  }
+
+  private async readServerCss(href: string): Promise<string> {
+    try {
+      return await fs.promises.readFile(path.join(this.options.clientOutDir, href), 'utf-8')
+    } catch {
+      return ''
+    }
+  }
+
+  private async findUnusedLayerOrders(
+    manifest: ServerComponentManifest,
+    layoutIds: ReadonlySet<string>,
+  ): Promise<Set<string>> {
+    const layerOrders = new Set<string>()
+    for (const [componentId, component] of Object.entries(manifest.components)) {
+      for (const href of component.css ?? []) {
+        const css = await this.readServerCss(href)
+        if (!usesCssLayers(css)) continue
+        if (!layoutIds.has(componentId) || !isOnlyCssLayerOrder(css)) return new Set()
+        layerOrders.add(href)
+      }
+    }
+    return layerOrders
+  }
+
   private async writeRouteCssEntries(manifest: ServerComponentManifest): Promise<void> {
     const routesPath = path.join(this.options.outDir, this.options.rscDir, 'routes.json')
     if (!fs.existsSync(routesPath)) return
@@ -443,6 +480,10 @@ export class ServerComponentBuilder {
     const parsed: unknown = JSON.parse(content)
     if (!isRecord(parsed)) return
     const routeManifestRecord = parsed
+    const unusedLayerOrders = await this.findUnusedLayerOrders(
+      manifest,
+      this.routeComponentIds(routeManifestRecord.layouts),
+    )
 
     const applyCss = (entries: unknown) => {
       if (!Array.isArray(entries)) return
@@ -456,7 +497,9 @@ export class ServerComponentBuilder {
         const componentId = this.getComponentIdFromRouteManifestPath(filePath)
         entry.componentId = componentId
 
-        const css = manifest.components[componentId]?.css ?? []
+        const css = (manifest.components[componentId]?.css ?? []).filter(
+          href => !unusedLayerOrders.has(href),
+        )
         if (css.length) {
           entry.css = css
         } else {
