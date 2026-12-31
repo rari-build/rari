@@ -127,6 +127,57 @@ test.describe('Links to a section', () => {
     await expect(page.getByRole('heading', { name: 'Elsewhere' })).toBeHidden()
   })
 
+  for (const { name, path, settled } of [
+    { name: 'with a loading screen', path: '/suspense-streaming', settled: 3500 },
+    { name: 'without a loading screen', path: '/in-page-links/slow', settled: 2000 },
+  ]) {
+    test(`going back between sections keeps the page once the address has changed: ${name}`, async ({
+      page,
+    }) => {
+      await page.getByRole('link', { name: 'Same page' }).click()
+      await expect(page).toHaveURL(/#answer$/)
+      await page.evaluate(href => {
+        const link = document.querySelector<HTMLAnchorElement>('a[href$="/elsewhere"]')
+        link?.setAttribute('href', href)
+        link?.click()
+      }, path)
+      await page.waitForURL(`**${path}`, { waitUntil: 'commit' })
+      await page.evaluate(() => {
+        window.history.back()
+      })
+      await expect(page).toHaveURL(/\/in-page-links#answer$/)
+      await expect(page.locator('#answer')).toBeAttached()
+      await page.waitForTimeout(settled)
+      await expect(page).toHaveURL(/\/in-page-links#answer$/)
+      await expect(page.locator('#answer')).toBeAttached()
+
+      await page.getByRole('link', { name: 'Encoded' }).click()
+      await expect(page.getByRole('heading', { name: 'Café' })).toBeFocused()
+    })
+  }
+
+  test('going back between sections keeps the layout of the page', async ({ page }) => {
+    await page.goto('/server-layout')
+    await page.waitForLoadState('networkidle')
+    const before = await page.locator('body').textContent()
+    await page.evaluate(() => {
+      const link = document.createElement('a')
+      document.body.append(link)
+      for (const href of ['#section', '/in-page-links/slow']) {
+        link.setAttribute('href', href)
+        link.click()
+      }
+      link.remove()
+    })
+    await page.waitForURL('**/in-page-links/slow', { waitUntil: 'commit' })
+    await page.evaluate(() => {
+      window.history.back()
+    })
+    await expect(page).toHaveURL(/\/server-layout#section$/)
+    await page.waitForTimeout(2000)
+    expect(await page.locator('body').textContent()).toBe(before)
+  })
+
   test('following a section link keeps a page that is still loading', async ({ page }) => {
     const release = await holdPages(page)
     const requested = page.waitForRequest('**/in-page-links/elsewhere')

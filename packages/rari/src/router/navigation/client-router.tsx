@@ -527,8 +527,10 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
 
     if (route === normalizeRoute(currentRouteRef.current)) {
       const movedThroughHistory = historyState != null
-      if (movedThroughHistory && pendingNavigationsRef.current.size > 0)
+      if (movedThroughHistory && pendingNavigationsRef.current.size > 0) {
         supersedePendingNavigations(route)
+        emitRariEvent(RARI_EVENTS.restoreRoute)
+      }
       committedUrlRef.current = href
       return
     }
