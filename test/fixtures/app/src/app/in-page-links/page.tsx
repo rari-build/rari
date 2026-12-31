@@ -16,7 +16,7 @@ export default function InPageLinksPage() {
       <h2 id="café" tabIndex={-1}>
         Café
       </h2>
-      <a href="#top">Back to top</a>
+      <a {...{ name: 'named' }}>Named anchor</a> <a href="#top">Back to top</a>
       <div style={{ height: 2000 }} />
     </div>
   )

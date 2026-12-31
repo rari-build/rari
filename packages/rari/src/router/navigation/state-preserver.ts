@@ -214,7 +214,7 @@ export class StatePreserver {
       if (element instanceof HTMLElement) {
         requestAnimationFrame(() => {
           try {
-            element.focus()
+            element.focus({ preventScroll: true })
           } catch {}
         })
       }

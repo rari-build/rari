@@ -237,8 +237,8 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
         statePreserverRef.current.restoreState(actualTargetPath)
       })
     } else if (hash) {
+      const settledUrl = currentUrl()
       requestAnimationFrame(() => {
-        const settledUrl = currentUrl()
         const scrollToHash = (attempts = 0) => {
           if (currentUrl() !== settledUrl) return
           if (hasFragmentTarget(hash)) followFragment(hash, { replace: true })
