@@ -44,7 +44,7 @@ pub use lease::LeasedRequestRuntime;
 pub use strategy::{PickStrategy, RoundRobinStrategy};
 
 use self::{
-    adaptive::{AdaptiveState, WorkLease},
+    adaptive::{AdaptiveState, WorkGuard, WorkLease},
     heal_policy::may_heal,
     journal::SetupJournal,
 };
@@ -107,6 +107,7 @@ pub type RuntimeFactory = Arc<dyn Fn() -> Arc<dyn JsRuntimeInterface> + Send + S
 /// Decrements a slot's soft stream load when dropped.
 pub struct StreamingSlotGuard {
     load: Arc<AtomicUsize>,
+    _work: WorkGuard,
 }
 
 impl Drop for StreamingSlotGuard {
@@ -149,9 +150,10 @@ pub struct JsRuntimePool {
     post_rebuild_hook: parking_lot::RwLock<Option<PostRebuildHook>>,
     journal: OnceLock<SetupJournal>,
     adaptive: OnceLock<AdaptiveState>,
-    /// Counts every broadcast, so a slot that sat one out can tell.
-    broadcasts: AtomicUsize,
-    /// Requests that hold a slot lease or wait for one.
+    /// Counts every broadcast, so a slot that sat one out can tell. Held while a slot starts or
+    /// stops taking work, so that can't overlap with a broadcast or a request choosing its slots.
+    broadcasts: parking_lot::Mutex<usize>,
+    /// Requests that use a slot or wait for one.
     working: Arc<AtomicUsize>,
 }
 
@@ -249,7 +251,7 @@ impl JsRuntimePool {
             post_rebuild_hook: parking_lot::RwLock::new(None),
             journal: OnceLock::new(),
             adaptive: OnceLock::new(),
-            broadcasts: AtomicUsize::new(0),
+            broadcasts: parking_lot::Mutex::new(0),
             working: Arc::new(AtomicUsize::new(0)),
         }))
     }
@@ -371,8 +373,9 @@ impl JsRuntimePool {
         &self,
         idx: usize,
         expected: &Arc<dyn JsRuntimeInterface>,
+        request: Option<&RequestContext>,
     ) -> Result<WorkLease<AsyncMutexGuard<'_, ()>>, RariError> {
-        let work = self.begin_work();
+        let work = self.begin_work(request);
         let lease = self.acquire_slot_lease_for_broadcast(idx, expected).await?;
         Ok(WorkLease { _lease: lease, _work: work })
     }
@@ -395,13 +398,14 @@ impl JsRuntimePool {
     pub(super) async fn acquire_owned_slot_lease(
         &self,
         idx: usize,
+        request: Option<&RequestContext>,
     ) -> Result<WorkLease<OwnedMutexGuard<()>>, RariError> {
         let Some(lease) = self.slot_leases.get(idx).cloned() else {
             return Err(RariError::js_runtime(format!(
                 "No lease available for JS runtime pool slot {idx}"
             )));
         };
-        let work = self.begin_work();
+        let work = self.begin_work(request);
         Ok(WorkLease { _lease: lease.lock_owned().await, _work: work })
     }
 
@@ -410,8 +414,9 @@ impl JsRuntimePool {
         &self,
         idx: usize,
         expected: &Arc<dyn JsRuntimeInterface>,
+        request: Option<&RequestContext>,
     ) -> Result<WorkLease<OwnedMutexGuard<()>>, RariError> {
-        let guard = self.acquire_owned_slot_lease(idx).await?;
+        let guard = self.acquire_owned_slot_lease(idx, request).await?;
         if !self.slot_admissible_for_execute(idx, expected) {
             return Err(RariError::js_runtime(format!(
                 "JS runtime pool slot {idx} is no longer admissible for execution"
@@ -455,7 +460,7 @@ impl JsRuntimePool {
             let Some(runtime) = self.runtime_at(idx) else {
                 continue;
             };
-            let Ok(_lease) = self.acquire_slot_lease_for_execute(idx, &runtime).await else {
+            let Ok(_lease) = self.acquire_slot_lease_for_execute(idx, &runtime, None).await else {
                 continue;
             };
             match time::timeout(Duration::from_millis(timeout_ms), op(Arc::clone(&runtime))).await {
@@ -551,6 +556,9 @@ impl JsRuntimePool {
             if let Some(attempted) = self.heal_attempted.get(idx) {
                 attempted.store(false, Ordering::Release);
             }
+            if let Some(adaptive) = self.adaptive.get() {
+                adaptive.joined.notify_waiters();
+            }
             tracing::info!("Marked JS runtime pool slot {} as healthy", idx);
         }
     }
@@ -565,7 +573,14 @@ impl JsRuntimePool {
     ///
     /// Each slot heals under its lease so concurrent callers cannot probe/rebuild the
     /// same index at once, and request-context work cannot interleave mid-heal.
+    ///
+    /// Then waits for a worker to start if none is left.
     pub async fn probe_and_heal(&self) {
+        self.heal_expired_slots().await;
+        self.wait_for_a_worker().await;
+    }
+
+    async fn heal_expired_slots(&self) {
         let indices = self.expired_unhealthy_indices();
         if indices.is_empty() {
             return;
@@ -778,11 +793,20 @@ impl JsRuntimePool {
     pub async fn pick_runtime_for_streaming(
         &self,
     ) -> Result<(PooledRuntime, StreamingSlotGuard), RariError> {
+        self.pick_least_busy_runtime(None).await
+    }
+
+    async fn pick_least_busy_runtime(
+        &self,
+        request: Option<&RequestContext>,
+    ) -> Result<(PooledRuntime, StreamingSlotGuard), RariError> {
         fn unavailable() -> RariError {
             RariError::js_runtime("No healthy JS runtime available in pool".to_string())
         }
 
+        let work = self.begin_work(request);
         self.probe_and_heal().await;
+        let _choosing = self.broadcasts.lock();
         let idx = if let Some(idx) = self.claim_idle_slot() {
             idx
         } else {
@@ -791,8 +815,7 @@ impl JsRuntimePool {
             idx
         };
         let load = self.stream_load.get(idx).cloned().ok_or_else(unavailable)?;
-        let guard = StreamingSlotGuard { load };
-        self.note_demand(self.stream_load.iter().map(|load| load.load(Ordering::Acquire)).sum());
+        let guard = StreamingSlotGuard { load, _work: work };
         let runtime = self.runtime_at(idx).ok_or_else(unavailable)?;
         Ok((PooledRuntime::new(idx, runtime, self.timeout_ms), guard))
     }
@@ -805,7 +828,7 @@ impl JsRuntimePool {
         if let Some(picked) = self.pick_claimed_slot(ctx) {
             return Ok(picked);
         }
-        let picked = self.pick_runtime_for_streaming().await?;
+        let picked = self.pick_least_busy_runtime(Some(ctx)).await?;
         if ctx.claim_runtime_slot(picked.0.idx()) == picked.0.idx() {
             return Ok(picked);
         }
@@ -828,13 +851,15 @@ impl JsRuntimePool {
         &self,
         ctx: &RequestContext,
     ) -> Option<(PooledRuntime, StreamingSlotGuard)> {
+        let _choosing = self.broadcasts.lock();
         let idx = ctx.runtime_slot().filter(|&idx| {
             self.is_healthy(idx) || (self.is_draining(idx) && !self.needs_rebuild(idx))
         })?;
         let runtime = self.runtime_at(idx)?;
         let load = self.stream_load.get(idx).cloned()?;
         load.fetch_add(1, Ordering::AcqRel);
-        Some((PooledRuntime::new(idx, runtime, self.timeout_ms), StreamingSlotGuard { load }))
+        let guard = StreamingSlotGuard { load, _work: self.begin_work(Some(ctx)) };
+        Some((PooledRuntime::new(idx, runtime, self.timeout_ms), guard))
     }
 
     pub async fn execute_script_in_request(
@@ -919,7 +944,7 @@ impl JsRuntimePool {
         let timeout_ms = self.timeout_ms;
 
         tokio::spawn(async move {
-            let _lease_guard = pool.acquire_slot_lease_for_execute(idx, &runtime).await?;
+            let _lease_guard = pool.acquire_slot_lease_for_execute(idx, &runtime, Some(&ctx)).await?;
 
             match time::timeout(
                 Duration::from_millis(timeout_ms),

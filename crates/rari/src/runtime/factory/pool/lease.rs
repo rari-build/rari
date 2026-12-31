@@ -118,7 +118,7 @@ impl JsRuntimePool {
         let handle = self.pick_runtime().await?;
         let idx = handle.idx();
         let runtime = Arc::clone(handle.runtime());
-        let lease = self.acquire_owned_slot_lease_for_execute(idx, &runtime).await?;
+        let lease = self.acquire_owned_slot_lease_for_execute(idx, &runtime, Some(&ctx)).await?;
         self.lease_request_runtime(idx, runtime, ctx, lease).await
     }
 
@@ -128,7 +128,7 @@ impl JsRuntimePool {
         runtime: Arc<dyn JsRuntimeInterface>,
         ctx: Arc<RequestContext>,
     ) -> Result<LeasedRequestRuntime, RariError> {
-        let lease = self.acquire_owned_slot_lease(idx).await?;
+        let lease = self.acquire_owned_slot_lease(idx, Some(&ctx)).await?;
         self.lease_request_runtime(idx, runtime, ctx, lease).await
     }
 

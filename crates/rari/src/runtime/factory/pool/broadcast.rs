@@ -17,6 +17,13 @@ use crate::error::RariError;
 
 type DynRuntime = Arc<dyn JsRuntimeInterface>;
 
+pub(super) struct BroadcastOutcome {
+    succeeded: usize,
+    /// Slots where the operation itself failed.
+    failed: Vec<usize>,
+    result: Result<(), RariError>,
+}
+
 fn default_slot_error(idx: usize, err: &RariError) -> String {
     format!("runtime[{idx}]: {err}")
 }
@@ -33,16 +40,21 @@ impl JsRuntimePool {
     pub(super) async fn record_broadcast(
         &self,
         step: SetupStep,
-        broadcast: impl Future<Output = Result<(), RariError>>,
+        broadcast: impl Future<Output = BroadcastOutcome>,
     ) -> Result<(), RariError> {
         self.probe_and_heal().await;
         let Some(journal) = self.journal.get() else {
-            return broadcast.await;
+            return broadcast.await.result;
         };
         let _membership = journal.membership.read().await;
-        broadcast.await?;
-        journal.record(step);
-        Ok(())
+        let outcome = broadcast.await;
+        if outcome.succeeded > 0 {
+            journal.record(step);
+            for idx in outcome.failed {
+                self.mark_needs_rebuild(idx);
+            }
+        }
+        outcome.result
     }
 
     async fn broadcast_to_healthy<F, Fut, T, FormatError, MakeAggregateError>(
@@ -50,16 +62,18 @@ impl JsRuntimePool {
         format_error: FormatError,
         make_aggregate_error: MakeAggregateError,
         op: F,
-    ) -> Result<(), RariError>
+    ) -> BroadcastOutcome
     where
         F: Fn(usize, DynRuntime) -> Fut,
         Fut: Future<Output = Result<T, RariError>>,
         FormatError: Fn(usize, &RariError) -> String,
         MakeAggregateError: FnOnce(usize, &[String]) -> RariError,
     {
-        self.broadcasts.fetch_add(1, Ordering::SeqCst);
-        let healthy_snapshot: Vec<bool> =
-            self.healthy.iter().map(|h| h.load(Ordering::Acquire)).collect();
+        let healthy_snapshot: Vec<bool> = {
+            let mut broadcasts = self.broadcasts.lock();
+            *broadcasts += 1;
+            self.healthy.iter().map(|h| h.load(Ordering::Acquire)).collect()
+        };
         let timeout_ms = self.timeout_ms;
 
         let mut slot_futs = Vec::new();
@@ -76,17 +90,18 @@ impl JsRuntimePool {
             slot_futs.push(async move {
                 let _lease = match pool.acquire_slot_lease_for_broadcast(idx, &expected).await {
                     Ok(guard) => guard,
-                    Err(e) => return Err((idx, e)),
+                    Err(e) => return Err((idx, e, false)),
                 };
                 match time::timeout(Duration::from_millis(timeout_ms), fut).await {
                     Ok(Ok(_)) => Ok(()),
                     Ok(Err(e)) => {
                         pool.mark_unhealthy_if_runtime_matches(idx, &expected);
-                        Err((idx, e))
+                        Err((idx, e, true))
                     }
                     Err(_) => {
                         pool.mark_unhealthy_if_runtime_matches(idx, &expected);
-                        Err((idx, RariError::timeout(format!("timed out after {timeout_ms} ms"))))
+                        let error = RariError::timeout(format!("timed out after {timeout_ms} ms"));
+                        Err((idx, error, true))
                     }
                 }
             });
@@ -94,20 +109,38 @@ impl JsRuntimePool {
 
         let executed = slot_futs.len();
         if executed == 0 {
-            return Err(RariError::js_runtime(
-                "No healthy JS runtime available in pool".to_string(),
-            ));
+            return BroadcastOutcome {
+                succeeded: 0,
+                failed: Vec::new(),
+                result: Err(RariError::js_runtime(
+                    "No healthy JS runtime available in pool".to_string(),
+                )),
+            };
         }
 
         let mut errors: Vec<String> = Vec::new();
+        let mut failed = Vec::new();
         for result in join_all(slot_futs).await {
             match result {
                 Ok(()) => {}
-                Err((idx, e)) => errors.push(format_error(idx, &e)),
+                Err((idx, e, ran)) => {
+                    errors.push(format_error(idx, &e));
+                    if ran {
+                        failed.push(idx);
+                    }
+                }
             }
         }
 
-        if errors.is_empty() { Ok(()) } else { Err(make_aggregate_error(executed, &errors)) }
+        BroadcastOutcome {
+            succeeded: executed - errors.len(),
+            failed,
+            result: if errors.is_empty() {
+                Ok(())
+            } else {
+                Err(make_aggregate_error(executed, &errors))
+            },
+        }
     }
 
     pub async fn invalidate_component_all(&self, component_id: &str) -> Result<(), RariError> {
@@ -131,6 +164,7 @@ impl JsRuntimePool {
             },
         )
         .await
+        .result
     }
 
     pub async fn load_component_code_all(
@@ -183,6 +217,7 @@ impl JsRuntimePool {
             |_idx, runtime: DynRuntime| runtime.execute_script(name.clone(), code.clone()),
         )
         .await
+        .result
     }
 
     pub async fn broadcast_script(
@@ -292,5 +327,6 @@ impl JsRuntimePool {
             },
         )
         .await
+        .result
     }
 }

@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::{future::Future, sync::Arc, time::Duration};
 
 use parking_lot::Mutex;
 use tokio::{sync::RwLock as AsyncRwLock, time};
@@ -15,6 +15,24 @@ pub(super) enum SetupStep {
 }
 
 impl SetupStep {
+    /// API routes broadcast their module on every request. A script can do anything, so it is
+    /// never skipped.
+    fn changes_nothing_after(&self, steps: &[Self]) -> bool {
+        let mut earlier = steps.iter().rev();
+        match self {
+            Self::Script { .. } => false,
+            Self::AddModule { specifier, .. } => earlier
+                .find(|step| matches!(step, Self::AddModule { specifier: s, .. } if s == specifier))
+                .is_some_and(|step| step == self),
+            Self::EvaluateModule { .. } => earlier
+                .take_while(|step| !matches!(step, Self::AddModule { .. }))
+                .any(|step| step == self),
+            Self::LoadComponent { id, .. } => earlier
+                .find(|step| matches!(step, Self::LoadComponent { id: i, .. } if i == id))
+                .is_some_and(|step| step == self),
+        }
+    }
+
     async fn apply(&self, runtime: &dyn JsRuntimeInterface) -> Result<(), RariError> {
         match self {
             Self::Script { name, code } => {
@@ -32,6 +50,15 @@ impl SetupStep {
     }
 }
 
+async fn within<T>(limit: Duration, work: impl Future<Output = T>) -> Result<T, RariError> {
+    time::timeout(limit, work).await.map_err(|_| {
+        RariError::timeout(format!(
+            "Setting up a JS runtime timed out after {} ms",
+            limit.as_millis()
+        ))
+    })
+}
+
 /// Everything broadcast to the pool, so a fresh isolate can be brought to the same state.
 #[derive(Default)]
 pub(super) struct SetupJournal {
@@ -44,9 +71,14 @@ pub(super) struct SetupJournal {
 impl SetupJournal {
     pub(super) fn record(&self, step: SetupStep) {
         let mut steps = self.steps.lock();
-        if !steps.contains(&step) {
+        if !step.changes_nothing_after(&steps) {
             steps.push(step);
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.steps.lock().len()
     }
 
     fn steps_from(&self, start: usize) -> Vec<SetupStep> {
@@ -57,33 +89,27 @@ impl SetupJournal {
         &self,
         start: usize,
         runtime: &dyn JsRuntimeInterface,
+        step_timeout: Duration,
     ) -> Result<usize, RariError> {
         let steps = self.steps_from(start);
         for step in &steps {
-            step.apply(runtime).await?;
+            within(step_timeout, step.apply(runtime)).await??;
         }
         Ok(start + steps.len())
     }
 
     /// Replays every step on `runtime`, then runs `join` before any other broadcast can start.
+    /// Each step gets `step_timeout`, like it had when it was broadcast.
     pub(super) async fn catch_up(
         &self,
         runtime: &dyn JsRuntimeInterface,
-        timeout: Duration,
+        step_timeout: Duration,
         join: impl FnOnce(),
     ) -> Result<(), RariError> {
-        let replay = async {
-            let replayed = self.replay_from(0, runtime).await?;
-            let _membership = self.membership.write().await;
-            self.replay_from(replayed, runtime).await?;
-            join();
-            Ok(())
-        };
-        time::timeout(timeout, replay).await.unwrap_or_else(|_| {
-            Err(RariError::timeout(format!(
-                "Setting up a JS runtime timed out after {} ms",
-                timeout.as_millis()
-            )))
-        })
+        let replayed = self.replay_from(0, runtime, step_timeout).await?;
+        let _membership = within(step_timeout, self.membership.write()).await?;
+        self.replay_from(replayed, runtime, step_timeout).await?;
+        join();
+        Ok(())
     }
 }
