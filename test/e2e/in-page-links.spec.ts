@@ -34,6 +34,36 @@ test.describe('Links to a section', () => {
     await expectAnswerReached(page)
   })
 
+  for (const name of ['To the top', 'To a missing section']) {
+    test(`start another page at its top: ${name}`, async ({ page }) => {
+      await page.goto('/in-page-links/elsewhere')
+      await page.waitForLoadState('networkidle')
+      const link = page.getByRole('link', { name })
+      await link.focus()
+      expect(await scrollPosition(page)).toBeGreaterThan(0)
+      await link.press('Enter')
+      await expect(page).toHaveURL(/\/in-page-links#/)
+      await expect.poll(async () => scrollPosition(page)).toBe(0)
+    })
+  }
+
+  test('reach a named anchor on another page', async ({ page }) => {
+    await page.goto('/in-page-links/elsewhere')
+    await page.waitForLoadState('networkidle')
+    const link = page.getByRole('link', { name: 'To a named anchor' })
+    await link.focus()
+    await link.press('Enter')
+    await expect(page).toHaveURL(/#named$/)
+    await expect
+      .poll(async () =>
+        page.getByText('Named anchor').evaluate(element => {
+          const visibleTop = window.visualViewport?.offsetTop ?? 0
+          return Math.abs(Math.round(element.getBoundingClientRect().top - visibleTop))
+        }),
+      )
+      .toBeLessThanOrEqual(1)
+  })
+
   test('reach an id with encoded characters', async ({ page }) => {
     await page.getByRole('link', { name: 'Encoded' }).click()
     await expect(page.getByRole('heading', { name: 'Café' })).toBeFocused()
@@ -98,5 +128,19 @@ test.describe('Links to a section', () => {
     await expect(page).toHaveURL(/#answer$/)
     await page.waitForTimeout(700)
     expect(await scrollPosition(page)).toBe(1200)
+  })
+
+  test('restore the reading position when the focused section is out of view', async ({ page }) => {
+    await page.getByRole('link', { name: 'Encoded' }).click()
+    await expect(page.getByRole('heading', { name: 'Café' })).toBeFocused()
+    await page.evaluate(() => {
+      window.scrollTo(0, 300)
+      document.querySelector<HTMLAnchorElement>('a[href$="/elsewhere"]')?.click()
+    })
+    await expect(page.getByRole('heading', { name: 'Elsewhere' })).toBeVisible()
+
+    await page.goBack()
+    await expect(page.getByRole('heading', { name: 'Café' })).toBeFocused()
+    expect(await scrollPosition(page)).toBe(300)
   })
 })

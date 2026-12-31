@@ -223,14 +223,8 @@ function emitNavigateError(
 }
 
 function shouldScrollToTopForNavigation(detail: NavigationDetail): boolean {
-  const pendingUrl = detail.pendingHistory?.url
-  const hasHash =
-    pendingUrl != null && pendingUrl !== ''
-      ? new URL(pendingUrl, window.location.origin).hash.length > 0
-      : window.location.hash.length > 0
   return (
     (detail.options.historyKey == null || detail.options.historyKey === '') &&
-    !hasHash &&
     detail.options.scroll !== false
   )
 }

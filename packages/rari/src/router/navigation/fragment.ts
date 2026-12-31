@@ -6,10 +6,13 @@ function decodeFragment(fragment: string): string {
   }
 }
 
+function hasNamedAnchor(name: string): boolean {
+  return [...document.getElementsByName(name)].some(element => element.tagName === 'A')
+}
+
 export function hasFragmentTarget(fragment: string): boolean {
-  return (
-    document.getElementById(fragment) != null ||
-    document.getElementById(decodeFragment(fragment)) != null
+  return [fragment, decodeFragment(fragment)].some(
+    name => document.getElementById(name) != null || hasNamedAnchor(name),
   )
 }
 
@@ -18,7 +21,8 @@ export function followFragment(
   options: Readonly<{ replace?: boolean }> = {},
 ): void {
   const historyState: unknown = window.history.state
-  const url = `${window.location.pathname}${window.location.search}#${fragment}`
+  const [page] = window.location.href.split('#', 1)
+  const url = `${page}#${fragment}`
 
   if (options.replace === true) window.location.replace(url)
   else window.location.assign(url)
