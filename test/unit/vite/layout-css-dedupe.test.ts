@@ -121,6 +121,38 @@ describe('layout css already in the client stylesheet', () => {
     expect(read().layout).toEqual(['@layer a\\,b;'])
   })
 
+  it('keeps a layer order that ends with the file when PostCSS handles the css', async () => {
+    const usesPostcss: Plugin = {
+      name: 'uses-postcss',
+      config: () => ({ css: { transformer: 'postcss' } }),
+    }
+    const { read } = await buildApp(
+      {
+        'globals.css': '@layer a, b',
+        'layout.tsx': LAYOUT,
+        'page.css': '@layer b { h1 { margin: 9px } }',
+        'page.tsx': "import './page.css'\nexport default function Page() { return null }\n",
+      },
+      [usesPostcss],
+    )
+
+    expect(read().layout.join('')).toMatch(/^@layer a, ?b;$/)
+  })
+
+  it('builds external layered imports with nested conditions', async () => {
+    const { read } = await buildApp({
+      'globals.css':
+        '@import "https://x.test/a.css" layer(a) supports(selector(:is(:not(.x))));\n@import "https://x.test/b.css" layer(b) supports(font-family: "a;b");',
+      'layout.tsx': LAYOUT,
+      'page.css': '@layer b { h1 { margin: 9px } }',
+      'page.tsx': "import './page.css'\nexport default function Page() { return null }\n",
+    })
+
+    const layout = read().layout.join('')
+    expect(layout).toMatch(/@supports \(?selector\(:is\(:not\(\.x\)\)\)\)?\s*\{@layer a;\}/)
+    expect(layout).toMatch(/@supports \(font-family: ?"?a;b"?\)\{@layer b;\}/)
+  })
+
   it('keeps its layer order when a page uses an unnamed layer', async () => {
     const { read } = await buildApp({
       'globals.css': GLOBALS,
