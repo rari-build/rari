@@ -90,6 +90,15 @@ const text = "export * from './string'"
     expect(analysis.importSources).toEqual(['./imported'])
   })
 
+  it('collects re-exports written without spaces', () => {
+    const source = `export*from'./a'
+export*as b from'./b'
+export{c}from'./c'
+`
+
+    expect(analyzeModuleSource(source).reExportSources).toEqual(['./a', './b', './c'])
+  })
+
   it('ignores import() used as a type', () => {
     const source = `
 type Res = import('node:http').ServerResponse
