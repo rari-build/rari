@@ -83,6 +83,7 @@ interface FlightPayload {
   readonly hasLoadingFallback?: boolean
   readonly pendingEvictLeaf?: PendingLeafEviction
   readonly bodyComplete?: Promise<boolean>
+  readonly navigationId?: number
 }
 
 const LOADING_SETTLE_MS = 100
@@ -365,6 +366,14 @@ export function AppRouterProvider({
   }, [onNavigate])
 
   useLayoutEffect(() => {
+    const navigationId = flightPayload?.navigationId
+    const wasSuperseded = navigationId != null && navigationId !== currentNavigationIdRef.current
+    if (wasSuperseded) return
+    flightPayloadRef.current = flightPayload
+    cacheBeforeNavigationRef.current = null
+  }, [flightPayload])
+
+  useLayoutEffect(() => {
     const { shouldScroll, nextPending } = resolvePendingScrollToTop(
       pendingScrollPayloadRef.current,
       flightPayload,
@@ -389,10 +398,6 @@ export function AppRouterProvider({
     }
     emitRariEvent(RARI_EVENTS.navigateCommitted, { navigationId: pendingNavigationId })
   }, [flightPayload, renderKey, committedNavigationId])
-
-  useLayoutEffect(() => {
-    cacheBeforeNavigationRef.current = null
-  }, [flightPayload])
 
   useEffect(() => {
     syncNavigationTransitionFromWindow()
@@ -421,7 +426,6 @@ export function AppRouterProvider({
   }, [rememberRouteCache])
 
   useEffect(() => {
-    flightPayloadRef.current = flightPayload
     if (flightPayload?.element == null) return
     rememberRouteCache(flightPayload.element)
   }, [flightPayload, rememberRouteCache])
@@ -875,7 +879,10 @@ export function AppRouterProvider({
 
       const resolvedPayload = await resolveNavigatedPayload(detail, parsedPayload, revalidationMark)
       if (resolvedPayload == null) return
-      commitSuccessfulNavigation(detail, resolvedPayload)
+      commitSuccessfulNavigation(detail, {
+        ...resolvedPayload,
+        navigationId: detail.navigationId,
+      })
     }
 
     const refetchForHmr = async (options: {
