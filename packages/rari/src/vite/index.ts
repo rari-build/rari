@@ -735,11 +735,13 @@ function tryResolveProductionServerComponent(
   return null
 }
 
+const RARI_IMAGE_MODULE_REGEX = /node_modules[/\\]rari[/\\]dist[/\\]image\.mjs$/
+
 function vendorChunkNameForModule(
   moduleId: string,
   userGroups: ReadonlyArray<{ readonly test?: unknown }>,
 ): string | null {
-  if (!moduleId.includes('node_modules')) return null
+  if (!moduleId.includes('node_modules') || RARI_IMAGE_MODULE_REGEX.test(moduleId)) return null
 
   for (const group of userGroups) {
     if (group.test == null) continue
@@ -945,6 +947,18 @@ function buildLazyLoaderEntry(
   }`
 }
 
+const RARI_IMAGE_LAZY_ENTRY = `  "rari/image": {
+    id: "rari/image",
+    path: "rari/image",
+    exportName: "Image",
+    displayName: "Image",
+    type: "client",
+    loader: () => import("rari/image"),
+    component: null,
+    loading: false,
+    registered: false
+  }`
+
 function buildExternalClientRegistrations(
   externalClientComponents: ReadonlyArray<{
     readonly path: string
@@ -995,7 +1009,6 @@ async function buildVirtualEntryClientModule(
   const allClientComponents = getKnownClientComponentPaths().union(new Set(scannedClientComponents))
 
   const externalClientComponents = [
-    { path: 'rari/image', exports: ['Image'] },
     {
       path: 'virtual:error-boundary-wrapper.tsx',
       exports: ['NotFoundBoundary', 'ErrorBoundaryWrapper'],
@@ -1010,11 +1023,12 @@ async function buildVirtualEntryClientModule(
     }
   })
 
-  const lazyLoaderRegistry = clientComponentsArray
-    .map(componentPath =>
+  const lazyLoaderRegistry = [
+    ...clientComponentsArray.map(componentPath =>
       buildLazyLoaderEntry(componentPath, projectRoot, viteRoot, moduleAnalysisCache),
-    )
-    .join(',\n')
+    ),
+    RARI_IMAGE_LAZY_ENTRY,
+  ].join(',\n')
 
   const external = buildExternalClientRegistrations(externalClientComponents)
 

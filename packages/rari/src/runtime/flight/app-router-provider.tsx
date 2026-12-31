@@ -1208,7 +1208,7 @@ export function AppRouterProvider({
 
   return (
     <PendingLoadingLeafContext value={pendingLoadingLeaf}>
-      {hmrError == null
+      {!import.meta.env.DEV || hmrError == null
         ? flightDocument
         : [
             <HmrFailureBanner

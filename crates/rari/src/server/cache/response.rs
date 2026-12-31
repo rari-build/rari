@@ -56,6 +56,18 @@ impl PrebuiltResponse {
             && shared_use_cache::tags_unchanged_since(&self.tags, self.revalidations)
     }
 
+    pub fn encoding_for(&self, accept_encoding: Option<&str>) -> CompressionEncoding {
+        CompressionEncoding::smallest_accepted(accept_encoding, |encoding| {
+            let copy = match encoding {
+                CompressionEncoding::Zstd => &self.zstd,
+                CompressionEncoding::Brotli => &self.br,
+                CompressionEncoding::Gzip => &self.gzip,
+                CompressionEncoding::Identity => &None,
+            };
+            copy.as_ref().map(Bytes::len)
+        })
+    }
+
     pub fn body_for(&self, encoding: CompressionEncoding) -> (Bytes, Option<&'static str>) {
         match encoding {
             CompressionEncoding::Zstd => match &self.zstd {
@@ -115,6 +127,12 @@ impl CachedResponse {
                 &self.metadata.tags,
                 self.metadata.revalidations,
             )
+    }
+
+    pub fn encoding_for(&self, accept_encoding: Option<&str>) -> CompressionEncoding {
+        CompressionEncoding::smallest_accepted(accept_encoding, |encoding| {
+            self.get_compressed(&encoding).map(Bytes::len)
+        })
     }
 
     pub fn get_compressed(&self, encoding: &CompressionEncoding) -> Option<&Bytes> {

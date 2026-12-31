@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use axum::{
     body::Body,
     extract::{Path as AxumPath, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use tokio::fs;
@@ -18,6 +18,7 @@ use crate::{
             http::{CORS_ALLOW_HEADERS, get_content_type},
             path_validation::validate_safe_path,
         },
+        precompressed::read_precompressed,
     },
 };
 
@@ -121,6 +122,7 @@ pub async fn static_or_spa_handler(
 pub async fn serve_static_asset(
     State(state): State<ServerState>,
     AxumPath(asset_path): AxumPath<String>,
+    headers: HeaderMap,
 ) -> Result<Response, HttpError> {
     if asset_path.starts_with("../") {
         return Ok(StatusCode::NOT_FOUND.into_response());
@@ -140,6 +142,22 @@ pub async fn serve_static_asset(
     let Some(file_path) = file_path else {
         return Ok(StatusCode::NOT_FOUND.into_response());
     };
+
+    let accept_encoding =
+        headers.get(header::ACCEPT_ENCODING).and_then(|value| value.to_str().ok());
+    if let Some((content, encoding)) = read_precompressed(&file_path, accept_encoding).await {
+        #[expect(
+            clippy::expect_used,
+            reason = "Response::builder() with valid components never fails"
+        )]
+        return Ok(Response::builder()
+            .header("content-type", get_content_type(&asset_path))
+            .header("cache-control", &state.config.caching.static_files)
+            .header("content-encoding", encoding)
+            .header("vary", "accept-encoding")
+            .body(Body::from(content))
+            .expect("Valid precompressed asset response"));
+    }
 
     match fs::read(&file_path).await {
         Ok(content) => {

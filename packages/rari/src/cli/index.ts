@@ -15,6 +15,7 @@ import {
 import { DEV_CLI_PID_ENV } from '@/vite/server/process-watch'
 import { findImageConfigPath, resolveViteBuildPackageRoot } from './build-target'
 import { getBinaryPath, getInstallationInstructions } from './platform'
+import { findAssetsDirectory, precompressDirectory } from './precompress'
 
 type PackageManager = 'pnpm' | 'yarn' | 'bun' | 'npm'
 
@@ -321,7 +322,23 @@ async function runViteBuild() {
     throw new Error(`Build failed with code ${buildCode}`)
   }
 
+  await precompressAssets()
   await preOptimizeImages()
+}
+
+async function precompressAssets() {
+  const { viteBin } = getProjectContext()
+  const packageRoot = resolveViteBuildPackageRoot(process.cwd(), viteBin)
+  const imageConfigPath = findImageConfigPath(packageRoot)
+  if (imageConfigPath == null) return
+
+  try {
+    const assetsDirectory = findAssetsDirectory(packageRoot, imageConfigPath)
+    if (assetsDirectory != null && existsSync(assetsDirectory))
+      await precompressDirectory(assetsDirectory)
+  } catch (error) {
+    logWarn(`Could not precompress assets: ${normalizeError(error)}`)
+  }
 }
 
 async function preOptimizeImages() {
