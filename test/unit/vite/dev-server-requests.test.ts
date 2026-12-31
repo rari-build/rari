@@ -3,8 +3,10 @@ import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:f
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
+import { setTimeout } from 'node:timers/promises'
 import { isRecord } from '@rari/shared/utils/type-guards'
 import { rari } from '@rari/vite'
+import { HMRCoordinator } from '@rari/vite/hmr/coordinator'
 import { getRariDevServer } from '@rari/vite/server/rari-dev-server'
 import { createServer } from 'vite-plus'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
@@ -52,9 +54,15 @@ export default function Counter() { return <button>0</button> }`,
   'src/app/extra.css': 'p { margin: 0 }',
   'src/app/layout.tsx': `import './globals.css'
 export default function Layout({ children }) { return <main>{children}</main> }`,
+  'src/app/docs/docs.css': 'p { padding: 0 }',
+  'src/app/docs/layout.tsx': `import './docs.css'
+export default function Docs({ children }) { return <section>{children}</section> }`,
   'src/app/page.tsx': 'export default function Page() { return <h1>home</h1> }',
   'src/app/api/hello/route.ts': `export function GET() { return new Response('hello') }`,
 }
+
+const NESTED_LAYOUT = `import '../extra.css'
+export default function Blog({ children }) { return <section>{children}</section> }`
 
 function isLayoutCssReload(payload: unknown): boolean {
   return isRecord(payload) && payload.type === 'full-reload' && payload.path == null
@@ -62,6 +70,22 @@ function isLayoutCssReload(payload: unknown): boolean {
 
 function parseAccepted(value: unknown): string[] {
   return Array.isArray(value) ? value.map(String) : []
+}
+
+function isLayoutCssUpdate(body: unknown): boolean {
+  return typeof body === 'string' && body.includes('set-layout-css')
+}
+
+function interceptFirstLayoutCssUpdate(intercept: () => Promise<void>): void {
+  const realFetch = globalThis.fetch
+  let intercepted = false
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+    if (!intercepted && isLayoutCssUpdate(init?.body)) {
+      intercepted = true
+      await intercept()
+    }
+    return realFetch(url, init)
+  })
 }
 
 describe.skipIf(process.platform === 'win32')('requests from the Vite plugin', () => {
@@ -73,6 +97,15 @@ describe.skipIf(process.platform === 'win32')('requests from the Vite plugin', (
     return url == null ? [] : parseAccepted(await (await fetch(`${url}/accepted`)).json())
   }
   const POLL = { timeout: 10_000, interval: 50 }
+  const layoutCssUpdates = async (): Promise<string[]> =>
+    (await accepted()).flatMap(line => line.split('/_rari/hmr set-layout-css ').slice(1))
+  const saveFile = async (name: string, source: string, event = 'change'): Promise<void> => {
+    const file = path.join(root, name)
+    await mkdir(path.dirname(file), { recursive: true })
+    await writeFile(`${file}.tmp`, source)
+    await rename(`${file}.tmp`, file)
+    server.watcher.emit(event, file)
+  }
 
   beforeEach(async () => {
     root = await realpath(await mkdtemp(path.join(tmpdir(), 'rari-dev-requests-')))
@@ -146,14 +179,7 @@ describe.skipIf(process.platform === 'win32')('requests from the Vite plugin', (
       const invalidated = vi.spyOn(client.moduleGraph, 'invalidateModule')
       const sent = vi.spyOn(client.hot, 'send')
       const reloads = () => sent.mock.calls.filter(([payload]) => isLayoutCssReload(payload)).length
-      const layout = path.join(root, 'src/app/layout.tsx')
-      const saveLayout = async (source: string) => {
-        await writeFile(`${layout}.tmp`, source)
-        await rename(`${layout}.tmp`, layout)
-        server.watcher.emit('change', layout)
-      }
-      const layoutCssUpdates = async () =>
-        (await accepted()).flatMap(line => line.split('/_rari/hmr set-layout-css ').slice(1))
+      const saveLayout = async (source: string) => saveFile('src/app/layout.tsx', source)
       const updates = () =>
         sent.mock.calls.filter(([event]) => event === 'rari:server-component-updated').length
 
@@ -164,11 +190,69 @@ describe.skipIf(process.platform === 'win32')('requests from the Vite plugin', (
       await saveLayout(`import './extra.css'\n${APP_FILES['src/app/layout.tsx']}`)
       await expect.poll(reloads, POLL).toBe(1)
       expect(invalidated).toHaveBeenCalledWith(entry)
-      expect(await layoutCssUpdates()).toEqual(['/src/app/extra.css,/src/app/globals.css'])
+      expect(await layoutCssUpdates()).toEqual([
+        '/src/app/docs/docs.css,/src/app/extra.css,/src/app/globals.css',
+      ])
 
       await saveLayout(APP_FILES['src/app/layout.tsx'])
       await expect.poll(reloads, POLL).toBe(2)
-      expect((await layoutCssUpdates()).at(-1)).toBe('/src/app/globals.css')
+      expect((await layoutCssUpdates()).at(-1)).toBe('/src/app/docs/docs.css,/src/app/globals.css')
     },
   )
+
+  it('drop the stylesheets of a deleted layout', { timeout: 30_000 }, async () => {
+    const rebuild = vi.spyOn(HMRCoordinator.prototype, 'rebuildAndNotifyNow')
+    const sent = vi.spyOn(server.environments.client.hot, 'send')
+    const reloads = () => sent.mock.calls.filter(([payload]) => isLayoutCssReload(payload)).length
+
+    const deleted = path.join(root, 'src/app/docs/layout.tsx')
+    await rm(deleted)
+    server.watcher.emit('unlink', deleted)
+    await expect.poll(reloads, POLL).toBe(1)
+    expect(await layoutCssUpdates()).toEqual(['/src/app/globals.css'])
+    expect(rebuild).not.toHaveBeenCalled()
+  })
+
+  it(
+    'end with the newest stylesheets when layouts change together',
+    { timeout: 30_000 },
+    async () => {
+      const sent = vi.spyOn(server.environments.client.hot, 'send')
+      const updated = () =>
+        sent.mock.calls.filter(([event]) => event === 'rari:server-component-updated').length
+      const firstUpdate = Promise.withResolvers<void>()
+      const firstUpdateStarted = vi.fn<() => Promise<void>>(async () => firstUpdate.promise)
+      interceptFirstLayoutCssUpdate(firstUpdateStarted)
+
+      await saveFile('src/app/blog/layout.tsx', NESTED_LAYOUT, 'add')
+      await expect.poll(() => firstUpdateStarted.mock.calls.length, POLL).toBe(1)
+      const before = updated()
+      await saveFile(
+        'src/app/layout.tsx',
+        APP_FILES['src/app/layout.tsx'].replace("import './globals.css'", ''),
+      )
+      await expect.poll(updated, POLL).toBeGreaterThan(before)
+      await setTimeout(200)
+      firstUpdate.resolve()
+
+      await expect
+        .poll(layoutCssUpdates, POLL)
+        .toEqual([
+          '/src/app/docs/docs.css,/src/app/extra.css,/src/app/globals.css',
+          '/src/app/docs/docs.css,/src/app/extra.css',
+        ])
+    },
+  )
+
+  it('send the stylesheets again after an update fails', { timeout: 30_000 }, async () => {
+    const failedUpdate = vi.fn<() => Promise<void>>().mockRejectedValue(new Error('offline'))
+    interceptFirstLayoutCssUpdate(failedUpdate)
+
+    await saveFile('src/app/blog/layout.tsx', NESTED_LAYOUT, 'add')
+    await expect.poll(() => failedUpdate.mock.calls.length, POLL).toBe(1)
+    await saveFile('src/app/blog/layout.tsx', NESTED_LAYOUT)
+    await expect
+      .poll(layoutCssUpdates, POLL)
+      .toEqual(['/src/app/docs/docs.css,/src/app/extra.css,/src/app/globals.css'])
+  })
 })
