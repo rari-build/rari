@@ -373,6 +373,7 @@ describe('config matchers', () => {
     ['an escaped quoted key', String.raw`{ 'm\u0061tcher': '/x' }`],
     ['a repeated key', "{ matcher: '/old', matcher: '/x' }"],
     ['a constant assertion', "{ matcher: '/x' as const }"],
+    ['a config with a computed __proto__', "{ ['__proto__']: { matcher: '/old' }, matcher: '/x' }"],
     ['an unrelated computed key', "{ ['note']: 1, matcher: '/x' }"],
   ])('reads the matcher from %s', (_name, config) => {
     expect(analyzeConfig(`export const config = ${config}`)).toMatchObject({
@@ -385,6 +386,8 @@ describe('config matchers', () => {
     ['a getter', "{ get matcher() { return '/x' } }"],
     ['a method', "{ matcher() { return '/x' } }"],
     ['a getter after a literal', "{ matcher: '/old', get matcher() { return '/x' } }"],
+    ['an inherited matcher', "{ __proto__: { matcher: '/x' } }"],
+    ['a quoted prototype', "{ '__proto__': { matcher: '/x' } }"],
     ['non-ASCII paths', "{ matcher: '/café/:path*' }"],
     ['paths that need encoding', "{ matcher: '/a b' }"],
     ['one unsupported path in a list', "{ matcher: ['/a', '/日本'] }"],

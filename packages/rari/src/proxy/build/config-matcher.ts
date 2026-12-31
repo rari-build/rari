@@ -88,6 +88,7 @@ export function readConfigMatcher(program: Program): ConfigMatcher {
     if (property.type === 'SpreadElement') return UNKNOWN_MATCHER
     const key = readKey(property)
     if (key == null && property.computed) return UNKNOWN_MATCHER
+    if (key === '__proto__' && !property.computed) return UNKNOWN_MATCHER
     if (key === 'matcher') result = readMatcherProperty(property, program)
   }
   return result
