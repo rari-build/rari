@@ -50,6 +50,7 @@ function writeClient(file: string, content: string): void {
 async function buildClient(
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types
   groups?: CodeSplittingGroups,
+  latePlugin?: Plugin,
 ): Promise<Chunk[]> {
   const chunks: Chunk[] = []
   const entry: Plugin = {
@@ -77,7 +78,7 @@ async function buildClient(
     root,
     configFile: false,
     logLevel: 'silent',
-    plugins: [rari({ projectRoot: root, proxy: false, router: false }), entry],
+    plugins: [rari({ projectRoot: root, proxy: false, router: false }), entry, latePlugin],
   })
   await builder.build(builder.environments.client)
   return chunks
@@ -158,5 +159,32 @@ describe('npm packages in the browser build', () => {
     const chunks = await buildClient([{ name: 'charts', test: /chart-lib/ }])
 
     expect(chunkWith(chunks, 'chart-lib code')).toBe('charts')
+  })
+
+  const LATE_GROUP = { name: 'custom-react', test: /node_modules\/react\//, priority: -10 }
+
+  it.each<[string, Plugin['config']]>([
+    [
+      'appends to the list',
+      config => {
+        const output = config.build?.rolldownOptions?.output
+        if (output == null || Array.isArray(output) || typeof output.codeSplitting !== 'object')
+          throw new Error('no code splitting to change')
+        output.codeSplitting.groups?.push(LATE_GROUP)
+      },
+    ],
+    [
+      'returns its own list',
+      () => ({
+        build: { rolldownOptions: { output: { codeSplitting: { groups: [LATE_GROUP] } } } },
+      }),
+    ],
+  ])('leave packages to the groups of a later plugin that %s', async (_how, config) => {
+    writeEntry('')
+
+    const chunks = await buildClient(undefined, { name: 'late', enforce: 'post', config })
+
+    const withReact = chunks.filter(chunk => chunk.moduleIds.some(id => id.includes('/react/cjs/')))
+    expect(withReact.map(chunk => chunk.name)).toEqual(['custom-react'])
   })
 })
