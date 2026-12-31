@@ -15,16 +15,17 @@ async function initSentry(dsn: string) {
 
   sentryInitPromise = (async () => {
     try {
-      const Sentry = await import('@sentry/react')
-      if (Sentry.getClient() != null) return
+      const { browserTracingIntegration, getClient, init, replayIntegration } =
+        await import('@sentry/react')
+      if (getClient() != null) return
 
-      Sentry.init({
+      init({
         dsn,
         tracesSampleRate: 0.1,
         environment: import.meta.env.MODE,
         integrations: [
-          Sentry.browserTracingIntegration(),
-          Sentry.replayIntegration({
+          browserTracingIntegration(),
+          replayIntegration({
             maskAllText: false,
             blockAllMedia: false,
           }),

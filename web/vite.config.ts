@@ -46,6 +46,23 @@ export default defineConfig({
     }),
     tailwindcss(),
   ],
+  environments: {
+    client: {
+      build: {
+        rolldownOptions: {
+          preserveEntrySignatures: false,
+          output: {
+            codeSplitting: {
+              inlineChunks: {
+                maxSize: 10 * 1024,
+                exclude: /\/src\/components\/mdx\//,
+              },
+            },
+          },
+        },
+      },
+    },
+  },
   build: {
     chunkSizeWarningLimit: 2000,
     rolldownOptions: {
