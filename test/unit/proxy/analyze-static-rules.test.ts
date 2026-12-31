@@ -288,16 +288,19 @@ describe('module-level code around a static proxy', () => {
     ['a named export', "const config = { matcher: '/x' }\nexport { config }"],
     ['an aliased export', "const options = { matcher: '/x' }\nexport { options as config }"],
     ['a re-export', "export { config } from './config'"],
-    ['a generic annotation', "export const config: Partial<ProxyConfig> = { matcher: '/x' }"],
-    ['a parenthesized object', "export const config = ({ matcher: '/x' })"],
     ['a let binding', "export let config = { matcher: '/x' }"],
-    ['a later declarator', "export const a = 1, config = { matcher: '/x' }"],
   ])('stays in JavaScript when config is exported as %s', (_name, config) => {
     expect(analyzeProxySource(`${config}\n${proxy}`)).toMatchObject(RUNTIME)
   })
 
   it.each([
     ['annotated', "export const config: ProxyConfig = { matcher: '/x' }"],
+    [
+      'annotated with a generic type',
+      "export const config: Partial<ProxyConfig> = { matcher: '/x' }",
+    ],
+    ['in parentheses', "export const config = ({ matcher: '/x' })"],
+    ['a later declarator', "export const a = 1, config = { matcher: '/x' }"],
     ['checked with satisfies', "export const config = { matcher: '/x' } satisfies ProxyConfig"],
   ])('keeps the matcher of a config that is %s', (_name, config) => {
     expect(analyzeProxySource(`${config}\n${proxy}`)).toEqual({
@@ -346,6 +349,98 @@ describe('module-level code around a static proxy', () => {
   })
 })
 
+describe('config matchers', () => {
+  const proxy = bodyOf(PATHNAME, `if (pathname === '/a') ${redirectTo('/new')}`, NEXT)
+
+  function analyzeConfig(config: string) {
+    return analyzeProxySource(`${config}\n${proxy}`)
+  }
+
+  it.each([
+    ['a line comment', "// export const config = { matcher: '/old' }"],
+    ['a block comment', "/* export const config = { matcher: '/old' } */"],
+    ['a string', `const note = "export const config = { matcher: '/old' }"`],
+  ])('ignores an example inside %s', (_name, example) => {
+    expect(analyzeConfig(`${example}\nexport const config = { matcher: '/x' }`).matcher).toBe('/x')
+    expect(analyzeConfig(example)).toEqual({
+      requiresRuntime: false,
+      rules: [rule('/a', '/new')],
+    })
+  })
+
+  it.each([
+    ['an escaped key', String.raw`{ m\u0061tcher: '/x' }`],
+    ['an escaped quoted key', String.raw`{ 'm\u0061tcher': '/x' }`],
+    ['a repeated key', "{ matcher: '/old', matcher: '/x' }"],
+    ['a constant assertion', "{ matcher: '/x' as const }"],
+    ['an unrelated computed key', "{ ['note']: 1, matcher: '/x' }"],
+  ])('reads the matcher from %s', (_name, config) => {
+    expect(analyzeConfig(`export const config = ${config}`)).toMatchObject({
+      requiresRuntime: false,
+      matcher: '/x',
+    })
+  })
+
+  it.each([
+    ['a getter', "{ get matcher() { return '/x' } }"],
+    ['a method', "{ matcher() { return '/x' } }"],
+    ['a getter after a literal', "{ matcher: '/old', get matcher() { return '/x' } }"],
+    ['non-ASCII paths', "{ matcher: '/café/:path*' }"],
+    ['paths that need encoding', "{ matcher: '/a b' }"],
+    ['one unsupported path in a list', "{ matcher: ['/a', '/日本'] }"],
+    ['dot segments', "{ matcher: '/a/../b' }"],
+    ['a dot before a parameter', "{ matcher: '/.:name' }"],
+    ['a modifier inside a segment', "{ matcher: '/file-:name*' }"],
+  ])('stays in JavaScript without a native matcher for %s', (_name, config) => {
+    const analysis = analyzeConfig(`export const config = ${config}`)
+    expect(analysis).toMatchObject(RUNTIME)
+    expect(analysis.matcher).toBeUndefined()
+  })
+
+  it.each([
+    '/',
+    '/docs/',
+    '/docs/:path*',
+    '/docs/:path+',
+    '/docs/:page?',
+    '/docs/:section/:page',
+    '/api/*',
+    '/a-b_c.d~e/@me',
+  ])('keeps %s as a native matcher', matcher => {
+    expect(analyzeConfig(`export const config = { matcher: ['${matcher}'] }`)).toMatchObject({
+      requiresRuntime: false,
+      matcher: [matcher],
+    })
+  })
+})
+
+describe('imports around a static proxy', () => {
+  const proxy = bodyOf(PATHNAME, `if (pathname === '/a') ${redirectTo('/new')}`, NEXT)
+
+  it.each([
+    "import { track } from './track'",
+    "import track from 'tracker'",
+    "import { RariResponse } from 'rarity'",
+    "import './setup'",
+    "export { track } from './track'",
+    "export * from './track'",
+  ])('stays in JavaScript with %s', statement => {
+    expect(analyzeProxySource(`${statement}\n${proxy}`)).toMatchObject(RUNTIME)
+  })
+
+  it.each([
+    "import { RariResponse } from 'rari'",
+    "import type { Options } from './options'",
+    "import { type Options } from './options'",
+    "export type { Options } from './options'",
+  ])('stays static with %s', statement => {
+    expect(analyzeProxySource(`${statement}\n${proxy}`)).toEqual({
+      requiresRuntime: false,
+      rules: [rule('/a', '/new')],
+    })
+  })
+})
+
 describe('getProxyRuntimeWarning', () => {
   function warningFor(...statements: readonly string[]) {
     return getProxyRuntimeWarning('src/proxy.ts', bodyOf(PATHNAME, ...statements, NEXT))
@@ -374,6 +469,8 @@ describe('getProxyRuntimeWarning', () => {
     ['a comment', '// request.cookies and fetch(url)'],
     ['a string', "const note = 'request.headers, await fetch(url)'"],
     ['a template', 'const note = `request.method`'],
+    ['a dynamic key', 'const value = request[method]'],
+    ['other destructured keys', 'const { url } = request'],
   ])('is not silenced by %s', (_name, statement) => {
     expect(
       warningFor(statement, `if (pathname.startsWith('/a')) ${redirectTo('/new')}`),
@@ -385,6 +482,15 @@ describe('getProxyRuntimeWarning', () => {
     ['await', 'await check(pathname)'],
     ['waitUntil', 'event.waitUntil(log())'],
     ['a JSON response', 'return RariResponse.json({})'],
+    ['a quoted key', "if (request['method'] === 'GET') return RariResponse.next()"],
+    [
+      'a destructured key',
+      "const { method } = request; if (method === 'GET') return RariResponse.next()",
+    ],
+    [
+      'a renamed key',
+      "const { headers: sent } = request; if (sent.has('a')) return RariResponse.next()",
+    ],
     ['interpolated headers', `const id = \`\${request.headers.get('id')}\``],
   ])('stays quiet for proxies that use %s', (_name, statement) => {
     const code = bodyOf(PATHNAME, statement, NEXT).replace('function', 'async function')

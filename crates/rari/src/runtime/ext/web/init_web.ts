@@ -3,6 +3,7 @@ import {
   applyToDeno,
   applyToGlobal,
   propNonEnumerableLazyLoaded,
+  propReplaceableLazyLoaded,
   propWritableLazyLoaded,
 } from 'ext:init_utilities/utilities.ts'
 import {
@@ -134,5 +135,5 @@ applyToGlobal({
   ImageData: propNonEnumerableLazyLoaded(m => m.ImageData, lazyImageData),
   URL: propNonEnumerableLazyLoaded(m => m.URL, lazyUrl),
   URLSearchParams: propNonEnumerableLazyLoaded(m => m.URLSearchParams, lazyUrl),
-  URLPattern: propNonEnumerableLazyLoaded(m => m.URLPattern, lazyUrlPattern),
+  URLPattern: propReplaceableLazyLoaded(m => m.URLPattern, lazyUrlPattern),
 })

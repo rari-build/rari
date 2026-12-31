@@ -2,6 +2,15 @@ import { extractParams, matchesPattern } from '@rari/proxy/runtime/matcher'
 import { describe, expect, it } from 'vite-plus/test'
 
 describe('matchesPattern', () => {
+  it.each(['/:path*', '/:path?'])('matches the home page with %s', pattern => {
+    expect(matchesPattern('/', pattern)).toBe(true)
+    expect(matchesPattern('/docs', pattern)).toBe(true)
+  })
+
+  it.each(['/:path', '/:path+', '/docs/:path*'])('leaves out the home page with %s', pattern => {
+    expect(matchesPattern('/', pattern)).toBe(false)
+  })
+
   describe('exact matches', () => {
     it('should match exact path', () => {
       expect(matchesPattern('/about', '/about')).toBe(true)

@@ -1,12 +1,8 @@
+import type { Expression, NodeOf, ObjectProperty, Program, Statement } from './ast'
 import type { ProxyRule } from '@/proxy/http/types'
-import { parseSync } from 'vite-plus'
+import { isIdentifier, readString, unwrapTypes } from './ast'
 
-type Program = ReturnType<typeof parseSync>['program']
-type Statement = Program['body'][number]
-type NodeOf<Type extends Statement['type']> = Extract<Statement, { type: Type }>
-type Expression = NodeOf<'ExpressionStatement'>['expression']
 type VariableDeclaration = NodeOf<'VariableDeclaration'>
-type ObjectProperty = Extract<Expression, { type: 'ObjectExpression' }>['properties'][number]
 type ArrayElement = Extract<Expression, { type: 'ArrayExpression' }>['elements'][number]
 
 interface PathBinding {
@@ -28,9 +24,8 @@ export type StaticRulesResult =
   | { readonly rules: readonly ProxyRule[] }
   | { readonly dynamicAt: number }
 
-export const CONFIG_OBJECT_EXPORT_REGEX = /export\s+const\s+config(?:\s*:\s*[\w$.]+)?\s*=\s*\{/
-
 const TRAILING_SLASH_PATTERNS = new Set(['\\/$', '\\/+$'])
+const RARI_MODULE_REGEX = /^rari(?:\/|$)/
 const RESERVED_NAMES = new Set(['RariResponse', 'URL'])
 const INERT_DECLARATIONS = new Set<Statement['type']>([
   'FunctionDeclaration',
@@ -48,17 +43,6 @@ const PLACEHOLDER_ORIGIN = 'http://rari.invalid'
 // oxlint-disable typescript/prefer-readonly-parameter-types
 function unwrap(node: Expression): Expression {
   return node.type === 'ParenthesizedExpression' ? unwrap(node.expression) : node
-}
-
-function readString(node: Expression): string | undefined {
-  if (node.type === 'Literal') return typeof node.value === 'string' ? node.value : undefined
-  if (node.type === 'TemplateLiteral' && node.expressions.length === 0)
-    return node.quasis[0]?.value.cooked ?? undefined
-  return undefined
-}
-
-function isIdentifier(node: { readonly type: string }, name: string): boolean {
-  return node.type === 'Identifier' && 'name' in node && node.name === name
 }
 
 function readMember(node: Expression): { object: Expression; property: string } | undefined {
@@ -319,14 +303,15 @@ function declaresReservedName(statement: Statement): boolean {
     return declaration.specifiers.some(
       ({ local }) =>
         RESERVED_NAMES.has(local.name) &&
-        (local.name === 'URL' || !declaration.source.value.startsWith('rari')),
+        (local.name === 'URL' || !RARI_MODULE_REGEX.test(declaration.source.value)),
     )
   return false
 }
 
 function isInertProperty(property: ObjectProperty): boolean {
   if (property.type === 'SpreadElement') return isInertExpression(property.argument)
-  return !property.computed && isInertExpression(property.value)
+  const isStaticKey = !property.computed || property.key.type === 'Literal'
+  return isStaticKey && isInertExpression(property.value)
 }
 
 function isInertElement(element: ArrayElement): boolean {
@@ -334,18 +319,13 @@ function isInertElement(element: ArrayElement): boolean {
   return isInertExpression(element.type === 'SpreadElement' ? element.argument : element)
 }
 
-function isInertExpression(node: Expression): boolean {
+function isInertExpression(expression: Expression): boolean {
+  const node = unwrapTypes(expression)
   if (INERT_EXPRESSIONS.has(node.type)) return true
   if (node.type === 'TemplateLiteral') return node.expressions.length === 0
   if (node.type === 'UnaryExpression') return node.argument.type === 'Literal'
   if (node.type === 'ArrayExpression') return node.elements.every(isInertElement)
   if (node.type === 'ObjectExpression') return node.properties.every(isInertProperty)
-  if (
-    node.type === 'ParenthesizedExpression' ||
-    node.type === 'TSAsExpression' ||
-    node.type === 'TSSatisfiesExpression'
-  )
-    return isInertExpression(node.expression)
   return false
 }
 
@@ -355,27 +335,30 @@ function isInertDeclaration(node: Statement): boolean {
   return INERT_DECLARATIONS.has(node.type)
 }
 
+function isInertImport(statement: NodeOf<'ImportDeclaration'>): boolean {
+  if (statement.importKind === 'type' || RARI_MODULE_REGEX.test(statement.source.value)) return true
+  return (
+    statement.specifiers.length > 0 &&
+    statement.specifiers.every(
+      specifier => specifier.type === 'ImportSpecifier' && specifier.importKind === 'type',
+    )
+  )
+}
+
+function isInertExport(statement: NodeOf<'ExportNamedDeclaration'>): boolean {
+  if (statement.declaration != null) return isInertDeclaration(statement.declaration)
+  return (
+    statement.source == null ||
+    statement.exportKind === 'type' ||
+    RARI_MODULE_REGEX.test(statement.source.value)
+  )
+}
+
 function isInertStatement(statement: Statement): boolean {
   if (declaresReservedName(statement)) return false
-  if (statement.type === 'ImportDeclaration') return statement.specifiers.length > 0
-  if (statement.type !== 'ExportNamedDeclaration') return isInertDeclaration(statement)
-  return statement.declaration == null || isInertDeclaration(statement.declaration)
-}
-
-function exportsConfig(statement: Statement): boolean {
-  if (statement.type !== 'ExportNamedDeclaration') return false
-  if (statement.declaration?.type === 'VariableDeclaration')
-    return statement.declaration.declarations.some(({ id }) => isIdentifier(id, 'config'))
-  return statement.specifiers.some(
-    ({ exported }) => (exported.type === 'Literal' ? exported.value : exported.name) === 'config',
-  )
-}
-
-function isConfigReadable(statement: Statement, code: string): boolean {
-  return (
-    !exportsConfig(statement) ||
-    code.slice(statement.start, statement.end).search(CONFIG_OBJECT_EXPORT_REGEX) === 0
-  )
+  if (statement.type === 'ImportDeclaration') return isInertImport(statement)
+  if (statement.type === 'ExportNamedDeclaration') return isInertExport(statement)
+  return isInertDeclaration(statement)
 }
 
 function readRulesFromIf(
@@ -414,17 +397,13 @@ function readRules({ requestName = '', body }: ProxyFunction, end: number): Stat
   return { dynamicAt: end }
 }
 
-export function extractStaticRules(code: string): StaticRulesResult {
-  const { program, errors } = parseSync('proxy.ts', code)
-  if (errors.length > 0) return { dynamicAt: 0 }
-
+export function extractStaticRules(program: Program): StaticRulesResult {
   let proxy: ProxyFunction | undefined
   for (const statement of program.body) {
-    if (!isInertStatement(statement) || !isConfigReadable(statement, code))
-      return { dynamicAt: statement.start }
+    if (!isInertStatement(statement)) return { dynamicAt: statement.start }
     proxy ??= readProxyExport(statement)
   }
 
-  return proxy != null ? readRules(proxy, code.length) : { dynamicAt: 0 }
+  return proxy != null ? readRules(proxy, program.end) : { dynamicAt: 0 }
 }
 // oxlint-enable typescript/prefer-readonly-parameter-types
