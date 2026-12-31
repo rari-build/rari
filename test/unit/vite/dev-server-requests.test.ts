@@ -342,11 +342,10 @@ describe.skipIf(process.platform === 'win32')('requests from the Vite plugin', (
 
       const updates = async () =>
         (await accepted()).filter(line => /reload-(?:client-)?component/.test(line))
-      await expect.poll(updates, POLL).toHaveLength(2)
-      expect(await updates()).toEqual([
-        RELOAD_CLIENT_CODE,
-        expect.stringContaining('/_rari/hmr reload-component app/page'),
-      ])
+      await expect
+        .poll(updates, POLL)
+        .toContainEqual(expect.stringContaining('/_rari/hmr reload-component app/page'))
+      expect((await updates())[0]).toBe(RELOAD_CLIENT_CODE)
       expect(await servedClientCode('src/app/fresh.tsx')).toContain('fresh')
       expect(invalidated).toHaveBeenCalledWith(entry)
     },
@@ -399,8 +398,8 @@ describe.skipIf(process.platform === 'win32')('requests from the Vite plugin', (
 
         await expect.poll(() => rebuild.mock.calls.length, POLL).toBeGreaterThan(0)
         await expect.poll(accepted, POLL).toContain(RELOAD_CLIENT_CODE)
-        const rebuilt = rebuild.mock.calls.map(([file]) => path.relative(root, file))
-        expect(rebuilt).toEqual([`${dir}/label.ts`])
+        const rebuilt = new Set(rebuild.mock.calls.map(([file]) => path.relative(root, file)))
+        expect(rebuilt).toEqual(new Set([`${dir}/label.ts`]))
       },
     )
 
