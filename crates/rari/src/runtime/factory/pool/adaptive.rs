@@ -1,4 +1,5 @@
 use std::{
+    pin::pin,
     sync::{
         Arc, Weak,
         atomic::{AtomicUsize, Ordering},
@@ -14,10 +15,10 @@ use tokio::{
 };
 
 use super::JsRuntimePool;
-use crate::error::RariError;
+use crate::{error::RariError, server::middleware::request_context::RequestContext};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum SlotState {
+pub(super) enum SlotState {
     Active,
     /// Takes no new work, but may still finish what it was given just before.
     Draining {
@@ -49,16 +50,24 @@ pub(super) struct AdaptiveState {
     /// `last_needed[n]` is when `n + 1` workers were last needed at the same time.
     last_needed: Mutex<Vec<Instant>>,
     changed: Arc<Notify>,
+    /// Wakes requests that wait for any worker at all.
+    pub(super) joined: Notify,
 }
 
-/// Counts one request as working, from before it waits for a slot until it is done.
+/// Counts one request as working, from before it waits for a slot until it is done. The parts
+/// of a request count once, however many of them run.
 pub(in crate::runtime::factory) struct WorkGuard {
     working: Arc<AtomicUsize>,
+    parts_of_request: Option<Arc<AtomicUsize>>,
 }
 
 impl Drop for WorkGuard {
     fn drop(&mut self) {
-        self.working.fetch_sub(1, Ordering::AcqRel);
+        let is_last =
+            self.parts_of_request.as_ref().is_none_or(|p| p.fetch_sub(1, Ordering::AcqRel) == 1);
+        if is_last {
+            self.working.fetch_sub(1, Ordering::AcqRel);
+        }
     }
 }
 
@@ -74,6 +83,7 @@ impl AdaptiveState {
             slots: Mutex::new(vec![SlotState::Active; size]),
             last_needed: Mutex::new(vec![Instant::now(); size]),
             changed: Arc::new(Notify::new()),
+            joined: Notify::new(),
         }
     }
 
@@ -92,10 +102,14 @@ impl AdaptiveState {
             .map_or(1, |level| level + 1)
     }
 
-    fn set_state(&self, idx: usize, state: SlotState) {
+    pub(super) fn set_state(&self, idx: usize, state: SlotState) {
         if let Some(slot) = self.slots.lock().get_mut(idx) {
             *slot = state;
         }
+    }
+
+    fn has_spare_slots(&self) -> bool {
+        self.slots.lock().iter().any(|slot| *slot != SlotState::Active)
     }
 
     fn retired_slots(&self) -> Vec<usize> {
@@ -152,10 +166,37 @@ impl JsRuntimePool {
         }
     }
 
-    pub(super) fn begin_work(&self) -> WorkGuard {
-        let working = self.working.fetch_add(1, Ordering::AcqRel) + 1;
-        self.note_demand(working);
-        WorkGuard { working: Arc::clone(&self.working) }
+    pub(super) fn begin_work(&self, request: Option<&RequestContext>) -> WorkGuard {
+        let parts_of_request = request.map(RequestContext::running_parts);
+        let is_first =
+            parts_of_request.as_ref().is_none_or(|p| p.fetch_add(1, Ordering::AcqRel) == 0);
+        if is_first {
+            self.working.fetch_add(1, Ordering::AcqRel);
+        }
+        self.note_demand(self.working.load(Ordering::Acquire));
+        WorkGuard { working: Arc::clone(&self.working), parts_of_request }
+    }
+
+    /// When the last worker broke, waits for the one that replaces it.
+    pub(super) async fn wait_for_a_worker(&self) {
+        let Some(adaptive) = self.adaptive.get() else {
+            return;
+        };
+        if self.healthy_count() > 0 || !adaptive.has_spare_slots() {
+            return;
+        }
+        let joined = async {
+            loop {
+                let mut joined = pin!(adaptive.joined.notified());
+                joined.as_mut().enable();
+                if self.healthy_count() > 0 {
+                    return;
+                }
+                self.note_demand(1);
+                joined.await;
+            }
+        };
+        let _ = time::timeout(Duration::from_millis(self.timeout_ms), joined).await;
     }
 
     pub(super) fn is_draining(&self, idx: usize) -> bool {
@@ -177,7 +218,7 @@ impl JsRuntimePool {
         results.into_iter().collect()
     }
 
-    async fn take_back_draining_workers(&self, adaptive: &AdaptiveState, needed: usize) {
+    pub(super) async fn take_back_draining_workers(&self, adaptive: &AdaptiveState, needed: usize) {
         let Some(journal) = self.journal.get() else {
             return;
         };
@@ -192,15 +233,12 @@ impl JsRuntimePool {
             if self.needs_rebuild(idx) {
                 continue;
             }
-            self.mark_healthy(idx);
-            let missed_a_broadcast = self.broadcasts.load(Ordering::SeqCst) != broadcasts;
-            if missed_a_broadcast {
-                self.stop_picking(idx);
-                if self.is_unused(idx) {
-                    self.release_worker(adaptive, idx);
-                }
-            } else {
+            let seen = self.broadcasts.lock();
+            if *seen == broadcasts {
                 adaptive.set_state(idx, SlotState::Active);
+                self.mark_healthy(idx);
+            } else if self.is_unused(idx) {
+                self.release_worker(adaptive, idx);
             }
         }
     }
@@ -216,6 +254,7 @@ impl JsRuntimePool {
             .catch_up(runtime.as_ref(), Duration::from_millis(self.timeout_ms), || {
                 self.replace_runtime_at(idx, Some(installed));
                 adaptive.set_state(idx, SlotState::Active);
+                self.clear_needs_rebuild(idx);
                 self.mark_healthy(idx);
             })
             .await?;
@@ -230,16 +269,18 @@ impl JsRuntimePool {
             }
         }
 
+        let seen = self.broadcasts.lock();
         let unneeded = self.healthy_count().saturating_sub(adaptive.workers_needed());
         let candidates = self.all_healthy_indices().into_iter().rev();
         for idx in candidates.filter(|&idx| self.is_unused(idx)).take(unneeded) {
-            let broadcasts = self.broadcasts.load(Ordering::SeqCst);
-            adaptive.set_state(idx, SlotState::Draining { since: Instant::now(), broadcasts });
+            let draining = SlotState::Draining { since: Instant::now(), broadcasts: *seen };
+            adaptive.set_state(idx, draining);
             self.stop_picking(idx);
         }
     }
 
-    fn finish_draining(&self, adaptive: &AdaptiveState, idx: usize) {
+    pub(super) fn finish_draining(&self, adaptive: &AdaptiveState, idx: usize) {
+        let _seen = self.broadcasts.lock();
         if self.is_healthy(idx) {
             adaptive.set_state(idx, SlotState::Active);
             return;
@@ -249,6 +290,7 @@ impl JsRuntimePool {
         }
     }
 
+    /// The caller holds the `broadcasts` lock, so no request can enter the slot meanwhile.
     fn release_worker(&self, adaptive: &AdaptiveState, idx: usize) {
         self.replace_runtime_at(idx, None);
         self.stop_picking(idx);

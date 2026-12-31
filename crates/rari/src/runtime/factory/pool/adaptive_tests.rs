@@ -1,8 +1,9 @@
 use std::{
     sync::{
-        Arc,
+        Arc, Barrier,
         atomic::{AtomicUsize, Ordering},
     },
+    thread,
     time::Duration,
 };
 
@@ -10,7 +11,9 @@ use futures::future::{join, join_all};
 use serde_json::Value;
 use tokio::time::{self, Instant};
 
-use super::{AdaptivePoolOptions, HEAL_DISABLED, JsRuntimePool, RoundRobinStrategy};
+use super::{
+    AdaptivePoolOptions, HEAL_DISABLED, JsRuntimePool, RoundRobinStrategy, adaptive::SlotState,
+};
 use crate::{error::RariError, server::middleware::request_context::RequestContext};
 
 const OPTIONS: AdaptivePoolOptions = AdaptivePoolOptions {
@@ -43,6 +46,14 @@ async fn wait_for_workers(pool: &JsRuntimePool, workers: usize) {
     while pool.active_workers() != workers {
         assert!(Instant::now() < deadline, "still {} workers", pool.active_workers());
         time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+async fn wait_until(is_true: impl Fn() -> bool) {
+    let deadline = Instant::now() + LONG_ENOUGH;
+    while !is_true() {
+        assert!(Instant::now() < deadline, "it never happened");
+        time::sleep(Duration::from_millis(1)).await;
     }
 }
 
@@ -101,15 +112,14 @@ async fn keeps_only_as_many_workers_as_were_needed_at_once() {
     set_up(&pool).await;
     pool.adapt_to_demand(OPTIONS);
 
-    let until = Instant::now() + Duration::from_secs(1);
-    while Instant::now() < until {
+    let deadline = Instant::now() + LONG_ENOUGH;
+    while pool.active_workers() != 2 {
+        assert!(Instant::now() < deadline, "still {} workers", pool.active_workers());
         let first = pool.pick_runtime_for_streaming().await.unwrap();
         let second = pool.pick_runtime_for_streaming().await.unwrap();
         time::sleep(Duration::from_millis(10)).await;
         drop((first, second));
     }
-
-    assert_eq!(pool.active_workers(), 2);
 }
 
 #[tokio::test]
@@ -178,16 +188,16 @@ async fn an_isolate_joins_after_the_broadcasts_that_are_running() -> Result<(), 
     wait_until_released(&pool, 1).await;
 
     let joined_early = AtomicUsize::new(0);
-    let slow =
-        "new Promise((resolve) => setTimeout(() => { globalThis.late = 'late'; resolve(1) }, 500))";
+    let slow = "globalThis.late = 'late'; new Promise((resolve) => setTimeout(resolve, 1000, 1))";
     let broadcast = async {
         pool.broadcast_script("slow", slow).await?;
         joined_early.store(pool.active_workers() - 1, Ordering::Release);
         Ok::<_, RariError>(())
     };
     let demand = async {
-        time::sleep(Duration::from_millis(50)).await;
+        wait_until(|| pool.journal.get().unwrap().membership.try_write().is_err()).await;
         pool.note_demand(2);
+        wait_until(|| pool.journal.get().unwrap().membership.try_read().is_err()).await;
     };
     join(broadcast, demand).await.0?;
     wait_for_workers(&pool, 2).await;
@@ -300,13 +310,186 @@ async fn broadcasts_do_not_count_as_demand() {
     set_up(&pool).await;
     pool.adapt_to_demand(OPTIONS);
 
-    let until = Instant::now() + Duration::from_millis(1_200);
-    while Instant::now() < until {
+    let deadline = Instant::now() + LONG_ENOUGH;
+    while pool.active_workers() != 1 {
+        assert!(Instant::now() < deadline, "still {} workers", pool.active_workers());
         pool.broadcast_load_and_evaluate_module("adaptive_page").await.unwrap();
         pool.broadcast_transient_script("invalidate", "1").await.unwrap();
         pool.execute_script("api route".into(), "1".into()).await.unwrap();
         time::sleep(Duration::from_millis(5)).await;
     }
+}
 
-    assert_eq!(pool.active_workers(), 1);
+async fn pool_with_one_worker(size: usize) -> Arc<JsRuntimePool> {
+    let pool = pool_of(size, HEAL_DISABLED);
+    set_up(&pool).await;
+    pool.adapt_to_demand(OPTIONS);
+    wait_for_workers(&pool, 1).await;
+    for idx in 1..size {
+        wait_until_released(&pool, idx).await;
+    }
+    pool
+}
+
+#[tokio::test]
+async fn a_page_and_an_api_request_at_once_need_two_workers() {
+    let pool = pool_with_one_worker(2).await;
+    let (_page, _load) = pool.pick_runtime_for_streaming().await.unwrap();
+
+    let ctx = Arc::new(RequestContext::new("/api".to_string()));
+    let slow = "new Promise((resolve) => setTimeout(resolve, 300, 1))";
+    let api = pool.with_request_context(ctx, move |runtime| async move {
+        runtime.execute_script("api route".into(), slow.into()).await
+    });
+
+    join(async { api.await.unwrap() }, wait_for_workers(&pool, 2)).await;
+}
+
+#[tokio::test]
+async fn the_parts_of_one_request_need_one_worker() {
+    let pool = pool_of(2, HEAL_DISABLED);
+    let ctx = Arc::new(RequestContext::new("/".to_string()));
+    let (_page, _load) = pool.pick_runtime_for_request(&ctx).await.unwrap();
+    let (_again, _again_load) = pool.pick_runtime_for_request(&ctx).await.unwrap();
+    let working = Arc::clone(&pool.working);
+
+    let during = pool
+        .with_request_context(ctx, move |_| async move { Ok(working.load(Ordering::Acquire)) })
+        .await
+        .unwrap();
+
+    assert_eq!(during, 1);
+}
+
+#[tokio::test]
+async fn requests_wait_for_a_new_worker_when_the_only_one_breaks() {
+    let pool = pool_with_one_worker(3).await;
+    let broken = pool.runtime_at(0).unwrap();
+    pool.quarantine_if_runtime_matches(0, &broken);
+
+    let (page, api) =
+        join(pool.pick_runtime_for_streaming(), pool.execute_script("api".into(), "1".into()))
+            .await;
+
+    assert_ne!(page.unwrap().0.idx(), 0);
+    api.unwrap();
+}
+
+#[tokio::test]
+async fn a_rebuilt_worker_runs_repeated_scripts_in_the_same_order() {
+    let pool = pool_of(2, 1);
+    for value in [1, 2, 1] {
+        pool.broadcast_script("value", &format!("globalThis.setup = {value}")).await.unwrap();
+    }
+    let broken = pool.runtime_at(1).unwrap();
+    pool.quarantine_if_runtime_matches(1, &broken);
+    time::sleep(Duration::from_millis(5)).await;
+
+    pool.probe_and_heal().await;
+
+    assert_eq!(state_of(&pool, 1).await, state_of(&pool, 0).await);
+}
+
+#[tokio::test]
+async fn api_requests_do_not_grow_the_setup() {
+    let pool = pool_of(1, HEAL_DISABLED);
+    let handler = "file:///rari_component/adaptive_page.js";
+    let mut steps = Vec::new();
+    for _ in 0..3 {
+        pool.broadcast_add_module_to_loader(handler, "export default 1").await.unwrap();
+        pool.broadcast_load_and_evaluate_module("adaptive_page").await.unwrap();
+        steps.push(pool.journal.get().unwrap().len());
+    }
+    assert_eq!(steps, [2, 2, 2]);
+}
+
+#[tokio::test]
+async fn setup_steps_each_get_the_full_timeout() {
+    let strategy = Arc::new(RoundRobinStrategy);
+    let pool = JsRuntimePool::with_strategy_and_limits(2, None, strategy, 600, 1).unwrap();
+    pool.record_setup();
+    for name in ["first", "second", "third"] {
+        let slow = "new Promise((resolve) => setTimeout(resolve, 300, 1))";
+        pool.broadcast_script(name, slow).await.unwrap();
+    }
+    let broken = pool.runtime_at(1).unwrap();
+    pool.quarantine_if_runtime_matches(1, &broken);
+    time::sleep(Duration::from_millis(5)).await;
+
+    pool.probe_and_heal().await;
+
+    assert!(pool.is_healthy(1));
+}
+
+#[tokio::test]
+async fn setup_that_failed_on_one_worker_is_restored_on_it() {
+    let pool = pool_of(2, 1);
+    let unlucky = pool.runtime_at(1).unwrap();
+    unlucky.execute_script("break".into(), "globalThis.broken = true; 1".into()).await.unwrap();
+    let register = "if (globalThis.broken) throw new Error('no'); globalThis.page = 'page'";
+    pool.broadcast_script("register", register).await.unwrap_err();
+    assert!(!pool.is_healthy(1));
+    time::sleep(Duration::from_millis(5)).await;
+
+    pool.probe_and_heal().await;
+
+    assert!(pool.is_healthy(1));
+    assert_eq!(state_of(&pool, 1).await, "undefined page undefined");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stale_worker_is_never_offered_to_requests() {
+    let pool = pool_with_a_draining_worker().await;
+    let (_held, _load) = {
+        let ctx = RequestContext::new("/".to_string());
+        ctx.claim_runtime_slot(1);
+        pool.pick_runtime_for_request(&ctx).await.unwrap()
+    };
+    pool.broadcast_transient_script("invalidate", "1").await.unwrap();
+
+    let done = Arc::new(AtomicUsize::new(0));
+    let watcher = {
+        let (pool, done) = (Arc::clone(&pool), Arc::clone(&done));
+        thread::spawn(move || {
+            let mut offered = 0;
+            while done.load(Ordering::Acquire) == 0 {
+                offered += usize::from(pool.is_healthy(1));
+            }
+            offered
+        })
+    };
+    let adaptive = pool.adaptive.get().unwrap();
+    for _ in 0..20_000 {
+        pool.take_back_draining_workers(adaptive, 2).await;
+    }
+    done.store(1, Ordering::Release);
+
+    assert_eq!(watcher.join().unwrap(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_worker_is_not_retired_under_a_returning_request() {
+    let pool = pool_with_a_draining_worker().await;
+    let isolate = pool.runtime_at(1).unwrap();
+    let adaptive = pool.adaptive.get().unwrap();
+    let ctx = Arc::new(RequestContext::new("/".to_string()));
+    ctx.claim_runtime_slot(1);
+
+    for round in 0..5_000 {
+        let start = Arc::new(Barrier::new(2));
+        let request = {
+            let (pool, ctx, start) = (Arc::clone(&pool), Arc::clone(&ctx), Arc::clone(&start));
+            thread::spawn(move || {
+                start.wait();
+                pool.pick_claimed_slot(&ctx)
+            })
+        };
+        start.wait();
+        pool.finish_draining(adaptive, 1);
+        let picked = request.join().unwrap();
+        assert!(picked.is_none() || pool.runtime_at(1).is_some(), "retired in round {round}");
+        drop(picked);
+        pool.replace_runtime_at(1, Some(Arc::clone(&isolate)));
+        adaptive.set_state(1, SlotState::Draining { since: Instant::now(), broadcasts: 0 });
+    }
 }

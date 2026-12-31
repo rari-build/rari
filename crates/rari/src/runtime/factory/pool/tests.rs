@@ -210,7 +210,7 @@ fn pool_from_runtimes(
         post_rebuild_hook: parking_lot::RwLock::new(None),
         journal: OnceLock::new(),
         adaptive: OnceLock::new(),
-        broadcasts: AtomicUsize::new(0),
+        broadcasts: parking_lot::Mutex::new(0),
         working: Arc::new(AtomicUsize::new(0)),
     })
 }
@@ -372,7 +372,7 @@ async fn probe_and_heal_rebuilds_and_re_admits_when_probe_fails() -> Result<(), 
         post_rebuild_hook: parking_lot::RwLock::new(None),
         journal: OnceLock::new(),
         adaptive: OnceLock::new(),
-        broadcasts: AtomicUsize::new(0),
+        broadcasts: parking_lot::Mutex::new(0),
         working: Arc::new(AtomicUsize::new(0)),
     });
 
@@ -414,7 +414,7 @@ async fn probe_and_heal_keeps_unhealthy_when_rebuild_still_fails() -> Result<(),
         post_rebuild_hook: parking_lot::RwLock::new(None),
         journal: OnceLock::new(),
         adaptive: OnceLock::new(),
-        broadcasts: AtomicUsize::new(0),
+        broadcasts: parking_lot::Mutex::new(0),
         working: Arc::new(AtomicUsize::new(0)),
     });
 
@@ -1324,7 +1324,7 @@ async fn with_request_context_returns_cleanup_error_and_quarantines() {
         post_rebuild_hook: parking_lot::RwLock::new(None),
         journal: OnceLock::new(),
         adaptive: OnceLock::new(),
-        broadcasts: AtomicUsize::new(0),
+        broadcasts: parking_lot::Mutex::new(0),
         working: Arc::new(AtomicUsize::new(0)),
     });
 

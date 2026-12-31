@@ -44,10 +44,11 @@ impl JsRuntimePool {
                 let script_code = script_code.clone();
                 let pool = self;
                 slot_futs.push(async move {
-                    let _lease = match pool.acquire_slot_lease_for_execute(idx, &runtime).await {
-                        Ok(guard) => guard,
-                        Err(e) => return Err(format!("runtime[{idx}]: {e}")),
-                    };
+                    let _lease =
+                        match pool.acquire_slot_lease_for_execute(idx, &runtime, None).await {
+                            Ok(guard) => guard,
+                            Err(e) => return Err(format!("runtime[{idx}]: {e}")),
+                        };
                     match time::timeout(
                         Duration::from_millis(timeout_ms),
                         runtime.execute_script(script_name, script_code),
@@ -132,7 +133,8 @@ impl JsRuntimePool {
             let Some(runtime) = self.runtime_at(idx) else {
                 continue;
             };
-            let Ok(lease) = self.acquire_owned_slot_lease_for_execute(idx, &runtime).await else {
+            let Ok(lease) = self.acquire_owned_slot_lease_for_execute(idx, &runtime, None).await
+            else {
                 continue;
             };
             let tx = tx.clone();

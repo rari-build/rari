@@ -65,11 +65,9 @@ async function createHighlighter(): Promise<HighlighterCore> {
 }
 
 export async function getHighlighter(): Promise<HighlighterCore> {
-  highlighter ??= createHighlighter()
-  try {
-    return await highlighter
-  } catch (error) {
+  highlighter ??= createHighlighter().catch((error: unknown) => {
     highlighter = null
     throw error
-  }
+  })
+  return highlighter
 }
