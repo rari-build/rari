@@ -102,6 +102,7 @@ import {
   isReservedRoutePrefix,
   isWildcardDocumentRequest,
 } from './server/document-request'
+import { createLayoutCssPlugin } from './server/layout-css-plugin'
 import { RariDevServer, setRariDevServer } from './server/rari-dev-server'
 import { clearViteEmitBuilder, getOrCreateViteEmitBuilder } from './server/rsc-vite-build'
 import { emitTransformed } from './sourcemap'
@@ -2648,6 +2649,7 @@ ${clientTransformedCode}`
 
   plugins.push(
     mainPlugin,
+    createLayoutCssPlugin(resolvedAlias),
     createStaticImagePlugin(),
     createMovedFontImportGuard(),
     ...(fontPlugin ? [fontPlugin] : []),
