@@ -1,0 +1,102 @@
+import type { Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
+
+async function expectAnswerReached(page: Page) {
+  const answer = page.locator('#answer')
+  await expect(page).toHaveURL(/\/in-page-links#answer$/)
+  await expect(page.locator('details')).toHaveAttribute('open')
+  await expect(answer).toBeInViewport()
+  await expect(answer).toBeFocused()
+  await expect(answer).toHaveCSS('outline-color', 'rgb(0, 128, 0)')
+}
+
+async function scrollPosition(page: Page): Promise<number> {
+  return page.evaluate(() => Math.round(window.scrollY))
+}
+
+test.describe('Links to a section', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/in-page-links')
+    await page.waitForLoadState('networkidle')
+  })
+
+  for (const name of ['Same page', 'Full path']) {
+    test(`reach text inside a closed accordion: ${name}`, async ({ page }) => {
+      await page.getByRole('link', { name, exact: true }).click()
+      await expectAnswerReached(page)
+    })
+  }
+
+  test('reach a section on another page', async ({ page }) => {
+    await page.getByRole('link', { name: 'Elsewhere', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Elsewhere' })).toBeVisible()
+    await page.getByRole('link', { name: 'To the answer' }).click()
+    await expectAnswerReached(page)
+  })
+
+  test('reach an id with encoded characters', async ({ page }) => {
+    await page.getByRole('link', { name: 'Encoded' }).click()
+    await expect(page.getByRole('heading', { name: 'Café' })).toBeFocused()
+    await expect(page.getByRole('heading', { name: 'Café' })).toBeInViewport()
+  })
+
+  for (const fragment of ['#', '#top']) {
+    test(`go to the top of the page: ${fragment}`, async ({ page }) => {
+      const link = page.getByRole('link', { name: 'Back to top' })
+      await link.evaluate((element, href) => {
+        element.setAttribute('href', href)
+      }, fragment)
+      await link.focus()
+      expect(await scrollPosition(page)).toBeGreaterThan(0)
+      await link.press('Enter')
+      await expect.poll(async () => scrollPosition(page)).toBe(0)
+    })
+  }
+
+  test('add one history entry each, and keep the page', async ({ page }) => {
+    const entries = await page.evaluate(() => {
+      Object.assign(window, { samePage: true })
+      return window.history.length
+    })
+    await page.getByRole('link', { name: 'Same page' }).click()
+    await expect(page).toHaveURL(/#answer$/)
+    expect(await page.evaluate(() => window.history.length)).toBe(entries + 1)
+
+    await page.goBack()
+    await expect(page).toHaveURL(/\/in-page-links$/)
+    await expect.poll(async () => scrollPosition(page)).toBe(0)
+    expect(await page.evaluate(() => 'samePage' in window)).toBe(true)
+  })
+
+  test('do not fetch the page again, even with a trailing slash', async ({ page }) => {
+    await page.goto('/in-page-links/')
+    await page.waitForLoadState('networkidle')
+    const requests: string[] = []
+    page.on('request', request => {
+      if (request.headers().accept === 'text/x-component') requests.push(request.url())
+    })
+
+    await page.getByRole('link', { name: 'Same page' }).click()
+    await expect(page.locator('#answer')).toBeFocused()
+    await page.goBack()
+    await expect(page).not.toHaveURL(/#/)
+    await page.waitForTimeout(300)
+    expect(requests).toEqual([])
+  })
+
+  test('restore the reading position when coming back to a section', async ({ page }) => {
+    await page.getByRole('link', { name: 'Same page' }).click()
+    await expect(page).toHaveURL(/#answer$/)
+    await page.waitForTimeout(700)
+    await page.evaluate(() => {
+      window.scrollTo(0, 1200)
+      document.querySelector<HTMLAnchorElement>('a[href$="/elsewhere"]')?.click()
+    })
+    await expect(page.getByRole('heading', { name: 'Elsewhere' })).toBeVisible()
+
+    await page.goBack()
+    await expect(page).toHaveURL(/#answer$/)
+    await page.waitForTimeout(700)
+    expect(await scrollPosition(page)).toBe(1200)
+  })
+})
