@@ -9,10 +9,17 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 
 const slow = Promise.withResolvers<string>()
+const replaced = Promise.withResolvers<string>()
 const lateRoot = Promise.withResolvers<undefined>()
 
-function SlowText() {
-  return use(slow.promise)
+function SlowText({ text }: Readonly<{ text: Promise<string> }>) {
+  return use(text)
+}
+
+function content(text: string) {
+  if (text === 'slow') return <SlowText text={slow.promise} />
+  if (text === 'replaced') return <SlowText text={replaced.promise} />
+  return text
 }
 
 function page(text: string) {
@@ -20,7 +27,7 @@ function page(text: string) {
     <html lang="en">
       <head />
       <body>
-        <p>{text === 'slow' ? <SlowText /> : text}</p>
+        <p>{content(text)}</p>
       </body>
     </html>
   )
@@ -88,6 +95,40 @@ describe('restoring the page', () => {
     expect(flightRouteCache.hasRoute('/late', '')).toBe(false)
     expect(flightRouteCache.getShell()).toBe(shell)
     expect(document.body.textContent).toBe('reading')
+  })
+
+  it('goes back past a page that another one replaced before it appeared', async () => {
+    const shell = flightRouteCache.getShell()
+    await act(async () => {
+      emitRariEvent(RARI_EVENTS.navigationStart, { navigationId: 1, targetPath: '/replaced' })
+      emitRariEvent(RARI_EVENTS.navigate, {
+        from: '/reading',
+        to: '/replaced',
+        navigationId: 1,
+        options: {},
+        rscResponse: new Response('replaced'),
+        pendingHistory: { url: '/replaced', state: {} },
+      })
+      await vi.waitFor(() => {
+        expect(window.location.pathname).toBe('/replaced')
+      })
+    })
+    await act(async () => {
+      emitRariEvent(RARI_EVENTS.navigationStart, { navigationId: 2, targetPath: '/next' })
+      replaced.resolve('replaced page')
+      await replaced.promise
+    })
+    expect(document.body.textContent).toBe('replaced page')
+
+    await act(async () => {
+      window.history.replaceState(null, '', '/reading')
+      emitRariEvent(RARI_EVENTS.navigationStart, { navigationId: 3, targetPath: '/reading' })
+      emitRariEvent(RARI_EVENTS.restoreRoute)
+      await Promise.resolve()
+    })
+
+    expect(document.body.textContent).toBe('reading')
+    expect(flightRouteCache.getShell()).toBe(shell)
   })
 
   it('never shows an abandoned page that React was still rendering', async () => {
