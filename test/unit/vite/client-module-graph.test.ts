@@ -252,6 +252,19 @@ describe('files a client component reaches through other files', () => {
     expect(await transform(logo, 'client')).not.toContain('function Logo')
   })
 
+  it('stay in the browser after their client importer is edited', async () => {
+    const header = write('src/app/header.tsx', HEADER)
+    const logo = write('src/app/logo.tsx', LOGO)
+    const letters = write('src/app/letters.ts', LETTERS)
+    const { edit, transform } = loadPlugin()
+    for (const file of [header, logo, letters]) await transform(file, 'client')
+
+    await edit(header, `${HEADER}export const edited = true\n`)
+
+    expect(await transform(logo, 'client')).toContain('function Logo')
+    expect(await transform(letters, 'client')).toContain('r-letter')
+  })
+
   it('leave the browser when their importer becomes a server action file', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const header = write('src/app/header.tsx', HEADER)
