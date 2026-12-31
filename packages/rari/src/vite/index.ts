@@ -1264,7 +1264,8 @@ export function rari(
 
   const componentTypeCache = new Map<string, 'client' | 'server' | 'unknown'>()
   const clientComponents = new Set<string>()
-  const importedByClientFiles = new Set<string>()
+  const clientImports = new Map<string, ReadonlySet<string>>()
+  const clientImporters = new Map<string, Set<string>>()
   const moduleAnalysisCache = new ModuleAnalysisCache()
   let devServerComponentBuilder: ServerComponentBuilder | null = null
   let rariDevServer: RariDevServer | null = null
@@ -1778,14 +1779,57 @@ if (import.meta.hot) {
     return resolvedImports
   }
 
-  function trackClientImports(id: string, moduleAnalysis: ModuleAnalysis): string[] {
-    const imports = resolveClientImports(id, moduleAnalysis)
-    for (const file of imports) importedByClientFiles.add(resolveModuleCachePath(file))
-    return imports
+  function isClientEntry(filePath: string): boolean {
+    try {
+      return moduleAnalysisCache.get(filePath).topLevelUseClient
+    } catch {
+      return false
+    }
   }
 
   function isImportedByClientFile(filePath: string): boolean {
-    return importedByClientFiles.has(resolveModuleCachePath(filePath))
+    const visited = new Set([resolveModuleCachePath(filePath)])
+    for (const file of visited) {
+      for (const importer of clientImporters.get(file) ?? []) {
+        if (isClientEntry(importer)) return true
+        visited.add(importer)
+      }
+    }
+    return false
+  }
+
+  function belongsInBrowser(filePath: string): boolean {
+    return isClientEntry(filePath) || isImportedByClientFile(filePath)
+  }
+
+  function setClientImports(id: string, imports: readonly string[]): void {
+    const importer = resolveModuleCachePath(id)
+    const previous = clientImports.get(importer) ?? new Set<string>()
+    const current = new Set(imports.map(resolveModuleCachePath))
+
+    if (current.size > 0) clientImports.set(importer, current)
+    else clientImports.delete(importer)
+
+    for (const file of current) {
+      const importers = clientImporters.get(file) ?? new Set<string>()
+      clientImporters.set(file, importers.add(importer))
+    }
+    for (const file of previous.difference(current)) {
+      const importers = clientImporters.get(file)
+      importers?.delete(importer)
+      if (importers?.size === 0) clientImporters.delete(file)
+    }
+    for (const file of previous) {
+      if (belongsInBrowser(file)) continue
+      deleteComponentType(file)
+      removeTrackedClientComponent(file)
+    }
+  }
+
+  function trackClientImports(id: string, moduleAnalysis: ModuleAnalysis): string[] {
+    const imports = resolveClientImports(id, moduleAnalysis)
+    setClientImports(id, imports)
+    return imports
   }
 
   function shouldRewriteImportAsClientRef(
@@ -1945,6 +1989,7 @@ ${clientTransformedCode}`
     if (moduleAnalysis.topLevelUseServer) {
       setComponentType(id, 'server')
       if (environmentName === 'rsc') return transformServerModule(code, id, moduleAnalysis)
+      setClientImports(id, [])
       return transformClientModule(code, id, moduleAnalysis)
     }
 
@@ -1968,6 +2013,8 @@ ${clientTransformedCode}`
       trackClientImports(id, moduleAnalysis)
       return transformClientModuleForClient(code, id, moduleAnalysis)
     }
+
+    if (environmentName !== 'rsc' && environmentName !== 'ssr') setClientImports(id, [])
 
     if (isServerComponent(id)) {
       setComponentType(id, 'server')
@@ -2670,6 +2717,7 @@ ${clientTransformedCode}`
       deleteComponentType(file)
       removeTrackedClientComponent(file)
       moduleAnalysisCache.invalidate(file)
+      if (type === 'delete' || !belongsInBrowser(file)) setClientImports(file, [])
 
       if (isAppRouterSpecialRouteFile(file)) {
         if (type === 'delete') {

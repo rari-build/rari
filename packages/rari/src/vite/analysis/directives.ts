@@ -579,7 +579,7 @@ function tryConsumeDirectiveString(
 function isExportKeywordBoundary(source: string, afterExport: number, len: number): boolean {
   if (afterExport >= len) return false
   const afterCh = source.charCodeAt(afterExport)
-  if (isWhitespaceCode(afterCh) || afterCh === CH_OPEN_BRACE) return true
+  if (isWhitespaceCode(afterCh) || afterCh === CH_OPEN_BRACE || afterCh === CH_STAR) return true
   return (
     afterCh === CH_SLASH &&
     (source.charCodeAt(afterExport + 1) === CH_SLASH ||

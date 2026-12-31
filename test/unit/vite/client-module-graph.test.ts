@@ -144,6 +144,18 @@ describe('files a client component reaches through other files', () => {
     expect(code).toContain('r-letter')
   })
 
+  it('stay in the browser bundle through a re-export without spaces', async () => {
+    const code = await buildClient({
+      'page.tsx': PAGE,
+      'header.tsx': HEADER.replace('./logo', './index'),
+      'index.ts': "export*from'./logo'\n",
+      'logo.tsx': LOGO,
+      'letters.ts': LETTERS,
+    })
+
+    expect(code).toContain('r-letter')
+  })
+
   it('can import each other in a circle', async () => {
     const code = await buildClient({
       'page.tsx': PAGE,
@@ -198,6 +210,75 @@ describe('files a client component reaches through other files', () => {
     expect(await transform(letters, 'client')).toContain("['edited']")
     await edit(logo, `${LOGO}export const edited = true\n`)
     expect(await transform(logo, 'client')).toContain('edited = true')
+  })
+
+  it('leave the browser once nothing on the client imports them', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const header = write('src/app/header.tsx', HEADER)
+    const logo = write('src/app/logo.tsx', LOGO)
+    const letters = write('src/app/letters.ts', LETTERS)
+    const { edit, transform } = loadPlugin()
+    for (const file of [header, logo, letters]) await transform(file, 'client')
+
+    await edit(header, "'use client'\nexport function Header() { return 'header' }\n")
+    await transform(header, 'client')
+
+    expect(await transform(logo, 'client')).not.toContain('function Logo')
+    expect(await transform(letters, 'client')).not.toContain('r-letter')
+  })
+
+  it('leave the browser once their importer is no longer a client component', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const header = write('src/app/header.tsx', HEADER)
+    const logo = write('src/app/logo.tsx', LOGO)
+    const { edit, transform } = loadPlugin()
+    for (const file of [header, logo]) await transform(file, 'client')
+
+    await edit(header, HEADER.replace("'use client'\n", ''))
+    await transform(header, 'client')
+
+    expect(await transform(logo, 'client')).not.toContain('function Logo')
+  })
+
+  it('leave the browser when their importer becomes a server file', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const header = write('src/app/header.tsx', HEADER)
+    const logo = write('src/app/logo.tsx', LOGO)
+    const { edit, transform } = loadPlugin()
+    for (const file of [header, logo]) await transform(file, 'client')
+
+    await edit(header, HEADER.replace("'use client'\n", ''))
+
+    expect(await transform(logo, 'client')).not.toContain('function Logo')
+  })
+
+  it('leave the browser when their importer becomes a server action file', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const header = write('src/app/header.tsx', HEADER)
+    const logo = write('src/app/logo.tsx', LOGO)
+    const letters = write('src/app/letters.ts', LETTERS)
+    const { edit, transform } = loadPlugin()
+    for (const file of [header, logo, letters]) await transform(file, 'client')
+
+    await edit(logo, `'use server'\n${LOGO.replace('function', 'async function')}`)
+    await transform(logo, 'client')
+
+    expect(await transform(letters, 'client')).not.toContain('r-letter')
+  })
+
+  it('stay in the browser while another client component still imports them', async () => {
+    const header = write('src/app/header.tsx', HEADER)
+    const footer = write('src/app/footer.tsx', HEADER.replace('Header', 'Footer'))
+    const logo = write('src/app/logo.tsx', LOGO)
+    const letters = write('src/app/letters.ts', LETTERS)
+    const { edit, transform } = loadPlugin()
+    for (const file of [header, footer, logo, letters]) await transform(file, 'client')
+
+    await edit(header, "'use client'\nexport function Header() { return 'header' }\n")
+    await transform(header, 'client')
+
+    expect(await transform(logo, 'client')).toContain('function Logo')
+    expect(await transform(letters, 'client')).toContain('r-letter')
   })
 
   it('leave out server files no client component imports', async () => {
