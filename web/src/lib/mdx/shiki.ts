@@ -1,11 +1,10 @@
 // oxlint-disable typescript/no-unsafe-argument
-
 import type { HighlighterCore } from '@shikijs/core'
 import type { ThemeRegistration } from '@shikijs/types'
 import { createHighlighterCore } from '@shikijs/core'
 import { createOnigurumaEngine } from '@shikijs/engine-oniguruma'
 
-let highlighter: HighlighterCore | null = null
+let highlighter: Promise<HighlighterCore> | null = null
 
 function isThemeRegistration(value: unknown): value is ThemeRegistration {
   return (
@@ -38,8 +37,8 @@ export const SHIKI_THEMES = {
   dark: 'github-dark',
 } as const
 
-export async function getHighlighter(): Promise<HighlighterCore> {
-  highlighter ??= await createHighlighterCore({
+async function createHighlighter(): Promise<HighlighterCore> {
+  return createHighlighterCore({
     themes: [
       import('@shikijs/themes/github-dark').then(t =>
         replaceThemeColors(t.default, {
@@ -63,6 +62,14 @@ export async function getHighlighter(): Promise<HighlighterCore> {
     ],
     engine: createOnigurumaEngine(import('@shikijs/engine-oniguruma/wasm-inlined')),
   })
+}
 
-  return highlighter
+export async function getHighlighter(): Promise<HighlighterCore> {
+  highlighter ??= createHighlighter()
+  try {
+    return await highlighter
+  } catch (error) {
+    highlighter = null
+    throw error
+  }
 }

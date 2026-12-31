@@ -55,9 +55,13 @@ The server also reads a `.env` file from the directory it starts in. Variables a
 
 ## Rendering Workers
 
-rari renders pages in a pool of JavaScript workers, each on its own CPU core. In production the pool has one worker per CPU core available to the server, up to 8; in a container with a CPU limit, the limit counts. In development there is one worker, so a code change reloads quickly.
+rari renders pages in a pool of JavaScript workers, each on its own CPU core. In production the pool starts with one worker per CPU core available to the server, up to 8; in a container with a CPU limit, the limit counts. In development there is one worker, so a code change reloads quickly.
 
-More workers serve more requests at once, and each one uses memory: about 85 MB under load for a page rendering a 1,000-row table, more for larger apps. On a small instance, or to leave cores for other processes, set the pool size yourself:
+The pool then follows your traffic. It keeps as many workers as were needed at the same time in the last two minutes, and at least one. When requests start to wait for a worker, the missing ones start in the background, all at once. A worker with a timer or an open connection is kept.
+
+More workers serve more requests at once, and each one uses memory: about 85 MB under load for a page rendering a 1,000-row table, more for larger apps. After 10 quiet seconds, a worker frees the memory it no longer uses.
+
+To keep a fixed number of workers running all the time, or to leave cores for other processes, set the pool size yourself:
 
 ```ts title="vite.config.ts"
 rari({
