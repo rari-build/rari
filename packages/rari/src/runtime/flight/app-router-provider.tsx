@@ -233,8 +233,7 @@ function shouldScrollToTopForNavigation(detail: NavigationDetail): boolean {
 async function mergeNavigatedFlightPayload(
   parsedPayload: FlightPayload,
   previousElement: FlightContent | undefined,
-  navigationId: number,
-  currentNavigationId: number,
+  beginMerge: () => boolean,
   fromPathname: string,
   toPathname: string,
   search: string,
@@ -247,7 +246,7 @@ async function mergeNavigatedFlightPayload(
   | { readonly kind: 'superseded' }
 > {
   const resolvedElement = await resolveFlightContent(parsedPayload.element)
-  if (currentNavigationId !== navigationId) return { kind: 'superseded' }
+  if (!beginMerge()) return { kind: 'superseded' }
   if (!isMergeableFlightRoot(resolvedElement)) {
     return {
       kind: 'error',
@@ -738,12 +737,15 @@ export function AppRouterProvider({
       revalidationMark: number,
     ): Promise<FlightPayload | null> => {
       try {
-        cacheBeforeNavigationRef.current ??= flightRouteCache.snapshot()
+        const beginMerge = () => {
+          if (currentNavigationIdRef.current !== detail.navigationId) return false
+          cacheBeforeNavigationRef.current ??= flightRouteCache.snapshot()
+          return true
+        }
         const merged = await mergeNavigatedFlightPayload(
           parsedPayload,
           flightPayloadRef.current?.element,
-          detail.navigationId,
-          currentNavigationIdRef.current,
+          beginMerge,
           detail.from,
           detail.to,
           searchFromNavigationDetail(detail),

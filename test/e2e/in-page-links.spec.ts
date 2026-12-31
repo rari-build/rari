@@ -159,23 +159,31 @@ test.describe('Links to a section', () => {
   test('going back between sections keeps the layout of the page', async ({ page }) => {
     await page.goto('/server-layout')
     await page.waitForLoadState('networkidle')
-    const before = await page.locator('body').textContent()
-    await page.evaluate(() => {
+    const main = page.locator('main')
+    const before = (await main.textContent()) ?? ''
+    expect(before).toContain('Server layout')
+
+    await page.evaluate(async () => {
       const link = document.createElement('a')
       document.body.append(link)
-      for (const href of ['#section', '/in-page-links/slow']) {
-        link.setAttribute('href', href)
+      link.setAttribute('href', '#section')
+      link.click()
+      await new Promise<void>(resolve => {
+        const pushState = window.history.pushState.bind(window.history)
+        window.history.pushState = (...entry) => {
+          pushState(...entry)
+          window.history.back()
+          resolve()
+        }
+        link.setAttribute('href', '/suspense-streaming')
         link.click()
-      }
+      })
       link.remove()
     })
-    await page.waitForURL('**/in-page-links/slow', { waitUntil: 'commit' })
-    await page.evaluate(() => {
-      window.history.back()
-    })
     await expect(page).toHaveURL(/\/server-layout#section$/)
-    await page.waitForTimeout(2000)
-    expect(await page.locator('body').textContent()).toBe(before)
+    await expect(main).toHaveText(before)
+    await page.waitForTimeout(3500)
+    await expect(main).toHaveText(before)
   })
 
   test('following a section link keeps a page that is still loading', async ({ page }) => {

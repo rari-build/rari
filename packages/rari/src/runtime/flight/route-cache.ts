@@ -64,6 +64,7 @@ export interface FlightRouteCacheSnapshot {
   readonly shell: ReactElement | null
   readonly root: CacheNode
   readonly pendingRevalidations: readonly PendingRevalidation[]
+  readonly revalidationMark: number
 }
 
 function ensureChildSlot(parent: CacheNode, segment: string): CacheNode {
@@ -372,15 +373,18 @@ class FlightRouteCache {
       shell: this.shell,
       root: copyCacheNode(this.root),
       pendingRevalidations: [...this.pendingRevalidations],
+      revalidationMark: this.revalidationMark,
     }
   }
 
-  restore({ shell, root, pendingRevalidations }: FlightRouteCacheSnapshot): void {
+  restore({ shell, root, pendingRevalidations, revalidationMark }: FlightRouteCacheSnapshot): void {
+    const changedSinceSnapshot = this.revalidationMark > revalidationMark
     this.shell = shell
     this.root = root
     this.pendingRevalidations = [
       ...new Set([...pendingRevalidations, ...this.pendingRevalidations]),
     ]
+    if (changedSinceSnapshot) this.markRevalidated({ kind: 'all' })
     this.notify()
   }
 
