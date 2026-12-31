@@ -15,6 +15,15 @@ function hasName(node: unknown, name: string): boolean {
   return isRecord(node) && node.type === 'Identifier' && node.name === name
 }
 
+function readKey(node: Readonly<Record<string, unknown>>, key: unknown): unknown {
+  if (!isRecord(key)) return undefined
+  return node.computed === true || key.type === 'Literal' ? key.value : key.name
+}
+
+function isRequestDataKey(key: unknown): boolean {
+  return typeof key === 'string' && REQUEST_DATA_PROPERTIES.has(key)
+}
+
 function readsRequestDataAt(node: Readonly<Record<string, unknown>>): boolean {
   switch (node.type) {
     case 'AwaitExpression':
@@ -22,14 +31,17 @@ function readsRequestDataAt(node: Readonly<Record<string, unknown>>): boolean {
     case 'CallExpression':
       return hasName(node.callee, 'fetch') || hasName(node.callee, 'waitUntil')
     case 'MemberExpression': {
-      const { object, property, computed } = node
-      if (computed === true || !isRecord(property) || typeof property.name !== 'string')
-        return false
-      return (
-        REQUEST_DATA_PROPERTIES.has(property.name) ||
-        (property.name === 'json' && hasName(object, 'RariResponse'))
-      )
+      const key = readKey(node, node.property)
+      return isRequestDataKey(key) || (key === 'json' && hasName(node.object, 'RariResponse'))
     }
+    case 'ObjectPattern':
+      return (
+        Array.isArray(node.properties) &&
+        node.properties.some(
+          (property: unknown) =>
+            isRecord(property) && isRequestDataKey(readKey(property, property.key)),
+        )
+      )
     default:
       return false
   }

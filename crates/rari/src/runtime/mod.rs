@@ -798,6 +798,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn url_pattern_can_be_replaced_by_a_polyfill() {
+        let runtime = JsExecutionRuntime::with_pool_size(None, 1);
+        let replaced = runtime
+            .execute_script(
+                "replace_url_pattern".into(),
+                r"(() => {
+                    'use strict';
+                    class Polyfill {}
+                    globalThis.URLPattern = Polyfill;
+                    return { replaced: URLPattern === Polyfill };
+                })()"
+                    .into(),
+            )
+            .await
+            .expect("assignment should not throw");
+
+        assert_eq!(replaced["replaced"], true);
+    }
+
+    #[tokio::test]
     async fn installs_navigator_but_not_browser_only_globals() {
         let runtime = JsExecutionRuntime::with_pool_size(None, 1);
         let globals = runtime

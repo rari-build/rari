@@ -66,7 +66,9 @@ function compileProxyPattern(pattern: string): CompiledProxyPattern {
 
 function execProxyPattern(pathname: string, pattern: string): URLPatternResult | null {
   const normalizedPath = encodePathnameReserved(normalizePath(pathname, PROXY_NORMALIZE_OPTIONS))
-  return compileProxyPattern(pattern).urlPattern.exec({ pathname: normalizedPath })
+  const { urlPattern } = compileProxyPattern(pattern)
+  const result = urlPattern.exec({ pathname: normalizedPath })
+  return result ?? (normalizedPath === '/' ? urlPattern.exec({ pathname: '' }) : null)
 }
 
 /* v8 ignore start - requires complex RariRequest mocking */

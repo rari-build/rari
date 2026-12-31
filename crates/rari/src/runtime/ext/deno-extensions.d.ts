@@ -72,6 +72,10 @@ declare module 'ext:init_utilities/utilities.ts' {
     select: (mod: T) => V,
     load: () => T,
   ): PropertyDescriptor
+  export function propReplaceableLazyLoaded<T, V>(
+    select: (mod: T) => V,
+    load: () => T,
+  ): PropertyDescriptor
   export function propWritableLazyLoaded<T, V>(
     select: (mod: T) => V,
     load: () => T,

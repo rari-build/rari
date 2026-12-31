@@ -111,6 +111,19 @@ export function propNonEnumerableLazyLoaded<T, V>(
   return nonEnumerableGetter((): V => select(load()))
 }
 
+export function propReplaceableLazyLoaded<T, V>(
+  select: (mod: T) => V,
+  load: () => T,
+): PropertyDescriptor {
+  let read = (): unknown => select(load())
+  return {
+    ...nonEnumerableGetter(() => read()),
+    set(value: unknown) {
+      read = () => value
+    },
+  }
+}
+
 export function propWritableLazyLoaded<T, V>(
   select: (mod: T) => V,
   load: () => T,
