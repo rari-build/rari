@@ -75,6 +75,14 @@ describe('rari dev server', () => {
     expect(await run(second, script)).toBeNull()
   })
 
+  it('holds a pipe open that closes with this process', async () => {
+    const script = `if (process.env.RARI_EXIT_WITH_PARENT !== '1') process.exit(1)
+      process.stdin.on('end', () => process.exit(1)).resume()
+      setTimeout(() => { ${LISTEN_AND_REPORT} }, 200)`
+
+    expect(await run(createDevServer(), script)).not.toBeNull()
+  })
+
   it('has no address until the process reports one', async () => {
     const server = createDevServer()
     const started = run(server, 'setInterval(() => {}, 1000)')

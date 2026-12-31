@@ -12,6 +12,7 @@ import {
   readPackageManagerFieldFromRecord,
   readViteBinFromPackageRecord,
 } from '@/shared/utils/type-guards'
+import { DEV_CLI_PID_ENV } from '@/vite/server/process-watch'
 import { findImageConfigPath, resolveViteBuildPackageRoot } from './build-target'
 import { getBinaryPath, getInstallationInstructions } from './platform'
 
@@ -370,6 +371,7 @@ async function runViteDev() {
   const viteProcess = spawnTool(viteBin, ['dev'], {
     stdio: 'inherit',
     cwd: process.cwd(),
+    env: { ...process.env, [DEV_CLI_PID_ENV]: String(process.pid) },
   })
 
   const shutdown = () => {
@@ -379,6 +381,7 @@ async function runViteDev() {
 
   process.on('SIGINT', shutdown)
   process.on('SIGTERM', shutdown)
+  process.on('SIGHUP', shutdown)
 
   viteProcess.on('error', (error: Error) => {
     logError(`Failed to start Vite: ${error.message}`)
