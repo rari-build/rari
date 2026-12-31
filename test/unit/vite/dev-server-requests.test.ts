@@ -406,11 +406,13 @@ describe.skipIf(process.platform === 'win32')('requests from the Vite plugin', (
 
     it('to a file only the server uses stay out of the browser', { timeout: 30_000 }, async () => {
       const rebuild = vi.spyOn(HMRCoordinator.prototype, 'handleServerComponentUpdate')
+      const sent = vi.spyOn(server.environments.client.hot, 'send')
       const paths = await edit('server-only.ts')
 
       await expect.poll(() => rebuild.mock.calls.length, POLL).toBeGreaterThan(0)
       await setTimeout(200)
       expect(paths()).toEqual([])
+      expect(sent).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'full-reload' }))
     })
   })
 })
