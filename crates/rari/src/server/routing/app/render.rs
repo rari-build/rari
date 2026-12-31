@@ -17,7 +17,7 @@ use tokio::{
     time::{self, Duration},
 };
 
-use super::cache::rsc_vary_header;
+use super::cache::{rsc_vary_header, static_html_vary_header};
 use crate::{
     error::RariError,
     rendering::{
@@ -623,20 +623,12 @@ pub(super) fn render_chunked_response(
         ChunkedContentType::Flight => {
             let router_state_sensitive =
                 context.template_navigation_id.is_some() || !context.reuse_layout_paths.is_empty();
-            rsc_vary_header(cookie_header, router_state_sensitive)
+            let vary = rsc_vary_header(cookie_header, router_state_sensitive);
+            merge_vary_with_accept(
+                HeaderValue::from_str(&format!("{vary}, Accept-Encoding")).ok().as_ref(),
+            )
         }
-        ChunkedContentType::Html => {
-            let mut parts: Vec<&str> = Vec::new();
-            if encoding.as_header_value().is_some() {
-                parts.push("Accept-Encoding");
-            }
-            if cookie_header.is_some() {
-                parts.push("Cookie");
-            }
-            let existing =
-                if parts.is_empty() { None } else { HeaderValue::from_str(&parts.join(", ")).ok() };
-            merge_vary_with_accept(existing.as_ref())
-        }
+        ChunkedContentType::Html => static_html_vary_header(cookie_header),
     };
 
     let status_code = if is_not_found { StatusCode::NOT_FOUND } else { StatusCode::OK };
@@ -998,10 +990,14 @@ mod tests {
         time::{SystemTime, UNIX_EPOCH},
     };
 
+    use async_compression::tokio::bufread::{BrotliDecoder, GzipDecoder, ZstdDecoder};
     use axum::body::to_bytes;
     use futures::StreamExt;
     use rustc_hash::FxHashMap;
-    use tokio::sync::mpsc;
+    use tokio::{
+        io::{AsyncRead, AsyncReadExt},
+        sync::mpsc,
+    };
 
     use super::*;
     use crate::server::{FallbackHtmlCache, config::Mode, routing::app::cache::decompress_bytes};
@@ -1079,7 +1075,26 @@ mod tests {
         let _ = fs::remove_dir_all(public_dir);
     }
 
+    async fn decoded_prefix(data: &[u8], encoding: CompressionEncoding, length: usize) -> Vec<u8> {
+        let mut decoder: Box<dyn AsyncRead + Unpin + '_> = match encoding {
+            CompressionEncoding::Zstd => Box::new(ZstdDecoder::new(data)),
+            CompressionEncoding::Brotli => Box::new(BrotliDecoder::new(data)),
+            CompressionEncoding::Gzip => Box::new(GzipDecoder::new(data)),
+            CompressionEncoding::Identity => Box::new(data),
+        };
+        let mut prefix = vec![0; length];
+        decoder.read_exact(&mut prefix).await.expect("first bytes must decode on their own");
+        prefix
+    }
+
     fn chunked_html_response(
+        accept_encoding: Option<&str>,
+    ) -> (http::Response<Body>, mpsc::Sender<Result<Vec<u8>, RariError>>) {
+        chunked_response(ChunkedContentType::Html, accept_encoding)
+    }
+
+    fn chunked_response(
+        content_type: ChunkedContentType,
         accept_encoding: Option<&str>,
     ) -> (http::Response<Body>, mpsc::Sender<Result<Vec<u8>, RariError>>) {
         let state = Arc::new(ServerState::for_tests(Config::new(Mode::Production)));
@@ -1087,7 +1102,7 @@ mod tests {
         let response = render_chunked_response(
             &state,
             &empty_layout_context(),
-            ChunkedContentType::Html,
+            content_type,
             Bytes::from_static(b"<!DOCTYPE html>"),
             Bytes::from_static(b"</html>"),
             chunks,
@@ -1118,7 +1133,7 @@ mod tests {
                 .expect("shell must arrive before the page renders")
                 .expect("shell chunk")
                 .expect("shell bytes");
-            assert!(!shell.is_empty());
+            assert_eq!(decoded_prefix(&shell, encoding, 15).await, b"<!DOCTYPE html>");
 
             sender.send(Ok(b"<main>late</main>".to_vec())).await.expect("send page");
             drop(sender);
@@ -1133,10 +1148,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_streamed_navigations_vary_by_encoding() {
+        for accept in [Some("br"), None] {
+            let (response, _sender) = chunked_response(ChunkedContentType::Flight, accept);
+            let vary = response.headers().get("vary").and_then(|v| v.to_str().ok());
+            assert_eq!(vary, Some("Accept, Accept-Encoding"), "{accept:?}");
+        }
+    }
+
+    #[tokio::test]
     async fn test_streamed_html_stays_plain_without_accept_encoding() {
         let (response, sender) = chunked_html_response(None);
         drop(sender);
         assert!(!response.headers().contains_key("content-encoding"));
+        let vary = response.headers().get("vary").and_then(|v| v.to_str().ok());
+        assert!(vary.is_some_and(|v| v.contains("Accept-Encoding")), "{vary:?}");
         let body = to_bytes(response.into_body(), usize::MAX).await.expect("body");
         assert_eq!(body, Bytes::from_static(b"<!DOCTYPE html></html>"));
     }

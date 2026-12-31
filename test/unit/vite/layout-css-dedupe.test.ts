@@ -110,6 +110,17 @@ describe('layout css already in the client stylesheet', () => {
     expect(read().layout).toEqual(['@media print{@layer a;}@layer b;'])
   })
 
+  it('builds layers with escaped commas in their names', async () => {
+    const { read } = await buildApp({
+      'globals.css': '@layer a\\,b { h1 { color: red } }',
+      'layout.tsx': LAYOUT,
+      'page.css': '@layer c { h1 { margin: 9px } }',
+      'page.tsx': "import './page.css'\nexport default function Page() { return null }\n",
+    })
+
+    expect(read().layout).toEqual(['@layer a\\,b;'])
+  })
+
   it('keeps its layer order when a page uses an unnamed layer', async () => {
     const { read } = await buildApp({
       'globals.css': GLOBALS,
