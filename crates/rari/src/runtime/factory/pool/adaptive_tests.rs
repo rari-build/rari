@@ -9,7 +9,10 @@ use std::{
 
 use futures::future::{join, join_all};
 use serde_json::Value;
-use tokio::time::{self, Instant};
+use tokio::{
+    runtime::Runtime,
+    time::{self, Instant},
+};
 
 use super::{
     AdaptivePoolOptions, HEAL_DISABLED, JsRuntimePool, RoundRobinStrategy, adaptive::SlotState,
@@ -448,20 +451,25 @@ async fn a_stale_worker_is_never_offered_to_requests() {
     pool.broadcast_transient_script("invalidate", "1").await.unwrap();
 
     let done = Arc::new(AtomicUsize::new(0));
+    let looks = Arc::new(AtomicUsize::new(0));
     let watcher = {
-        let (pool, done) = (Arc::clone(&pool), Arc::clone(&done));
+        let (pool, done, looks) = (Arc::clone(&pool), Arc::clone(&done), Arc::clone(&looks));
         thread::spawn(move || {
             let mut offered = 0;
             while done.load(Ordering::Acquire) == 0 {
                 offered += usize::from(pool.is_healthy(1));
+                looks.fetch_add(1, Ordering::AcqRel);
             }
             offered
         })
     };
+    wait_until(|| looks.load(Ordering::Acquire) > 0).await;
+    let looks_before = looks.load(Ordering::Acquire);
     let adaptive = pool.adaptive.get().unwrap();
     for _ in 0..20_000 {
         pool.take_back_draining_workers(adaptive, 2).await;
     }
+    assert!(looks.load(Ordering::Acquire) > looks_before, "nobody watched");
     done.store(1, Ordering::Release);
 
     assert_eq!(watcher.join().unwrap(), 0);
@@ -492,4 +500,53 @@ async fn a_worker_is_not_retired_under_a_returning_request() {
         pool.replace_runtime_at(1, Some(Arc::clone(&isolate)));
         adaptive.set_state(1, SlotState::Draining { since: Instant::now(), broadcasts: 0 });
     }
+}
+
+#[tokio::test]
+async fn a_worker_whose_setup_failed_stays_out_until_it_succeeds() {
+    let strategy = Arc::new(RoundRobinStrategy);
+    let pool = JsRuntimePool::with_strategy_and_limits(2, None, strategy, 1_000, 1).unwrap();
+    pool.record_setup();
+    for idx in 0..2 {
+        let runtime = pool.runtime_at(idx).unwrap();
+        runtime.execute_script("ready".into(), "globalThis.ready = true; 1".into()).await.unwrap();
+    }
+    let picky = "if (!globalThis.ready) throw new Error('not now'); globalThis.page = 'page'";
+    pool.broadcast_script("picky", picky).await.unwrap();
+
+    let stuck = pool.runtime_at(1).unwrap();
+    let busy = "const end = Date.now() + 1500; while (Date.now() < end) {} 1";
+    let work = tokio::spawn(async move { stuck.execute_script("busy".into(), busy.into()).await });
+    pool.mark_unhealthy(1);
+    for _ in 0..3 {
+        time::sleep(Duration::from_millis(5)).await;
+        pool.probe_and_heal().await;
+        assert!(!pool.is_healthy(1), "it has no page");
+    }
+    work.await.unwrap().ok();
+}
+
+#[test]
+fn a_request_counts_once_while_its_parts_take_turns() {
+    let runtime = Runtime::new().unwrap();
+    let _entered = runtime.enter();
+    let pool = pool_of(1, HEAL_DISABLED);
+    let ctx = Arc::new(RequestContext::new("/".to_string()));
+    let start = Arc::new(Barrier::new(2));
+
+    let parts = [(); 2].map(|()| {
+        let (pool, ctx, start) = (Arc::clone(&pool), Arc::clone(&ctx), Arc::clone(&start));
+        thread::spawn(move || {
+            start.wait();
+            let mut most = 0;
+            for _ in 0..200_000 {
+                let _part = pool.begin_work(Some(&ctx));
+                most = most.max(pool.working.load(Ordering::Acquire));
+            }
+            most
+        })
+    });
+
+    assert_eq!(parts.map(|part| part.join().unwrap()), [1, 1]);
+    assert_eq!(pool.working.load(Ordering::Acquire), 0);
 }

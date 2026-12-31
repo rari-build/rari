@@ -2,7 +2,7 @@ use std::{
     fmt::{Formatter, Result as FmtResult},
     mem,
     string::ToString,
-    sync::{Arc, OnceLock, atomic::AtomicUsize},
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -381,7 +381,7 @@ pub struct RequestContext {
     metadata_cache_info: Mutex<Option<RenderCacheInfo>>,
     page_deadline: Mutex<Option<PageDeadline>>,
     runtime_slot: OnceLock<usize>,
-    running_parts: Arc<AtomicUsize>,
+    running_parts: Arc<Mutex<usize>>,
     route_data: Mutex<Option<String>>,
     action_body: Mutex<Option<Vec<u8>>>,
     action_call: Mutex<Option<String>>,
@@ -409,7 +409,7 @@ impl RequestContext {
             metadata_cache_info: Mutex::new(None),
             page_deadline: Mutex::new(None),
             runtime_slot: OnceLock::new(),
-            running_parts: Arc::new(AtomicUsize::new(0)),
+            running_parts: Arc::new(Mutex::new(0)),
             route_data: Mutex::new(None),
             action_body: Mutex::new(None),
             action_call: Mutex::new(None),
@@ -509,7 +509,7 @@ impl RequestContext {
     }
 
     /// How many parts of this request use a JS runtime right now.
-    pub(crate) fn running_parts(&self) -> Arc<AtomicUsize> {
+    pub(crate) fn running_parts(&self) -> Arc<Mutex<usize>> {
         Arc::clone(&self.running_parts)
     }
 

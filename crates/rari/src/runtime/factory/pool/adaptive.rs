@@ -58,14 +58,16 @@ pub(super) struct AdaptiveState {
 /// of a request count once, however many of them run.
 pub(in crate::runtime::factory) struct WorkGuard {
     working: Arc<AtomicUsize>,
-    parts_of_request: Option<Arc<AtomicUsize>>,
+    parts_of_request: Option<Arc<Mutex<usize>>>,
 }
 
 impl Drop for WorkGuard {
     fn drop(&mut self) {
-        let is_last =
-            self.parts_of_request.as_ref().is_none_or(|p| p.fetch_sub(1, Ordering::AcqRel) == 1);
-        if is_last {
+        let mut parts = self.parts_of_request.as_ref().map(|parts| parts.lock());
+        if let Some(parts) = parts.as_deref_mut() {
+            *parts -= 1;
+        }
+        if parts.as_deref().is_none_or(|parts| *parts == 0) {
             self.working.fetch_sub(1, Ordering::AcqRel);
         }
     }
@@ -168,10 +170,14 @@ impl JsRuntimePool {
 
     pub(super) fn begin_work(&self, request: Option<&RequestContext>) -> WorkGuard {
         let parts_of_request = request.map(RequestContext::running_parts);
-        let is_first =
-            parts_of_request.as_ref().is_none_or(|p| p.fetch_add(1, Ordering::AcqRel) == 0);
-        if is_first {
-            self.working.fetch_add(1, Ordering::AcqRel);
+        {
+            let mut parts = parts_of_request.as_ref().map(|parts| parts.lock());
+            if parts.as_deref().is_none_or(|parts| *parts == 0) {
+                self.working.fetch_add(1, Ordering::AcqRel);
+            }
+            if let Some(parts) = parts.as_deref_mut() {
+                *parts += 1;
+            }
         }
         self.note_demand(self.working.load(Ordering::Acquire));
         WorkGuard { working: Arc::clone(&self.working), parts_of_request }
