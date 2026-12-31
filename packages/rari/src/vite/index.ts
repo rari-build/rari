@@ -2548,7 +2548,7 @@ ${clientTransformedCode}`
       }
     },
 
-    resolveId(id, importer) {
+    async resolveId(id, importer) {
       const virtualId = resolveVirtualModuleId(id)
       if (virtualId != null) return virtualId
 
@@ -2560,7 +2560,11 @@ ${clientTransformedCode}`
 
       if (importer != null && importer !== '' && importer.startsWith('virtual:')) {
         const resolved = resolveVirtualRelativeImport(id, importer)
-        if (resolved != null) return toPosixPath(resolved)
+        if (resolved != null) {
+          const runtimePath = toPosixPath(resolved)
+          const viteResolved = await this.resolve(runtimePath, importer, { skipSelf: true })
+          return viteResolved?.id ?? runtimePath
+        }
       }
 
       return tryResolveProductionServerComponent(id, isServerComponent)
