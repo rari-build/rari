@@ -1,14 +1,16 @@
 export const LAYOUT_CSS_PLACEHOLDER = '/*! rari:layout-css */'
 
 const CSS_LAYER_TOKEN_RE =
-  /\\[\s\S]|\/\*[\s\S]*?\*\/|@import\s+(?:url\([^)]*\)|"[^"]*"|'[^']*')\s*layer\(((?:\\[\s\S]|[^)\\])*)\)([^;]*)|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|url\([^)"']*\)|@layer\b((?:\\[\s\S]|[^;{}\\])*)([;{])|[{};]/gi
-const CSS_COMMENT_RE = /\/\*[\s\S]*?\*\//g
-const LAYER_USE_RE = /@layer\b|@import\b[^;]+\blayer\b/i
-const LAYER_STATEMENT_RE = /@layer\b(?:\\[\s\S]|[^;{}\\])*(?:;|$)/gi
+  /\\[\s\S]|\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|url\((?!\s*["'])(?:\\[\s\S]|[^)\\])*\)|(@import)\b|@layer\b((?:\\[\s\S]|\/\*[\s\S]*?\*\/|\/(?!\*)|[^;{}\\/])*)([;{]|$|(?=\}))|[{};]/gi
+const CSS_VALUE_TOKEN_RE =
+  /\\[\s\S]|\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|url\((?!\s*["'])(?:\\[\s\S]|[^)\\])*\)|[();]/gi
+const IMPORT_SOURCE_RE =
+  /^(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|url\((?!\s*["'])(?:\\[\s\S]|[^)\\])*\)|url\(\s*(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*')\s*\))/i
+const LAYER_USE_RE = /@layer\b|@import\b[^{}]+\blayer\b/i
+const LAYER_STATEMENT_RE = /@layer\b(?:\\[\s\S]|[^;{}\\])*(?:;|$|(?=\}))/gi
 const LAYER_NAME_RE = /(?:\\(?:[\da-f]{1,6}\s?|[^\da-f])|[^\s,\\])+/gi
 const EMPTY_AT_RULE_RE = /@[^;{}]*\{\s*\}/g
 const LEADING_COMMENTS_RE = /^(?:\s|\/\*[\s\S]*?\*\/)+/
-const IMPORT_SUPPORTS_RE = /^supports\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)/i
 
 interface LayerScope {
   readonly layer: string | null
@@ -22,18 +24,43 @@ interface LayerGroup {
 
 const ROOT_SCOPE: LayerScope = { layer: '', conditions: [] }
 
-function layerNames(list: string): string[] {
-  return list.replace(CSS_COMMENT_RE, '').match(LAYER_NAME_RE) ?? []
+function withoutComments(css: string): string {
+  return css.replace(CSS_VALUE_TOKEN_RE, token => (token.startsWith('/*') ? ' ' : token))
 }
 
-function importConditions(modifiers: string): string[] {
-  const rest = modifiers.replace(CSS_COMMENT_RE, ' ').trim()
-  const supports = IMPORT_SUPPORTS_RE.exec(rest)
-  const media = rest.slice(supports?.[0].length ?? 0).trim()
-  return [
-    ...(supports ? [`@supports (${supports[1]})`] : []),
-    ...(media === '' ? [] : [`@media ${media}`]),
-  ]
+function layerNames(list: string): string[] {
+  return withoutComments(list).match(LAYER_NAME_RE) ?? []
+}
+
+function findOutsideBrackets(css: string, end: ')' | ';', start: number): number {
+  let depth = 0
+  for (const { 0: token, index } of css.slice(start).matchAll(CSS_VALUE_TOKEN_RE)) {
+    if (depth === 0 && token === end) return start + index
+    if (token === '(') depth++
+    else if (token === ')') depth--
+  }
+  return css.length
+}
+
+function takeFunction(css: string, name: string): { argument: string | null; rest: string } {
+  const opening = `${name}(`
+  if (css.slice(0, opening.length).toLowerCase() !== opening) return { argument: null, rest: css }
+  const close = findOutsideBrackets(css, ')', opening.length)
+  return { argument: css.slice(opening.length, close), rest: css.slice(close + 1).trim() }
+}
+
+function readLayeredImport(prelude: string): { names: string; conditions: string[] } {
+  const css = withoutComments(prelude).trim()
+  const source = IMPORT_SOURCE_RE.exec(css)
+  const layer = takeFunction(css.slice(source?.[0].length ?? 0).trim(), 'layer')
+  const supports = takeFunction(layer.rest, 'supports')
+  return {
+    names: layer.argument ?? '',
+    conditions: [
+      ...(supports.argument == null ? [] : [`@supports (${supports.argument})`]),
+      ...(supports.rest === '' ? [] : [`@media ${supports.rest}`]),
+    ],
+  }
 }
 
 function blockConditions(prelude: string): string[] {
@@ -77,19 +104,24 @@ export function cssLayerOrder(css: string): string {
   }
 
   for (const match of css.matchAll(CSS_LAYER_TOKEN_RE)) {
+    if (match.index < ruleStart) continue
     const [token] = match
-    const imported = match.at(1)
-    const layers = match.at(3) ?? ''
-    const end = match.at(4)
+    const layers = match.at(2)
     const scope = scopes.at(-1) ?? ROOT_SCOPE
     const { layer, conditions } = scope
 
-    if (imported != null) {
-      declare(imported, { layer, conditions: importConditions(match.at(2) ?? '') })
-    } else if (end === '{') {
-      scopes.push({ layer: declare(layers, scope), conditions })
-    } else if (end === ';') {
-      declare(layers, scope)
+    if (match.at(1) != null) {
+      const start = match.index + token.length
+      const end = findOutsideBrackets(css, ';', start)
+      const imported = readLayeredImport(css.slice(start, end))
+      declare(imported.names, { layer, conditions: imported.conditions })
+      ruleStart = end + 1
+      continue
+    }
+
+    if (layers != null) {
+      const declared = declare(layers, scope)
+      if (match.at(3) === '{') scopes.push({ layer: declared, conditions })
     } else if (token === '{') {
       const prelude = css.slice(ruleStart, match.index)
       scopes.push({ layer, conditions: [...conditions, ...blockConditions(prelude)] })

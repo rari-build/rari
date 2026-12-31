@@ -57,6 +57,43 @@ describe('cssLayerOrder', () => {
       '@import "x.css" layer(a) supports((display: grid) and (gap: 1px)) screen and (width > 1px);',
       '@supports ((display: grid) and (gap: 1px)){@media screen and (width > 1px){@layer a;}}',
     ],
+    ['a statement that ends with the file', '@layer a; @layer b, c', '@layer a, b, c;'],
+    [
+      'statements that end with their block',
+      '@media print { @layer a } @layer b { @layer c }',
+      '@media print{@layer a;}@layer b, b.c;',
+    ],
+    ['semicolons in comments', '@layer a /* ; { */, b;', '@layer a, b;'],
+    [
+      'deeply nested supports conditions',
+      '@import "https://x.test/a.css" layer(a) supports(selector(:is(:not(.x))));',
+      '@supports (selector(:is(:not(.x)))){@layer a;}',
+    ],
+    [
+      'semicolons in supports conditions',
+      '@import "https://x.test/a.css" layer(a) supports(font-family: "a;b") print; @layer b;',
+      '@supports (font-family: "a;b"){@media print{@layer a;}}@layer b;',
+    ],
+    [
+      'brackets in supports strings',
+      '@import "x.css" layer(a) supports(content: ")\\"(") print;',
+      '@supports (content: ")\\"("){@media print{@layer a;}}',
+    ],
+    ['brackets in import addresses', '@import url("a)b.css") layer(a); @layer b;', '@layer a, b;'],
+    ['escapes in import addresses', '@import url(a\\)b.css) layer(a);', '@layer a;'],
+    ['escaped quotes in import addresses', '@import "a\\"b.css" layer(a);', '@layer a;'],
+    ['comments between import parts', '@import/* ; */"x.css"/* " */layer(a)/**/;', '@layer a;'],
+    [
+      'comment markers in import addresses',
+      '@import "a/*b.css" layer(a); @layer b;',
+      '@layer a, b;',
+    ],
+    ['imports that end with the file', '@import "x.css" layer(a) print', '@media print{@layer a;}'],
+    [
+      'imports without a named layer',
+      '@import "a.css" layer; @import "b.css" print; @layer a;',
+      '@layer a;',
+    ],
     ['comments', '/* @layer no; */ @layer a /* , no */, b;', '@layer a, b;'],
     ['escaped commas in names', '@layer a\\,b { .x {} } @layer c;', '@layer a\\,b, c;'],
     ['hex escapes in names', '@layer a\\2c b, c;', '@layer a\\2c b, c;'],
@@ -78,12 +115,14 @@ describe('layer use', () => {
   it('counts named, unnamed and imported layers', () => {
     expect(usesCssLayers('@layer { .x {} }')).toBe(true)
     expect(usesCssLayers('@import "a.css" layer;')).toBe(true)
+    expect(usesCssLayers('@import url("a;b.css") layer(a);')).toBe(true)
     expect(usesCssLayers('.layer { color: red }')).toBe(false)
   })
 
   it('separates bare layer orders from styles', () => {
     expect(isOnlyCssLayerOrder('@layer a,b\n')).toBe(true)
     expect(isOnlyCssLayerOrder('@layer a\\;b\\,c;')).toBe(true)
+    expect(isOnlyCssLayerOrder('@media print{@layer a}')).toBe(true)
     expect(isOnlyCssLayerOrder('@layer a,b;.x{top:0}')).toBe(false)
     expect(isOnlyCssLayerOrder('@layer a{.x{top:0}}')).toBe(false)
     expect(isOnlyCssLayerOrder('@supports (a:b){@media print{@layer a;}}@layer b;')).toBe(true)
