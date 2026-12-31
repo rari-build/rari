@@ -8,6 +8,7 @@ export function walkImporters(
   importGraph: ReadonlyMap<string, ReadonlySet<string>>,
   seeds: readonly string[],
   predicate?: (file: string) => boolean,
+  stopAt?: (file: string) => boolean,
 ): Set<string> {
   const visited = new Set(seeds)
   const collected = new Set<string>()
@@ -21,7 +22,7 @@ export function walkImporters(
     if (!importers) continue
 
     for (const importer of importers) {
-      if (visited.has(importer)) continue
+      if (visited.has(importer) || stopAt?.(importer) === true) continue
       visited.add(importer)
       queue.push(importer)
 

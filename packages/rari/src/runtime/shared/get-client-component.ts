@@ -1,5 +1,6 @@
 // oxlint-disable typescript/prefer-readonly-parameter-types
 import type { ComponentInfo } from './types'
+import { TSX_EXT_REGEX } from '@/shared/regex-constants'
 import { toPosixPath } from '@/shared/utils/path'
 import { isFunction, isRecord } from '@/shared/utils/type-guards'
 import { getClientComponents } from './rari-global'
@@ -128,6 +129,43 @@ export function requireClientComponent(id: string): any {
   return formatLoadedModule(componentInfo, componentInfo.component, exportName)
 }
 
+function devServerPath(componentPath: string): string {
+  return componentPath.startsWith('/') ? `/@fs${componentPath}` : `/${componentPath}`
+}
+
+export async function importFromDevServer(path: string, timestamp?: number): Promise<unknown> {
+  const base = import.meta.env.BASE_URL.replace(/\/$/, '')
+  const query = timestamp == null ? '' : `?t=${timestamp}`
+  return import(/* @vite-ignore */ `${base}${path}${query}`) as Promise<unknown>
+}
+
+function registerNewClientComponent(path: string): void {
+  if (!TSX_EXT_REGEX.test(path) || path.startsWith('virtual:')) return
+  getClientComponents()[path] = {
+    id: path.replace(TSX_EXT_REGEX, ''),
+    path,
+    type: 'client',
+    registered: false,
+    component: null,
+    loader: async () => importFromDevServer(devServerPath(path)),
+  }
+}
+
+export async function replaceUpdatedClientComponent(
+  url: string,
+  loadUpdated: () => Promise<unknown>,
+): Promise<void> {
+  const loaded = new Set(
+    Object.values(getClientComponents()).filter(
+      info => info.component != null && devServerPath(info.path) === url,
+    ),
+  )
+  if (loaded.size === 0) return
+
+  const module = await loadUpdated()
+  for (const info of loaded) info.component = module
+}
+
 export async function clientComponentsSettled(): Promise<void> {
   const pending = Object.values(getClientComponents())
     .filter(info => info.loading === true)
@@ -156,6 +194,7 @@ export function installRscChunkLoader(): void {
 
   Reflect.set(globalThis, '__rari_chunk_load__', async (chunkId: string) => {
     const clientComponents = getClientComponents()
+    if (import.meta.env.DEV && !(chunkId in clientComponents)) registerNewClientComponent(chunkId)
     if (!(chunkId in clientComponents)) return
 
     const componentInfo = clientComponents[chunkId]

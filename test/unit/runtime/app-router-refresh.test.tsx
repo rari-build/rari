@@ -69,6 +69,18 @@ describe('refreshing the page', () => {
     expect(flightRouteCache.currentRevalidationMark()).not.toBe(mark)
   })
 
+  it('keeps the page mounted by asking for it under the same key', async () => {
+    await act(async () => {
+      emitRariEvent(RARI_EVENTS.rscInvalidate)
+      await vi.waitFor(() => {
+        expect(fetch).toHaveBeenCalledOnce()
+      })
+    })
+
+    const headers = new Headers(vi.mocked(fetch).mock.calls[0][1]?.headers)
+    expect(headers.has('rari-navigation-id')).toBe(false)
+  })
+
   describe('when updates keep failing', () => {
     async function failTwice() {
       vi.spyOn(console, 'error').mockReturnValue(undefined)

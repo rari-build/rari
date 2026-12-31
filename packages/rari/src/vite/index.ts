@@ -2761,13 +2761,14 @@ ${clientTransformedCode}`
       moduleAnalysisCache.invalidate(file)
       setClientEntry(file, isClientEntry(file))
       if (type === 'delete' || !belongsInBrowser(file)) setClientImports(file, [])
+      hmrCoordinator?.updateClientCode(file, server)
 
       if (isAppRouterSpecialRouteFile(file)) {
         if (type === 'delete') {
           await reloadForDeletedAppRouterFile(file, server)
           return undefined
         }
-        const rebuilt = await rebuildAppRouterFile(file, server)
+        const rebuilt = !isClientEntry(file) && (await rebuildAppRouterFile(file, server))
         return rebuilt ? [] : undefined
       }
 

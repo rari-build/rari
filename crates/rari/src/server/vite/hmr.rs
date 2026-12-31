@@ -30,6 +30,7 @@ use crate::{
                 validate_safe_path,
             },
         },
+        loader::ComponentLoader,
         vite::{
             dev_token::DevToken,
             rsc::{DistReloadOutcome, reload_component_from_dist},
@@ -67,6 +68,7 @@ pub enum HmrRequest {
         #[serde(rename = "bundle_path")]
         bundle_path: String,
     },
+    ReloadClientComponents,
     SetLayoutCss {
         hrefs: Vec<String>,
     },
@@ -115,6 +117,7 @@ pub async fn handle_hmr_action(
         HmrRequest::ReloadComponent { component_id, bundle_path } => {
             handle_reload_component(state, component_id, bundle_path).await
         }
+        HmrRequest::ReloadClientComponents => Ok(handle_reload_client_components(&state).await),
         HmrRequest::SetLayoutCss { hrefs } => {
             set_dev_layout_css(&hrefs);
             Ok(Json(serde_json::json!({ "success": true })))
@@ -396,6 +399,29 @@ fn handle_invalidate_api_route(state: &ServerState, file_path: &str) -> axum::Js
         "filePath": file_path,
         "message": "API route handler cache invalidated"
     }))
+}
+
+async fn handle_reload_client_components(state: &ServerState) -> Json<Value> {
+    let reloaded = run_with_renderer_result(Arc::clone(&state.renderer), |renderer| async move {
+        ComponentLoader::load_ssr_client_components(&renderer.runtime).await?;
+        ComponentLoader::load_client_reference_manifest(&renderer.runtime).await
+    })
+    .await;
+
+    if let Err(e) = reloaded {
+        tracing::error!("Failed to reload client components: {e}");
+        return Json(serde_json::json!({
+            "success": false,
+            "message": format!("Failed to reload client components: {e}")
+        }));
+    }
+
+    state.response_cache.clear().await;
+    if let Err(e) = state.layout_html_cache.clear().await {
+        tracing::warn!(error = %e, "Failed to clear layout_html_cache during reload-client-components");
+    }
+
+    Json(serde_json::json!({ "success": true }))
 }
 
 async fn handle_reload_component(

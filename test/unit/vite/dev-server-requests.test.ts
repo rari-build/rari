@@ -1,5 +1,14 @@
 import type { ViteDevServer } from 'vite-plus'
-import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
@@ -7,6 +16,7 @@ import { setTimeout } from 'node:timers/promises'
 import { isRecord } from '@rari/shared/utils/type-guards'
 import { rari } from '@rari/vite'
 import { HMRCoordinator } from '@rari/vite/hmr/coordinator'
+import { ServerComponentBuilder } from '@rari/vite/server/build'
 import { getRariDevServer } from '@rari/vite/server/rari-dev-server'
 import { createServer } from 'vite-plus'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
@@ -74,12 +84,16 @@ export default function Layout({ children }) { return <main>{children}</main> }`
   'src/app/docs/docs.css': 'p { padding: 0 }',
   'src/app/docs/layout.tsx': `import './docs.css'
 export default function Docs({ children }) { return <section>{children}</section> }`,
+  'src/app/client/page.tsx': `'use client'
+export default function Page() { return <h1>before</h1> }`,
   'src/app/page.tsx': 'export default function Page() { return <h1>home</h1> }',
   'src/app/api/hello/route.ts': `export function GET() { return new Response('hello') }`,
 }
 
 const NESTED_LAYOUT = `import '../extra.css'
 export default function Blog({ children }) { return <section>{children}</section> }`
+
+const RELOAD_CLIENT_CODE = '/_rari/hmr reload-client-components'
 
 function isLayoutCssReload(payload: unknown): boolean {
   return isRecord(payload) && payload.type === 'full-reload' && payload.path == null
@@ -123,6 +137,16 @@ describe.skipIf(process.platform === 'win32')('requests from the Vite plugin', (
   const POLL = { timeout: 10_000, interval: 50 }
   const layoutCssUpdates = async (): Promise<string[]> =>
     (await accepted()).flatMap(line => line.split('/_rari/hmr set-layout-css ').slice(1))
+  const servedClientCode = async (component: string): Promise<string> => {
+    const dist = path.join(root, 'dist')
+    const manifest: unknown = JSON.parse(
+      await readFile(path.join(dist, 'ssr/manifest.json'), 'utf8'),
+    )
+    const entry = isRecord(manifest) ? manifest[component] : undefined
+    if (!isRecord(entry) || typeof entry.bundlePath !== 'string')
+      throw new TypeError(`${component} has no server bundle`)
+    return readFile(path.join(dist, entry.bundlePath), 'utf8')
+  }
   const saveFile = async (name: string, source: string, event = 'change'): Promise<void> => {
     const file = path.join(root, name)
     await mkdir(path.dirname(file), { recursive: true })
@@ -280,6 +304,54 @@ describe.skipIf(process.platform === 'win32')('requests from the Vite plugin', (
       .toEqual(['/src/app/docs/docs.css,/src/app/extra.css,/src/app/globals.css'])
   })
 
+  it('edits to a client page update it as client code', { timeout: 30_000 }, async () => {
+    const page = 'src/app/client/page.tsx'
+    const { client } = server.environments
+    await expect.poll(accepted, POLL).toContainEqual(expect.stringContaining('register-client'))
+    await client.transformRequest(`/${page}`)
+    const sent = vi.spyOn(client.hot, 'send')
+    const rebuild = vi.spyOn(ServerComponentBuilder.prototype, 'rebuildComponent')
+
+    await saveFile(page, APP_FILES[page].replace('before', 'after'))
+    await expect
+      .poll(() => sent.mock.calls.flatMap(([payload]) => updatedPaths(payload)), POLL)
+      .toContain(`/${page}`)
+    await expect.poll(accepted, POLL).toContain(RELOAD_CLIENT_CODE)
+    expect(await servedClientCode(page)).toContain('after')
+    expect(rebuild).not.toHaveBeenCalled()
+  })
+
+  it(
+    'a new client component is ready before the page that uses it',
+    {
+      timeout: 30_000,
+    },
+    async () => {
+      await expect.poll(accepted, POLL).toContainEqual(expect.stringContaining('register-client'))
+      const { moduleGraph } = server.environments.client
+      const entry = await moduleGraph.ensureEntryFromUrl('virtual:rari-entry-client.ts')
+      const invalidated = vi.spyOn(moduleGraph, 'invalidateModule')
+      await writeFile(
+        path.join(root, 'src/app/fresh.tsx'),
+        `'use client'\nexport const Fresh = () => 'fresh'`,
+      )
+      await saveFile(
+        'src/app/page.tsx',
+        `import { Fresh } from './fresh'\nexport default function Page() { return <Fresh /> }`,
+      )
+
+      const updates = async () =>
+        (await accepted()).filter(line => /reload-(?:client-)?component/.test(line))
+      await expect.poll(updates, POLL).toHaveLength(2)
+      expect(await updates()).toEqual([
+        RELOAD_CLIENT_CODE,
+        expect.stringContaining('/_rari/hmr reload-component app/page'),
+      ])
+      expect(await servedClientCode('src/app/fresh.tsx')).toContain('fresh')
+      expect(invalidated).toHaveBeenCalledWith(entry)
+    },
+  )
+
   describe.each(LIVE_DIRS)('edits in %s', dir => {
     const edit = async (name: keyof typeof CLIENT_IMPORT_FILES): Promise<() => string[]> => {
       const { client } = server.environments
@@ -302,6 +374,35 @@ describe.skipIf(process.platform === 'win32')('requests from the Vite plugin', (
 
       await expect.poll(paths, POLL).toContain(`/${dir}/${updated}`)
     })
+
+    it.each(['header.tsx', 'label.ts', 'letters.ts'] as const)(
+      'to %s reach the HTML the server sends',
+      { timeout: 30_000 },
+      async name => {
+        await edit(name)
+
+        await expect.poll(accepted, POLL).toContain(RELOAD_CLIENT_CODE)
+        const served = await servedClientCode(`${dir}/header.tsx`)
+        expect(served.match(/before/g)).toHaveLength(2)
+        expect(served.match(/after/g)).toHaveLength(1)
+      },
+    )
+
+    it(
+      'to a plain file never load client components as server code',
+      {
+        timeout: 30_000,
+      },
+      async () => {
+        const rebuild = vi.spyOn(ServerComponentBuilder.prototype, 'rebuildComponent')
+        await edit('label.ts')
+
+        await expect.poll(() => rebuild.mock.calls.length, POLL).toBeGreaterThan(0)
+        await expect.poll(accepted, POLL).toContain(RELOAD_CLIENT_CODE)
+        const rebuilt = rebuild.mock.calls.map(([file]) => path.relative(root, file))
+        expect(rebuilt).toEqual([`${dir}/label.ts`])
+      },
+    )
 
     it('to a file only the server uses stay out of the browser', { timeout: 30_000 }, async () => {
       const rebuild = vi.spyOn(HMRCoordinator.prototype, 'handleServerComponentUpdate')

@@ -57,6 +57,10 @@ export class HMRCoordinator {
   private readonly pendingUpdates = new Map<string, NodeJS.Timeout>()
   private readonly pendingFiles = new Set<string>()
   private batchTimer: NodeJS.Timeout | null = null
+  private clientCodeTimer: NodeJS.Timeout | null = null
+  private clientCodeNeedsReload = false
+  private clientListChanged = false
+  private clientCodeReload: Promise<void> = Promise.resolve()
   private readonly DEBOUNCE_DELAY = 200
   private readonly errorHandler: HMRErrorHandler
   private logBatch: Array<{ type: HmrLogType; message: string; timestamp: number }> = []
@@ -102,7 +106,66 @@ export class HMRCoordinator {
     return Promise.resolve()
   }
 
+  updateClientCode(filePath: string, server: ViteDevServer): void {
+    if (this.serverComponentBuilder.updateClientComponentList(filePath))
+      this.clientListChanged = true
+    if (this.clientCodeTimer) clearTimeout(this.clientCodeTimer)
+    this.clientCodeTimer = setTimeout(() => {
+      this.startClientCodeReload(server)
+    }, this.DEBOUNCE_DELAY)
+  }
+
+  private startClientCodeReload(server: ViteDevServer): void {
+    if (this.clientCodeTimer) clearTimeout(this.clientCodeTimer)
+    this.clientCodeTimer = null
+    this.clientCodeReload = this.clientCodeReload.then(async () => this.rebuildClientCode(server))
+  }
+
+  private async afterNewClientComponents<T>(
+    server: ViteDevServer,
+    rebuild: () => Promise<T>,
+  ): Promise<T> {
+    if (!this.clientListChanged) return rebuild()
+
+    if (this.clientCodeTimer) this.startClientCodeReload(server)
+    await this.clientCodeReload
+    return rebuild()
+  }
+
+  private async rebuildClientCode(server: ViteDevServer): Promise<void> {
+    try {
+      const rebuilt = await this.serverComponentBuilder.rebuildSSRClientComponents()
+      this.clientCodeNeedsReload ||= rebuilt
+      if (!this.clientCodeNeedsReload) return
+      await this.postHmrAction({ action: 'reload-client-components' })
+      this.clientCodeNeedsReload = false
+      if (this.clientListChanged) this.refreshBrowserClientList(server)
+    } catch (error) {
+      this.queueLog(
+        'error',
+        `Failed to update client components on the server: ${errorMessage(error, String(error))}`,
+      )
+    }
+  }
+
+  private refreshBrowserClientList(server: ViteDevServer): void {
+    this.clientListChanged = false
+    const { moduleGraph } = server.environments.client
+    const entry = moduleGraph.getModuleById('virtual:rari-entry-client.ts')
+    if (entry != null) moduleGraph.invalidateModule(entry)
+  }
+
   async rebuildAndNotifyNow(
+    filePath: string,
+    server?: ViteDevServer,
+  ): Promise<ComponentRebuildResult> {
+    if (server == null) return this.rebuildAndNotify(filePath)
+    return this.afterNewClientComponents(server, async () =>
+      this.rebuildAndNotify(filePath, server),
+    )
+  }
+
+  private async rebuildAndNotify(
     filePath: string,
     server?: ViteDevServer,
   ): Promise<ComponentRebuildResult> {
@@ -137,7 +200,7 @@ export class HMRCoordinator {
     if (this.batchTimer) clearTimeout(this.batchTimer)
 
     this.batchTimer = setTimeout(() => {
-      void (async () => {
+      void this.afterNewClientComponents(server, async () => {
         const filesToProcess = [...this.pendingFiles]
         this.pendingFiles.clear()
         this.batchTimer = null
@@ -251,7 +314,7 @@ export class HMRCoordinator {
             )
           }
         }
-      })()
+      })
     }, this.DEBOUNCE_DELAY)
 
     return Promise.resolve()
@@ -338,6 +401,7 @@ export class HMRCoordinator {
       this.serverComponentBuilder.getImportGraph(),
       changedFiles,
       importer => importer.includes('/app/') || importer.includes('\\app\\'),
+      importer => this.detectComponentType(importer) === 'client',
     )
 
     return [...dependentPages]
@@ -416,6 +480,11 @@ export class HMRCoordinator {
     if (this.batchTimer) {
       clearTimeout(this.batchTimer)
       this.batchTimer = null
+    }
+
+    if (this.clientCodeTimer) {
+      clearTimeout(this.clientCodeTimer)
+      this.clientCodeTimer = null
     }
 
     for (const timer of this.pendingUpdates.values()) clearTimeout(timer)

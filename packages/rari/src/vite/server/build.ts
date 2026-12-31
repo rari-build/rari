@@ -294,6 +294,8 @@ export class ServerComponentBuilder {
   private layoutCssSkipSet: Set<string> | null = null
   private viteBuilder: ViteBuilder | null = null
   private envEmitLock: Promise<void> = Promise.resolve()
+  private ssrRebuildCount = 0
+  private lastSsrRebuildHash = ''
 
   private getLayoutCssSkipSet(): Set<string> {
     this.layoutCssSkipSet ??= resolveLayoutCssServerSkipSet(this.projectRoot, this.options.alias)
@@ -371,6 +373,28 @@ export class ServerComponentBuilder {
 
   recordClientComponent(filePath: string, code: string): void {
     this.clientComponentFiles.set(filePath, code)
+  }
+
+  updateClientComponentList(filePath: string): boolean {
+    const changes = [filePath, ...this.importedFiles(filePath)].map(file =>
+      this.updateClientComponentEntry(file),
+    )
+    return changes.includes(true)
+  }
+
+  private importedFiles(filePath: string): string[] {
+    if (!fs.existsSync(filePath)) return []
+    return this.getModuleAnalysis(filePath)
+      .importSources.map(source => this.resolveImportedFilePath(filePath, source))
+      .filter(file => file != null)
+  }
+
+  private updateClientComponentEntry(filePath: string): boolean {
+    const wasListed = this.clientComponentFiles.has(filePath)
+    const isListed = fs.existsSync(filePath) && this.isClientComponent(filePath)
+    if (isListed) this.recordClientComponent(filePath, fs.readFileSync(filePath, 'utf-8'))
+    else this.clientComponentFiles.delete(filePath)
+    return wasListed !== isListed
   }
 
   getClientComponentFiles(): Array<{ filePath: string; code: string }> {
@@ -1156,24 +1180,52 @@ export class ServerComponentBuilder {
   }
 
   async buildSSRClientComponents(): Promise<void> {
-    const ssrOutDir = path.join(this.options.outDir, 'ssr')
-    await fs.promises.mkdir(ssrOutDir, { recursive: true })
-
     const clientFiles = this.collectSsrClientFiles()
     const externalSources = this.collectExternalSsrSources()
+    const viteBuilt = await this.buildSsrEntriesWithVite(clientFiles, externalSources)
+    await this.writeSsrClientComponents('ssr', clientFiles, externalSources, viteBuilt)
+  }
+
+  async rebuildSSRClientComponents(): Promise<boolean> {
+    const clientFiles = this.collectSsrClientFiles()
+    const externalSources = this.collectExternalSsrSources()
+    const viteBuilt = await this.buildSsrEntriesWithVite(clientFiles, externalSources)
+    const hash = contentHash(
+      JSON.stringify([
+        [...viteBuilt.entries].map(([filePath, { code }]) => [filePath, code]),
+        viteBuilt.extraFiles.map(({ fileName }) => fileName),
+      ]),
+    )
+    if (hash === this.lastSsrRebuildHash) return false
+
+    this.ssrRebuildCount += 1
+    const bundleDir = `ssr/rebuild-${this.ssrRebuildCount}`
+    await this.writeSsrClientComponents(bundleDir, clientFiles, externalSources, viteBuilt)
+    this.lastSsrRebuildHash = hash
+    return true
+  }
+
+  private async writeSsrClientComponents(
+    bundleDir: string,
+    clientFiles: ReturnType<ServerComponentBuilder['collectSsrClientFiles']>,
+    externalSources: ReturnType<ServerComponentBuilder['collectExternalSsrSources']>,
+    viteBuilt: Awaited<ReturnType<ServerComponentBuilder['buildSsrEntriesWithVite']>>,
+  ): Promise<void> {
+    const ssrOutDir = path.join(this.options.outDir, 'ssr')
+    const bundleOutDir = path.join(this.options.outDir, bundleDir)
+    await fs.promises.mkdir(bundleOutDir, { recursive: true })
 
     const manifest: Record<
       string,
       { id: string; filePath: string; bundlePath: string; exports: string[] }
     > = {}
 
-    const viteBuilt = await this.buildSsrEntriesWithVite(clientFiles, externalSources)
     for (const file of viteBuilt.extraFiles) {
       const normalized = toPosixPath(file.fileName)
       const fullPath =
         normalized === this.options.assetsDir || normalized.startsWith(`${this.options.assetsDir}/`)
           ? path.join(this.options.clientOutDir, normalized)
-          : path.join(ssrOutDir, normalized)
+          : path.join(bundleOutDir, normalized)
       await fs.promises.mkdir(path.dirname(fullPath), { recursive: true })
       await fs.promises.writeFile(fullPath, file.code)
     }
@@ -1182,7 +1234,7 @@ export class ServerComponentBuilder {
       const external = externalSources.find(entry => entry.filePath === filePath)
       const componentId = external?.componentId ?? ssrClientComponentId(filePath, this.projectRoot)
       const bundleName = external?.bundleName ?? ssrClientBundleName(filePath, this.projectRoot)
-      const bundlePath = `ssr/${bundleName}.js`
+      const bundlePath = `${bundleDir}/${bundleName}.js`
       const fullBundlePath = path.join(this.options.outDir, bundlePath)
       await fs.promises.mkdir(path.dirname(fullBundlePath), { recursive: true })
       await fs.promises.writeFile(fullBundlePath, built.code, 'utf-8')

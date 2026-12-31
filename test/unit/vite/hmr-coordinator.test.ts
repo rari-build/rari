@@ -19,6 +19,8 @@ interface MockServerComponentBuilder {
   invalidateBuildCacheFor: (filePath: string) => void
   getModuleAnalysis: (filePath: string, source?: string) => ModuleAnalysis
   getProjectRoot: () => string
+  updateClientComponentList: (filePath: string) => boolean
+  rebuildSSRClientComponents: () => Promise<boolean>
 }
 
 interface MockFetchResponse {
@@ -81,6 +83,8 @@ describe('hmr coordinator', () => {
         return analyzeModuleSource(code)
       }),
       getProjectRoot: vi.fn(() => '/test'),
+      updateClientComponentList: vi.fn(() => true),
+      rebuildSSRClientComponents: vi.fn(async () => Promise.resolve(true)),
     }
 
     getModuleByIdMock = vi.fn()
@@ -93,6 +97,7 @@ describe('hmr coordinator', () => {
         getModuleById: getModuleByIdMock,
         invalidateModule: invalidateModuleMock,
       },
+      environments: { client: { moduleGraph: { getModuleById: vi.fn() } } },
       hot: {
         send: hotSendMock,
       },
@@ -195,6 +200,31 @@ describe('hmr coordinator', () => {
       })
       expect(result.componentId).toBe('app/page')
     })
+  })
+
+  it('rebuilds a page only once the server has its new client components', async () => {
+    const clientBuild = Promise.withResolvers<boolean>()
+    vi.mocked(mockBuilder.rebuildSSRClientComponents).mockReturnValue(clientBuild.promise)
+    vi.mocked(mockBuilder.rebuildComponent).mockResolvedValue({
+      success: true,
+      componentId: 'app/page',
+      bundlePath: 'dist/server/app/page.js',
+    })
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => Promise.resolve({ success: true }),
+      text: async () => Promise.resolve(JSON.stringify({ success: true })),
+    })
+
+    coordinator.updateClientCode('/test/src/app/page.tsx', mockServer)
+    const rebuilt = coordinator.rebuildAndNotifyNow('/test/src/app/page.tsx', mockServer)
+    await vi.advanceTimersByTimeAsync(TEST_DEBOUNCE_MS)
+    expect(mockBuilder.rebuildSSRClientComponents).toHaveBeenCalledOnce()
+    expect(mockBuilder.rebuildComponent).not.toHaveBeenCalled()
+
+    clientBuild.resolve(true)
+    await rebuilt
+    expect(mockBuilder.rebuildComponent).toHaveBeenCalledOnce()
   })
 
   describe('handleServerComponentUpdate', () => {
