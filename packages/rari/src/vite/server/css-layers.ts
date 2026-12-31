@@ -1,16 +1,16 @@
 export const LAYOUT_CSS_PLACEHOLDER = '/*! rari:layout-css */'
 
 const CSS_LAYER_TOKEN_RE =
-  /\\[\s\S]|\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|url\((?!\s*["'])(?:\\[\s\S]|[^)\\])*\)|(@import)\b|@layer\b((?:\\[\s\S]|\/\*[\s\S]*?\*\/|\/(?!\*)|[^;{}\\/])*)([;{]|$|(?=\}))|[{};]/gi
+  /\\[\s\S]|\/\*(?:[^*]|\*(?!\/))*\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|url\((?!\s*["'])(?:\\[\s\S]|[^)\\])*\)|(@import)\b|@layer\b((?:\\[\s\S]|\/\*(?:[^*]|\*(?!\/))*\*\/|\/(?!\*)|[^;{}\\/])*)([;{]|$|(?=\}))|[{};]/gi
 const CSS_VALUE_TOKEN_RE =
-  /\\[\s\S]|\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|url\((?!\s*["'])(?:\\[\s\S]|[^)\\])*\)|[();]/gi
+  /\\[\s\S]|\/\*(?:[^*]|\*(?!\/))*\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|url\((?!\s*["'])(?:\\[\s\S]|[^)\\])*\)|[();]/gi
 const IMPORT_SOURCE_RE =
   /^(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|url\((?!\s*["'])(?:\\[\s\S]|[^)\\])*\)|url\(\s*(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*')\s*\))/i
 const LAYER_USE_RE = /@layer\b|@import\b[^{}]+\blayer\b/i
 const LAYER_STATEMENT_RE = /@layer\b(?:\\[\s\S]|[^;{}\\])*(?:;|$|(?=\}))/gi
 const LAYER_NAME_RE = /(?:\\(?:[\da-f]{1,6}\s?|[^\da-f])|[^\s,\\])+/gi
 const EMPTY_AT_RULE_RE = /@[^;{}]*\{\s*\}/g
-const LEADING_COMMENTS_RE = /^(?:\s|\/\*[\s\S]*?\*\/)+/
+const LEADING_COMMENTS_RE = /^(?:\s|\/\*(?:[^*]|\*(?!\/))*\*\/)+/
 
 interface LayerScope {
   readonly layer: string | null
