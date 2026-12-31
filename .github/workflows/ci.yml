@@ -674,6 +674,7 @@ jobs:
       - name: Test (e2e)
         run: pnpm test:e2e
         env:
+          E2E_WORKERS: '4'
           RARI_TEST_REDIS_URL: redis://localhost:6379
 
       - name: Upload Playwright report
