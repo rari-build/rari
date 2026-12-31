@@ -51,21 +51,15 @@ export default defineConfig({
     rolldownOptions: {
       output: {
         codeSplitting: {
-          includeDependenciesRecursively: false,
-          minShareCount: 10,
           groups: [
             {
-              debugName: 'web-vendor',
-              name: moduleId => {
-                if (moduleId.includes('node_modules')) {
-                  if (moduleId.includes('posthog')) return 'posthog'
-                  if (moduleId.includes('@sentry')) return 'sentry'
-                  if (moduleId.includes('react-dom')) return 'react-dom'
-                }
-
-                return null
-              },
+              name: 'react',
+              test: /node_modules\/(?:react|react-dom|scheduler)\//,
+              priority: 1,
             },
+            { name: 'posthog', test: /node_modules\/(?:@posthog|posthog-js)\// },
+            { name: 'sentry', test: /node_modules\/@sentry/ },
+            { name: 'pele', test: /node_modules\/pele\// },
           ],
         },
       },

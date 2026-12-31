@@ -61,9 +61,12 @@ export function createMovedFontImportGuard(): Plugin {
   return {
     name: 'rari:font-moved',
     enforce: 'pre',
-    resolveId(id) {
-      if (id === 'rari/font' || id.startsWith('rari/font/')) this.error(FONT_MOVED_MESSAGE)
-      return null
+    resolveId: {
+      filter: { id: /^rari\/font(?:\/|$)/ },
+      handler(id) {
+        if (id === 'rari/font' || id.startsWith('rari/font/')) this.error(FONT_MOVED_MESSAGE)
+        return null
+      },
     },
   }
 }

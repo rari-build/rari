@@ -616,11 +616,7 @@ pub(super) fn render_chunked_response(
         }
     };
 
-    let encoding = match content_type {
-        // Prefer identity for streaming HTML so compressor setup does not delay the shell.
-        ChunkedContentType::Html => CompressionEncoding::Identity,
-        ChunkedContentType::Flight => CompressionEncoding::from_accept_encoding(accept_encoding),
-    };
+    let encoding = CompressionEncoding::from_accept_encoding(accept_encoding);
     let compressed_stream = compress_stream(byte_stream, encoding);
     let cookie_header = layout_cookie_header(context);
     let vary = match content_type {
@@ -1002,10 +998,13 @@ mod tests {
         time::{SystemTime, UNIX_EPOCH},
     };
 
+    use axum::body::to_bytes;
+    use futures::StreamExt;
     use rustc_hash::FxHashMap;
+    use tokio::sync::mpsc;
 
     use super::*;
-    use crate::server::{FallbackHtmlCache, config::Mode};
+    use crate::server::{FallbackHtmlCache, config::Mode, routing::app::cache::decompress_bytes};
 
     #[test]
     fn test_og_base_url_prefers_configured_origin() {
@@ -1078,6 +1077,68 @@ mod tests {
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
         let _ = fs::remove_dir_all(public_dir);
+    }
+
+    fn chunked_html_response(
+        accept_encoding: Option<&str>,
+    ) -> (http::Response<Body>, mpsc::Sender<Result<Vec<u8>, RariError>>) {
+        let state = Arc::new(ServerState::for_tests(Config::new(Mode::Production)));
+        let (sender, chunks) = mpsc::channel(4);
+        let response = render_chunked_response(
+            &state,
+            &empty_layout_context(),
+            ChunkedContentType::Html,
+            Bytes::from_static(b"<!DOCTYPE html>"),
+            Bytes::from_static(b"</html>"),
+            chunks,
+            false,
+            accept_encoding,
+        );
+        (response, sender)
+    }
+
+    #[tokio::test]
+    async fn test_streamed_html_is_compressed_without_holding_back_the_shell() {
+        for (accept, encoding) in [
+            ("gzip, deflate, br, zstd", CompressionEncoding::Zstd),
+            ("gzip, br", CompressionEncoding::Brotli),
+            ("gzip", CompressionEncoding::Gzip),
+        ] {
+            let (response, sender) = chunked_html_response(Some(accept));
+            assert_eq!(
+                response.headers().get("content-encoding").and_then(|v| v.to_str().ok()),
+                encoding.as_header_value()
+            );
+            let vary = response.headers().get("vary").and_then(|v| v.to_str().ok());
+            assert!(vary.is_some_and(|v| v.contains("Accept-Encoding")), "{vary:?}");
+
+            let mut body = response.into_body().into_data_stream();
+            let shell = time::timeout(Duration::from_secs(5), body.next())
+                .await
+                .expect("shell must arrive before the page renders")
+                .expect("shell chunk")
+                .expect("shell bytes");
+            assert!(!shell.is_empty());
+
+            sender.send(Ok(b"<main>late</main>".to_vec())).await.expect("send page");
+            drop(sender);
+
+            let mut received = shell.to_vec();
+            while let Some(chunk) = body.next().await {
+                received.extend_from_slice(&chunk.expect("page bytes"));
+            }
+            let html = decompress_bytes(&received.into(), encoding).await.expect("valid stream");
+            assert_eq!(html, Bytes::from_static(b"<!DOCTYPE html><main>late</main></html>"));
+        }
+    }
+
+    #[tokio::test]
+    async fn test_streamed_html_stays_plain_without_accept_encoding() {
+        let (response, sender) = chunked_html_response(None);
+        drop(sender);
+        assert!(!response.headers().contains_key("content-encoding"));
+        let body = to_bytes(response.into_body(), usize::MAX).await.expect("body");
+        assert_eq!(body, Bytes::from_static(b"<!DOCTYPE html></html>"));
     }
 
     fn empty_layout_context() -> LayoutRenderContext {
