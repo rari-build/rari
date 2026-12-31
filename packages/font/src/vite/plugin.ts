@@ -37,6 +37,7 @@ import { contentHash, resolvePluginPaths } from './utils'
 const LOCAL_ID = '@rari/font/local'
 const GOOGLE_ID = '@rari/font/google'
 const CSS_PREFIX = '\0rari-font-css:'
+const CSS_ID_FILTER = new RegExp(`^${CSS_PREFIX}`)
 const FONT_EXT_RE = /\.(?:woff2?|ttf|otf)$/i
 
 export interface FontTransformResult {
@@ -888,30 +889,39 @@ export function createFontPlugin(host: FontPluginHost): Plugin {
         silenceEmittedFontCssUrls(environment.build, emittedPublicUrls)
       }
     },
-    resolveId(id) {
-      if (id.startsWith(CSS_PREFIX)) return id
-      return null
+    resolveId: {
+      filter: { id: CSS_ID_FILTER },
+      handler(id) {
+        if (id.startsWith(CSS_PREFIX)) return id
+        return null
+      },
     },
-    load(id) {
-      if (!id.startsWith(CSS_PREFIX)) return null
-      return cssModules.get(id) ?? null
+    load: {
+      filter: { id: CSS_ID_FILTER },
+      handler(id) {
+        if (!id.startsWith(CSS_PREFIX)) return null
+        return cssModules.get(id) ?? null
+      },
     },
-    async transform(code, id) {
-      const result = await transformFontSource(code, id, projectRoot, assetsDir)
-      if (result == null) return null
+    transform: {
+      filter: { code: '@rari/font/' },
+      async handler(code, id) {
+        const result = await transformFontSource(code, id, projectRoot, assetsDir)
+        if (result == null) return null
 
-      for (const entry of result.cssModules) cssModules.set(entry.id, entry.css)
-      for (const asset of result.assets) {
-        pendingAssets.set(asset.fileName, asset.source)
-        emittedPublicUrls.add(publicFontUrl(asset.fileName))
-      }
-      for (const url of result.preloadUrls) {
-        const format = fontFormatFromExt(path.extname(url).toLowerCase())
-        host.addClientHeadExtraTag(
-          `<link rel="preload" href="${url}" as="font" type="${fontMimeType(format)}" crossorigin />`,
-        )
-      }
-      return { code: result.code, map: null }
+        for (const entry of result.cssModules) cssModules.set(entry.id, entry.css)
+        for (const asset of result.assets) {
+          pendingAssets.set(asset.fileName, asset.source)
+          emittedPublicUrls.add(publicFontUrl(asset.fileName))
+        }
+        for (const url of result.preloadUrls) {
+          const format = fontFormatFromExt(path.extname(url).toLowerCase())
+          host.addClientHeadExtraTag(
+            `<link rel="preload" href="${url}" as="font" type="${fontMimeType(format)}" crossorigin />`,
+          )
+        }
+        return { code: result.code, map: null }
+      },
     },
     generateBundle() {
       for (const [fileName, source] of pendingAssets) {

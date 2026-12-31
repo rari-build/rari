@@ -10,7 +10,9 @@ import { resolvePluginPaths } from '@/shared/utils/vite-aliases'
 import { readImageDimensions } from './dimensions'
 
 const IMAGE_EXT_RE = /\.(?:avif|gif|jpe?g|png|webp)$/i
+const IMAGE_ID_FILTER = /\.(?:avif|gif|jpe?g|png|webp)(?:[?#]|$)/i
 const VIRTUAL_PREFIX = '\0rari-static-image:'
+const VIRTUAL_ID_FILTER = new RegExp(`^${VIRTUAL_PREFIX}`)
 const BYPASS_QUERY = 'rari-static-bypass'
 const VITE_NATIVE_IMAGE_QUERIES = new Set(['raw', 'url', 'inline', 'no-inline'])
 const VIRTUAL_IMPORTER_PREFIXES = ['\0ssr-virtual:', '\0virtual:'] as const
@@ -330,32 +332,38 @@ export function createStaticImagePlugin(): Plugin {
       if (!isBuildCommand) return
       beginStaticImageSourceMapBuild(clientOutDir)
     },
-    async resolveId(id, importer) {
-      if (importer == null || importer === '') return null
-      if (!isStaticImageModuleId(id)) return null
+    resolveId: {
+      filter: { id: IMAGE_ID_FILTER },
+      async handler(id, importer) {
+        if (importer == null || importer === '') return null
+        if (!isStaticImageModuleId(id)) return null
 
-      const resolved = await this.resolve(id, importer, { skipSelf: true })
-      if (resolved == null || resolved.id === '') return null
+        const resolved = await this.resolve(id, importer, { skipSelf: true })
+        if (resolved == null || resolved.id === '') return null
 
-      const filePath = stripQuery(resolved.id)
-      if (!fs.existsSync(filePath)) return null
-      return VIRTUAL_PREFIX + filePath
+        const filePath = stripQuery(resolved.id)
+        if (!fs.existsSync(filePath)) return null
+        return VIRTUAL_PREFIX + filePath
+      },
     },
-    load(id) {
-      if (!id.startsWith(VIRTUAL_PREFIX)) return null
+    load: {
+      filter: { id: VIRTUAL_ID_FILTER },
+      handler(id) {
+        if (!id.startsWith(VIRTUAL_PREFIX)) return null
 
-      const filePath = id.slice(VIRTUAL_PREFIX.length)
-      const built = buildStaticImageModule(filePath, assetsDir)
-      setSourceMapEntry(sourceByPublicPath, built.publicPath, filePath)
-      writeSourceMap(clientOutDir, sourceByPublicPath)
+        const filePath = id.slice(VIRTUAL_PREFIX.length)
+        const built = buildStaticImageModule(filePath, assetsDir)
+        setSourceMapEntry(sourceByPublicPath, built.publicPath, filePath)
+        writeSourceMap(clientOutDir, sourceByPublicPath)
 
-      this.emitFile({
-        type: 'asset',
-        fileName: built.fileName,
-        source: built.source,
-      })
+        this.emitFile({
+          type: 'asset',
+          fileName: built.fileName,
+          source: built.source,
+        })
 
-      return built.code
+        return built.code
+      },
     },
     watchChange(id, change) {
       if (change.event !== 'delete') return

@@ -54,13 +54,13 @@ describe('@rari/font loading', () => {
 
   it('points rari/font imports at the new package', () => {
     const { resolveId } = createMovedFontImportGuard()
-    if (typeof resolveId !== 'function') throw new TypeError('guard has no resolveId hook')
+    if (typeof resolveId !== 'object') throw new TypeError('guard has no resolveId hook')
     const context = {
       error(message: string): never {
         throw new Error(message)
       },
     }
-    const resolve = (id: string): unknown => Reflect.apply(resolveId, context, [id])
+    const resolve = (id: string): unknown => Reflect.apply(resolveId.handler, context, [id])
 
     expect(() => resolve('rari/font/local')).toThrow(FONT_MOVED_MESSAGE)
     expect(() => resolve('rari/font/google')).toThrow(FONT_MOVED_MESSAGE)

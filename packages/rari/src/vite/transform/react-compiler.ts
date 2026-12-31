@@ -11,6 +11,11 @@ export type ReactCompilerPluginMode = 'app' | 'library'
 
 export const REACT_COMPILER_CODE_FILTER = /forwardRef|memo|\b(?:[A-Z]|use[A-Z0-9])/
 
+const COMPILER_ID_FILTER = {
+  include: /\.[cm]?[jt]sx?(?:[?#]|$)/,
+  exclude: /^[^?#]*\/(?:node_modules|dist)\//,
+}
+
 const DEFAULT_INCLUDE_RE = /\.[cm]?[jt]sx?$/
 const USE_MEMO_DIRECTIVE_RE = /['"]use memo['"]/
 
@@ -99,47 +104,51 @@ export function createReactCompilerPlugin(
       fastRefresh =
         !config.isProduction && config.command === 'serve' && config.server.hmr !== false
     },
-    async transform(code, id) {
-      if (!matchesCompilerId(id)) return null
-      const filename = stripQuery(id)
-      if (mode === 'library' && !LIBRARY_COMPONENT_RE.test(filename)) return null
-      if (hasTopLevelUseServerDirective(code)) return null
+    transform: {
+      filter: { id: COMPILER_ID_FILTER },
+      async handler(code, id) {
+        if (!matchesCompilerId(id)) return null
+        const filename = stripQuery(id)
+        if (mode === 'library' && !LIBRARY_COMPONENT_RE.test(filename)) return null
 
-      if (mode === 'app') {
-        const isClient = this.environment.config.consumer !== 'server'
-        // Compiler + Fast Refresh are client-only; leave RSC/SSR to Vite oxc.
-        if (!isClient) return null
-      }
+        if (mode === 'app') {
+          const isClient = this.environment.config.consumer !== 'server'
+          // Compiler + Fast Refresh are client-only; leave RSC/SSR to Vite oxc.
+          if (!isClient) return null
+        }
 
-      const { transform } = oxc ?? (await loadOxc(message => this.error(message)))
-      const shouldCompile = shouldApplyReactCompiler(code, options)
+        if (hasTopLevelUseServerDirective(code)) return null
 
-      const result = await transform(filename, code, {
-        jsx: {
-          runtime: 'automatic',
-          development: jsxDevelopment,
-          importSource: 'react',
-          refresh: fastRefresh,
-        },
-        reactCompiler: shouldCompile ? options : false,
-        sourcemap,
-      })
+        const { transform } = oxc ?? (await loadOxc(message => this.error(message)))
+        const shouldCompile = shouldApplyReactCompiler(code, options)
 
-      const diagnostics = result.errors.map(error => {
-        const codeframe = error.codeframe
-        if (codeframe != null && codeframe !== '') return `${error.message}\n${codeframe}`
-        return error.message
-      })
+        const result = await transform(filename, code, {
+          jsx: {
+            runtime: 'automatic',
+            development: jsxDevelopment,
+            importSource: 'react',
+            refresh: fastRefresh,
+          },
+          reactCompiler: shouldCompile ? options : false,
+          sourcemap,
+        })
 
-      if (result.fatal) {
-        const message = diagnostics.join('\n\n')
-        this.error(message !== '' ? message : 'React Compiler transform failed.')
-      }
-      for (const diagnostic of diagnostics) {
-        this.warn(diagnostic)
-      }
+        const diagnostics = result.errors.map(error => {
+          const codeframe = error.codeframe
+          if (codeframe != null && codeframe !== '') return `${error.message}\n${codeframe}`
+          return error.message
+        })
 
-      return { code: result.code, map: result.map }
+        if (result.fatal) {
+          const message = diagnostics.join('\n\n')
+          this.error(message !== '' ? message : 'React Compiler transform failed.')
+        }
+        for (const diagnostic of diagnostics) {
+          this.warn(diagnostic)
+        }
+
+        return { code: result.code, map: result.map }
+      },
     },
   }
 }
