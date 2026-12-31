@@ -362,7 +362,7 @@ ci-generate-snapshot: ci-create-snapshot-placeholder
 ci-rust-check:
     cargo fmt --all -- --check
     cargo clippy --all-targets --all-features -- -D warnings
-    cargo test --all-features
+    cargo nextest run --all-features
 
 # Build the use-cache native addon and stage the platform package for CI
 ci-prepare-use-cache-addon:

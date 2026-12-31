@@ -631,6 +631,10 @@ mod tests {
         (dir, custom_store(&name).expect("registered"))
     }
 
+    fn ignore_tags_from_other_tests(store: &Arc<CustomStore>) {
+        STORES.lock().retain(|_, registered| !Arc::ptr_eq(registered, store));
+    }
+
     async fn write(store: &CustomStore, key: &str, tag: &str, since: u64) {
         let ttl = Duration::from_mins(1);
         store.write(key, b"\x00\xff", ttl, vec![tag.to_string()], since).await.expect("write");
@@ -792,6 +796,7 @@ mod tests {
     #[tokio::test]
     async fn entries_with_a_tag_that_is_no_longer_watched_are_not_served() {
         let (_dir, store) = store().await;
+        ignore_tags_from_other_tests(&store);
         let first = ["unwatched-first".to_string()];
         let rest: Vec<String> =
             (0..MAX_WATCHED_TAGS.get()).map(|index| format!("unwatched-{index}")).collect();
