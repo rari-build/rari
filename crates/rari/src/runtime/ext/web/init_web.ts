@@ -21,6 +21,7 @@ import {
   lazyStreams,
   lazyTimers,
   lazyUrl,
+  lazyUrlPattern,
 } from './shared_loaders.ts'
 import './init_errors.ts'
 
@@ -133,4 +134,5 @@ applyToGlobal({
   ImageData: propNonEnumerableLazyLoaded(m => m.ImageData, lazyImageData),
   URL: propNonEnumerableLazyLoaded(m => m.URL, lazyUrl),
   URLSearchParams: propNonEnumerableLazyLoaded(m => m.URLSearchParams, lazyUrl),
+  URLPattern: propNonEnumerableLazyLoaded(m => m.URLPattern, lazyUrlPattern),
 })

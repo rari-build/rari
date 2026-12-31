@@ -1,11 +1,7 @@
 import type { ProxyConfig, ProxyManifest, ProxyRule } from '@/proxy/http/types'
-import { extractStaticRules } from './static-rules'
+import { readsRequestData } from './request-data'
+import { CONFIG_OBJECT_EXPORT_REGEX, extractStaticRules } from './static-rules'
 
-const REQUEST_DATA_REGEX =
-  /\.(?:cookies|headers|searchParams|geo|ip|method)\b|\bwaitUntil\b|\bfetch\s*\(|RariResponse\.json\b|\bawait\b/
-
-const CONFIG_EXPORT_REGEX = /export\s+const\s+config\s*=/
-const CONFIG_OBJECT_EXPORT_REGEX = /export\s+const\s+config\s*=\s*\{/
 const OBJECT_MATCHER_REGEX = /matcher\s*:\s*\{/
 const STRING_MATCHER_REGEX = /matcher\s*:\s*(['"`])([^'"`]+)\1/
 const ARRAY_MATCHER_REGEX = /matcher\s*:\s*\[([^\]]*)\]/
@@ -944,7 +940,6 @@ function extractMatcher(code: string): {
   readonly matcher?: ProxyConfig['matcher']
   readonly forceRuntime: boolean
 } {
-  if (!CONFIG_EXPORT_REGEX.test(code)) return { forceRuntime: false }
   if (!CONFIG_OBJECT_EXPORT_REGEX.test(code)) return { forceRuntime: false }
 
   const configObject = extractExportedConfigObject(code)
@@ -1009,7 +1004,7 @@ export function analyzeProxySource(code: string): ProxyAnalysis {
 
 export function getProxyRuntimeWarning(proxyFile: string, code: string): string | undefined {
   const { dynamicLine } = analyzeProxySource(code)
-  if (dynamicLine == null || REQUEST_DATA_REGEX.test(code)) return undefined
+  if (dynamicLine == null || readsRequestData(code)) return undefined
   return `[rari] ${proxyFile} runs JavaScript on every request it matches, because of line ${dynamicLine}. A proxy that only redirects or rewrites exact paths, like \`pathname === '/old'\` or \`['/a', '/b'].includes(pathname)\`, becomes static rules that don't need it.`
 }
 

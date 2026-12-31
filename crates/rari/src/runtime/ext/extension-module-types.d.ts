@@ -1,6 +1,7 @@
 type DenoWebEventModule = typeof import('ext:deno_web/02_event.js')
 type DenoWebAbortSignalModule = typeof import('ext:deno_web/03_abort_signal.js')
 type DenoWebUrlModule = typeof import('ext:deno_web/00_url.js')
+type DenoWebUrlPatternModule = typeof import('ext:deno_web/01_urlpattern.js')
 type DenoWebFileModule = typeof import('ext:deno_web/09_file.js')
 type DenoWebTimersModule = typeof import('ext:deno_web/02_timers.js')
 type DenoWebDomExceptionModule = typeof import('ext:deno_web/01_dom_exception.js')

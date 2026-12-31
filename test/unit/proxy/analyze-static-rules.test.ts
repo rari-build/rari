@@ -280,6 +280,72 @@ describe('proxies that match their static rules', () => {
   })
 })
 
+describe('module-level code around a static proxy', () => {
+  const proxy = bodyOf(PATHNAME, `if (pathname === '/a') ${redirectTo('/new')}`, NEXT)
+
+  it.each([
+    ['an identifier', "const options = { matcher: '/x' }\nexport const config = options"],
+    ['a named export', "const config = { matcher: '/x' }\nexport { config }"],
+    ['an aliased export', "const options = { matcher: '/x' }\nexport { options as config }"],
+    ['a re-export', "export { config } from './config'"],
+    ['a generic annotation', "export const config: Partial<ProxyConfig> = { matcher: '/x' }"],
+    ['a parenthesized object', "export const config = ({ matcher: '/x' })"],
+    ['a let binding', "export let config = { matcher: '/x' }"],
+    ['a later declarator', "export const a = 1, config = { matcher: '/x' }"],
+  ])('stays in JavaScript when config is exported as %s', (_name, config) => {
+    expect(analyzeProxySource(`${config}\n${proxy}`)).toMatchObject(RUNTIME)
+  })
+
+  it.each([
+    ['annotated', "export const config: ProxyConfig = { matcher: '/x' }"],
+    ['checked with satisfies', "export const config = { matcher: '/x' } satisfies ProxyConfig"],
+  ])('keeps the matcher of a config that is %s', (_name, config) => {
+    expect(analyzeProxySource(`${config}\n${proxy}`)).toEqual({
+      requiresRuntime: false,
+      rules: [rule('/a', '/new')],
+      matcher: '/x',
+    })
+  })
+
+  it.each([
+    ['a call', 'const ready = setup()'],
+    ['an awaited value', 'const ready = await load()'],
+    ['an exported call', 'export const ready = setup()'],
+    ['a nested call', 'const options = { list: [setup()] }'],
+    ['a computed key', 'const options = { [setup()]: 1 }'],
+    ['a spread', 'const list = [...load()]'],
+    ['a constructor', 'const client = new Client()'],
+    ['an interpolated call', `const label = \`\${setup()}\``],
+    ['an exported class', 'export class Client { static ready = setup() }'],
+  ])('stays in JavaScript when the module runs %s', (_name, statement) => {
+    expect(analyzeProxySource(`${statement}\n${proxy}`)).toMatchObject(RUNTIME)
+  })
+
+  it.each([
+    ['literals', "const options = { list: ['/x', -1, null, /x/], name: `x` } as const"],
+    [
+      'functions',
+      'const later = () => setup()\nexport const also = function () { return setup() }',
+    ],
+    ['uninitialized variables', 'let cached: string | undefined'],
+  ])('stays static next to %s', (_name, statement) => {
+    expect(analyzeProxySource(`${statement}\n${proxy}`)).toEqual({
+      requiresRuntime: false,
+      rules: [rule('/a', '/new')],
+    })
+  })
+
+  it('extracts long conditions in order', () => {
+    const paths = Array.from({ length: 10_000 }, (_, index) => `/old-${index}`)
+    const condition = paths.map(path => `pathname === '${path}'`).join(' || ')
+
+    expect(analyzeProxySource(proxyWith(`if (${condition}) ${redirectTo('/new')}`))).toEqual({
+      requiresRuntime: false,
+      rules: paths.map(path => rule(path, '/new')),
+    })
+  })
+})
+
 describe('getProxyRuntimeWarning', () => {
   function warningFor(...statements: readonly string[]) {
     return getProxyRuntimeWarning('src/proxy.ts', bodyOf(PATHNAME, ...statements, NEXT))
@@ -302,5 +368,26 @@ describe('getProxyRuntimeWarning', () => {
     ['proxies that read the method', "request.method === 'GET' && pathname === '/a'"],
   ])('stays quiet for %s', (_name, condition) => {
     expect(warningFor(`if (${condition}) ${redirectTo('/new')}`)).toBeUndefined()
+  })
+
+  it.each([
+    ['a comment', '// request.cookies and fetch(url)'],
+    ['a string', "const note = 'request.headers, await fetch(url)'"],
+    ['a template', 'const note = `request.method`'],
+  ])('is not silenced by %s', (_name, statement) => {
+    expect(
+      warningFor(statement, `if (pathname.startsWith('/a')) ${redirectTo('/new')}`),
+    ).toBeDefined()
+  })
+
+  it.each([
+    ['fetch', 'fetch(pathname)'],
+    ['await', 'await check(pathname)'],
+    ['waitUntil', 'event.waitUntil(log())'],
+    ['a JSON response', 'return RariResponse.json({})'],
+    ['interpolated headers', `const id = \`\${request.headers.get('id')}\``],
+  ])('stays quiet for proxies that use %s', (_name, statement) => {
+    const code = bodyOf(PATHNAME, statement, NEXT).replace('function', 'async function')
+    expect(getProxyRuntimeWarning('src/proxy.ts', code)).toBeUndefined()
   })
 })

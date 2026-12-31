@@ -776,6 +776,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn installs_url_pattern_for_proxy_matchers() {
+        let runtime = JsExecutionRuntime::with_pool_size(None, 1);
+        let matched = runtime
+            .execute_script(
+                "probe_url_pattern".into(),
+                r"(() => {
+                    const pattern = new URLPattern({ pathname: '/docs/:page' });
+                    return {
+                        page: pattern.exec({ pathname: '/docs/intro' })?.pathname.groups.page,
+                        other: pattern.test({ pathname: '/blog/intro' }),
+                    };
+                })()"
+                    .into(),
+            )
+            .await
+            .expect("probe script should run");
+
+        assert_eq!(matched["page"], "intro");
+        assert_eq!(matched["other"], false);
+    }
+
+    #[tokio::test]
     async fn installs_navigator_but_not_browser_only_globals() {
         let runtime = JsExecutionRuntime::with_pool_size(None, 1);
         let globals = runtime

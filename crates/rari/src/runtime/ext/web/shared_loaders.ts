@@ -29,6 +29,9 @@ export const lazyAbortSignal = lazyExtScript<DenoWebAbortSignalModule>(
   'ext:deno_web/03_abort_signal.js',
 )
 export const lazyUrl = lazyExtScript<DenoWebUrlModule>('ext:deno_web/00_url.js')
+export const lazyUrlPattern = lazyExtScript<DenoWebUrlPatternModule>(
+  'ext:deno_web/01_urlpattern.js',
+)
 export const lazyDomException = lazyExtScript<DenoWebDomExceptionModule>(
   'ext:deno_web/01_dom_exception.js',
 )
