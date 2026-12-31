@@ -1,5 +1,6 @@
 import type { IncomingMessage } from 'node:http'
 import type {
+  BuildEnvironmentOptions,
   Connect,
   CSSModulesOptions,
   Plugin,
@@ -1172,11 +1173,10 @@ function ensureRariFrameworkGroups(
   }
   if (hasOwnedFrameworkGroups) return
 
-  const appGroups = [...userGroups]
   for (const { name, packages, priority } of FRAMEWORK_CHUNKS) {
     const frameworkGroup = {
       debugName: `rari-framework:${name}`,
-      name: (moduleId: string) => (belongsToPackages(moduleId, packages, appGroups) ? name : null),
+      name: (moduleId: string) => (belongsToPackages(moduleId, packages, userGroups) ? name : null),
       priority,
     }
     rariFrameworkGroupOwners.set(frameworkGroup, userGroups)
@@ -1188,11 +1188,15 @@ function applyRariBuildCodeSplitting(config: UserConfig): void {
   config.build ??= {}
   config.build.rolldownOptions ??= {}
   config.build.rolldownOptions.input = { main: VIRTUAL_CLIENT_ENTRY }
-  config.build.rolldownOptions.output ??= {}
+  splitFrameworkChunks(config.build)
+}
 
-  const outputs = Array.isArray(config.build.rolldownOptions.output)
-    ? config.build.rolldownOptions.output
-    : [config.build.rolldownOptions.output]
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types
+function splitFrameworkChunks(build: Pick<BuildEnvironmentOptions, 'rolldownOptions'>): void {
+  build.rolldownOptions ??= {}
+  build.rolldownOptions.output ??= {}
+  const { output: configured } = build.rolldownOptions
+  const outputs = Array.isArray(configured) ? configured : [configured]
 
   for (const output of outputs) {
     if (output.codeSplitting !== false && typeof output.codeSplitting !== 'object') {
@@ -2135,8 +2139,10 @@ ${clientTransformedCode}`
     configResolved(config) {
       const paths = resolvePluginPaths(config)
       resolvedAssetsDir = paths.assetsDir
-      if (config.command === 'build')
+      if (config.command === 'build') {
         assertSupportedOutDir(paths.projectRoot, config.environments.client.build.outDir)
+        splitFrameworkChunks(config.environments.client.build)
+      }
       resolvedClientOutDir = resolveClientOutDir(paths.projectRoot)
       resolvedDistRoot = resolveDistRoot(paths.projectRoot)
       Object.assign(resolvedAlias, readViteAliases(config))
