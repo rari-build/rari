@@ -111,6 +111,18 @@ describe('cssLayerOrder', () => {
   })
 })
 
+describe('cssLayerOrder on broken css', () => {
+  it.each([
+    ['an unterminated comment', '/*'],
+    ['a trailing escape', '\\'],
+  ])('stays fast when many comments precede %s', (_, ending) => {
+    const css = `@layer ${'/**/'.repeat(26)}${ending}`
+    const start = performance.now()
+    cssLayerOrder(css)
+    expect(performance.now() - start).toBeLessThan(200)
+  })
+})
+
 describe('layer use', () => {
   it('counts named, unnamed and imported layers', () => {
     expect(usesCssLayers('@layer { .x {} }')).toBe(true)
