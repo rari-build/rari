@@ -1,5 +1,5 @@
 import type { ViteDevServer } from 'vite-plus'
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
@@ -33,8 +33,8 @@ const server = require('node:http').createServer((request, response) => {
       response.statusCode = 403
       return response.end()
     }
-    const { action, component_id, filePath } = JSON.parse(body)
-    accepted.push([request.url, action, component_id ?? filePath].filter(Boolean).join(' '))
+    const { action, component_id, filePath, hrefs } = JSON.parse(body)
+    accepted.push([request.url, action, component_id ?? filePath ?? hrefs].filter(Boolean).join(' '))
     response.end(JSON.stringify({ success: true }))
   })
 })
@@ -101,7 +101,7 @@ describe.skipIf(process.platform === 'win32')('requests from the Vite plugin', (
     await server.close()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
-    await rm(root, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   })
 
   it('carry the token the rari server expects', { timeout: 30_000 }, async () => {
@@ -137,26 +137,38 @@ describe.skipIf(process.platform === 'win32')('requests from the Vite plugin', (
     expect(await accepted()).toEqual(before)
   })
 
-  it('reload the page when a layout imports another stylesheet', { timeout: 30_000 }, async () => {
-    const client = server.environments.client
-    const entry = await client.moduleGraph.ensureEntryFromUrl('virtual:rari-entry-client.ts')
-    const invalidated = vi.spyOn(client.moduleGraph, 'invalidateModule')
-    const sent = vi.spyOn(client.hot, 'send')
-    const reloads = () => sent.mock.calls.filter(([payload]) => isLayoutCssReload(payload)).length
-    const layout = path.join(root, 'src/app/layout.tsx')
-    const saveLayout = async (source: string) => {
-      await writeFile(layout, source)
-      server.watcher.emit('change', layout)
-    }
-    const updates = () =>
-      sent.mock.calls.filter(([event]) => event === 'rari:server-component-updated').length
+  it(
+    'reload the page when the stylesheets a layout imports change',
+    { timeout: 30_000 },
+    async () => {
+      const client = server.environments.client
+      const entry = await client.moduleGraph.ensureEntryFromUrl('virtual:rari-entry-client.ts')
+      const invalidated = vi.spyOn(client.moduleGraph, 'invalidateModule')
+      const sent = vi.spyOn(client.hot, 'send')
+      const reloads = () => sent.mock.calls.filter(([payload]) => isLayoutCssReload(payload)).length
+      const layout = path.join(root, 'src/app/layout.tsx')
+      const saveLayout = async (source: string) => {
+        await writeFile(`${layout}.tmp`, source)
+        await rename(`${layout}.tmp`, layout)
+        server.watcher.emit('change', layout)
+      }
+      const layoutCssUpdates = async () =>
+        (await accepted()).flatMap(line => line.split('/_rari/hmr set-layout-css ').slice(1))
+      const updates = () =>
+        sent.mock.calls.filter(([event]) => event === 'rari:server-component-updated').length
 
-    await saveLayout(APP_FILES['src/app/layout.tsx'].replaceAll('main', 'section'))
-    await expect.poll(updates, POLL).toBeGreaterThan(0)
-    expect(reloads()).toBe(0)
+      await saveLayout(APP_FILES['src/app/layout.tsx'].replaceAll('main', 'section'))
+      await expect.poll(updates, POLL).toBeGreaterThan(0)
+      expect(reloads()).toBe(0)
 
-    await saveLayout(`import './extra.css'\n${APP_FILES['src/app/layout.tsx']}`)
-    await expect.poll(reloads, POLL).toBe(1)
-    expect(invalidated).toHaveBeenCalledWith(entry)
-  })
+      await saveLayout(`import './extra.css'\n${APP_FILES['src/app/layout.tsx']}`)
+      await expect.poll(reloads, POLL).toBe(1)
+      expect(invalidated).toHaveBeenCalledWith(entry)
+      expect(await layoutCssUpdates()).toEqual(['/src/app/extra.css,/src/app/globals.css'])
+
+      await saveLayout(APP_FILES['src/app/layout.tsx'])
+      await expect.poll(reloads, POLL).toBe(2)
+      expect((await layoutCssUpdates()).at(-1)).toBe('/src/app/globals.css')
+    },
+  )
 })

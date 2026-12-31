@@ -7,6 +7,7 @@ use std::{
 
 use cow_utils::CowUtils;
 use dashmap::DashMap;
+use parking_lot::RwLock;
 use rustc_hash::FxHashSet;
 use tokio::fs;
 
@@ -15,6 +16,13 @@ use crate::{error::RariError, server::routing::app_router::AppRouteMatch};
 pub(crate) const CLIENT_HEAD_FILE: &str = "rari-client-head.html";
 
 static CLIENT_HEADS: LazyLock<DashMap<PathBuf, String>> = LazyLock::new(DashMap::new);
+
+static DEV_LAYOUT_CSS: LazyLock<RwLock<String>> =
+    LazyLock::new(|| RwLock::new(env::var("RARI_DEV_LAYOUT_CSS").unwrap_or_default()));
+
+pub(crate) fn set_dev_layout_css(hrefs: &[String]) {
+    *DEV_LAYOUT_CSS.write() = hrefs.join(",");
+}
 
 pub(crate) async fn load_client_head_file(public_dir: &Path, use_cache: bool) -> Option<String> {
     let path = public_dir.join(CLIENT_HEAD_FILE);
@@ -316,7 +324,7 @@ impl HtmlShell {
         Self::generate_dev_client_head_with_css(
             vite_host,
             vite_port,
-            env::var("RARI_DEV_LAYOUT_CSS").ok().as_deref(),
+            Some(DEV_LAYOUT_CSS.read().as_str()),
         )
     }
 

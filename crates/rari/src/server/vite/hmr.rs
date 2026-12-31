@@ -17,7 +17,7 @@ use tokio::{fs, time};
 
 use crate::{
     error::RariError,
-    rendering::base::run_with_renderer_result,
+    rendering::{base::run_with_renderer_result, html_shell::set_dev_layout_css},
     rsc::extract_dependencies,
     server::{
         ServerState,
@@ -67,6 +67,9 @@ pub enum HmrRequest {
         #[serde(rename = "bundle_path")]
         bundle_path: String,
     },
+    SetLayoutCss {
+        hrefs: Vec<String>,
+    },
 }
 
 impl HmrRequest {
@@ -111,6 +114,10 @@ pub async fn handle_hmr_action(
         }
         HmrRequest::ReloadComponent { component_id, bundle_path } => {
             handle_reload_component(state, component_id, bundle_path).await
+        }
+        HmrRequest::SetLayoutCss { hrefs } => {
+            set_dev_layout_css(&hrefs);
+            Ok(Json(serde_json::json!({ "success": true })))
         }
     }
 }
