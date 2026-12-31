@@ -20,16 +20,20 @@ pub enum CompressionEncoding {
 impl CompressionEncoding {
     pub fn from_accept_encoding(accept_encoding: Option<&str>) -> Self {
         let accept = accept_encoding.unwrap_or("");
+        let mut best = (Self::Identity, accepted_quality(accept, &["identity"]).unwrap_or(0.0));
 
-        if accept.contains("zstd") {
-            Self::Zstd
-        } else if accept.contains("br") {
-            Self::Brotli
-        } else if accept.contains("gzip") {
-            Self::Gzip
-        } else {
-            Self::Identity
+        for (encoding, names) in [
+            (Self::Gzip, &["gzip", "x-gzip"][..]),
+            (Self::Brotli, &["br"][..]),
+            (Self::Zstd, &["zstd"][..]),
+        ] {
+            let quality = accepted_quality(accept, names).unwrap_or(0.0);
+            if quality > 0.0 && quality >= best.1 {
+                best = (encoding, quality);
+            }
         }
+
+        best.0
     }
 
     pub fn as_header_value(&self) -> Option<&'static str> {
@@ -40,6 +44,30 @@ impl CompressionEncoding {
             Self::Identity => None,
         }
     }
+}
+
+fn accepted_quality(accept: &str, names: &[&str]) -> Option<f32> {
+    accept.split(',').find_map(|item| {
+        let mut parts = item.split(';').map(str::trim);
+        let coding = parts.next()?;
+        names.iter().any(|name| coding.eq_ignore_ascii_case(name)).then(|| parse_quality(parts))
+    })
+}
+
+fn parse_quality<'a>(mut parameters: impl Iterator<Item = &'a str>) -> f32 {
+    parameters
+        .find_map(|parameter| {
+            let (name, value) = parameter.split_once('=')?;
+            name.trim().eq_ignore_ascii_case("q").then(|| {
+                value
+                    .trim()
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|quality| (0.0..=1.0).contains(quality))
+                    .unwrap_or(0.0)
+            })
+        })
+        .unwrap_or(1.0)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -463,5 +491,44 @@ mod tests {
             CompressionEncoding::Identity
         );
         assert_eq!(CompressionEncoding::from_accept_encoding(None), CompressionEncoding::Identity);
+    }
+
+    #[test]
+    fn test_rejected_encodings_are_never_chosen() {
+        for (header, expected) in [
+            ("gzip, br;q=0", CompressionEncoding::Gzip),
+            ("zstd;q=0, br; q=0.0, gzip", CompressionEncoding::Gzip),
+            ("ZSTD;Q=0, BR", CompressionEncoding::Brotli),
+            ("gzip;q=0", CompressionEncoding::Identity),
+            ("gzip;q=0, *", CompressionEncoding::Identity),
+            ("br;q=nope", CompressionEncoding::Identity),
+            ("br;q=NaN", CompressionEncoding::Identity),
+            ("brotli-like, xgzip", CompressionEncoding::Identity),
+            ("", CompressionEncoding::Identity),
+        ] {
+            assert_eq!(
+                CompressionEncoding::from_accept_encoding(Some(header)),
+                expected,
+                "{header:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_client_preference_decides_the_encoding() {
+        for (header, expected) in [
+            ("br;q=0.5, gzip;q=1.0", CompressionEncoding::Gzip),
+            ("gzip;q=0.8, br;q=0.8, zstd;q=0.8", CompressionEncoding::Zstd),
+            ("identity;q=1, gzip;q=0.5", CompressionEncoding::Identity),
+            ("identity, gzip", CompressionEncoding::Gzip),
+            ("identity;q=0, gzip;q=0.1", CompressionEncoding::Gzip),
+            ("x-gzip", CompressionEncoding::Gzip),
+        ] {
+            assert_eq!(
+                CompressionEncoding::from_accept_encoding(Some(header)),
+                expected,
+                "{header:?}"
+            );
+        }
     }
 }

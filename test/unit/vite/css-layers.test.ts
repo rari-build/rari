@@ -10,7 +10,32 @@ describe('cssLayerOrder', () => {
       '@layer a, b, c;',
     ],
     ['minified css', '@layer a{.x{top:0}}@layer b;', '@layer a, b;'],
-    ['layers inside media queries', '@media print { @layer a {} } @layer b {}', '@layer a, b;'],
+    [
+      'layers inside media queries',
+      '@media print { @layer a {} } @layer b {}',
+      '@media print{@layer a;}@layer b;',
+    ],
+    [
+      'a layer declared for print and then for everything',
+      '@media print { @layer a; } @layer b; @layer a;',
+      '@media print{@layer a;}@layer b, a;',
+    ],
+    [
+      'a conditional layer that is already declared',
+      '@layer a; @media print { @layer a {} @layer b {} }',
+      '@layer a;@media print{@layer b;}',
+    ],
+    [
+      'nested conditions',
+      '/* x */ @supports (display: grid) { .p {} @media print { @layer a { @layer b; } } }',
+      '@supports (display: grid){@media print{@layer a, a.b;}}',
+    ],
+    [
+      'conditions inside a layer',
+      '@layer a { @media print { @layer x; } @layer y; }',
+      '@layer a;@media print{@layer a.x;}@layer a.y;',
+    ],
+    ['layers nested in style rules', '.p { @layer a { top: 0 } } @layer b;', '@layer a, b;'],
     [
       'nested layers',
       '@layer a { @layer x, y; .p {} @layer z {} } @layer b;',
@@ -20,7 +45,17 @@ describe('cssLayerOrder', () => {
     [
       'layered imports',
       '@import url("https://x.test/a;b.css") layer(first) print; @layer a;',
+      '@media print{@layer first;}@layer a;',
+    ],
+    [
+      'unconditional layered imports',
+      '@import "x.css" layer(first); @layer a;',
       '@layer first, a;',
+    ],
+    [
+      'layered imports with a supports condition',
+      '@import "x.css" layer(a) supports((display: grid) and (gap: 1px)) screen and (width > 1px);',
+      '@supports ((display: grid) and (gap: 1px)){@media screen and (width > 1px){@layer a;}}',
     ],
     ['comments', '/* @layer no; */ @layer a /* , no */, b;', '@layer a, b;'],
     ['strings', '.x { content: "@layer no; {" } @layer a;', '@layer a;'],
@@ -42,5 +77,7 @@ describe('layer use', () => {
     expect(isOnlyCssLayerOrder('@layer a,b\n')).toBe(true)
     expect(isOnlyCssLayerOrder('@layer a,b;.x{top:0}')).toBe(false)
     expect(isOnlyCssLayerOrder('@layer a{.x{top:0}}')).toBe(false)
+    expect(isOnlyCssLayerOrder('@supports (a:b){@media print{@layer a;}}@layer b;')).toBe(true)
+    expect(isOnlyCssLayerOrder('@media print{@layer a;.x{top:0}}')).toBe(false)
   })
 })
