@@ -542,7 +542,7 @@ mod tests {
     use tower::ServiceExt;
 
     use super::*;
-    use crate::server::config::Mode;
+    use crate::{rendering::html_shell::HtmlShell, server::config::Mode};
 
     async fn post_to_dev_server(uri: &str, body: &Value) -> StatusCode {
         post_with_token(uri, body, Some("expected"), None).await
@@ -605,6 +605,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn new_pages_link_the_layout_css_the_dev_server_last_sent() {
+        for (hrefs, linked, dropped) in [
+            (json!(["/src/a.css", "/src/b.css"]), Some("/src/a.css"), "/src/c.css"),
+            (json!(["/src/b.css"]), Some("/src/b.css"), "/src/a.css"),
+            (json!([]), None, "/src/b.css"),
+        ] {
+            let body = json!({ "action": "set-layout-css", "hrefs": hrefs });
+            let status = post_with_token("/_rari/hmr", &body, Some("t"), Some("t")).await;
+            assert_eq!(status, StatusCode::OK);
+
+            let head = HtmlShell::generate_dev_client_head("localhost", 5173);
+            assert!(linked.is_none_or(|href| head.contains(href)), "{head}");
+            assert!(!head.contains(dropped), "{head}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_stranger_cannot_reach_the_other_code_loading_endpoints() {
         let client = json!({ "component_id": "a", "file_path": "src/a.tsx", "export_name": "a" });
         assert_eq!(
@@ -616,6 +633,7 @@ mod tests {
             json!({ "action": "reload-component", "component_id": "a", "bundle_path": "a.js" }),
             json!({ "action": "reload", "componentId": "a", "filePath": "src/a.tsx" }),
             json!({ "action": "invalidate-api-route", "filePath": "src/a.ts" }),
+            json!({ "action": "set-layout-css", "hrefs": ["/src/a.css"] }),
         ] {
             assert_eq!(
                 post_to_dev_server("/_rari/hmr", &body).await,

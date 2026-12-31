@@ -289,9 +289,19 @@ export class HMRCoordinator {
     throw new Error(message)
   }
 
-  private async notifyRustServer(componentId: string, bundlePath: string): Promise<void> {
-    const relativeBundlePath = this.relativeBundlePathInsideProject(bundlePath)
+  async updateLayoutCss(hrefs: readonly string[]): Promise<void> {
+    await this.postHmrAction({ action: 'set-layout-css', hrefs })
+  }
 
+  private async notifyRustServer(componentId: string, bundlePath: string): Promise<void> {
+    await this.postHmrAction({
+      action: 'reload-component',
+      component_id: componentId,
+      bundle_path: this.relativeBundlePathInsideProject(bundlePath),
+    })
+  }
+
+  private async postHmrAction(action: Readonly<Record<string, unknown>>): Promise<void> {
     try {
       const serverUrl = this.server.url
       if (serverUrl == null) throw new Error('The rari server is not running')
@@ -299,11 +309,7 @@ export class HMRCoordinator {
       const response = await fetch(`${serverUrl}/_rari/hmr`, {
         method: 'POST',
         headers: this.server.requestHeaders,
-        body: JSON.stringify({
-          action: 'reload-component',
-          component_id: componentId,
-          bundle_path: relativeBundlePath,
-        }),
+        body: JSON.stringify(action),
       })
 
       await throwIfNotOk(response)
