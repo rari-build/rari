@@ -79,6 +79,10 @@ pub fn response_cache_key(
     response::ResponseCache::append_origin_partition(key, origin)
 }
 
+pub fn navigation_render_mode(reused_layouts: &[String]) -> String {
+    format!("rsc+{}", reused_layouts.len())
+}
+
 pub fn rsc_vary_header(cookie_header: Option<&str>, router_state_sensitive: bool) -> String {
     let mut headers = HeaderMap::new();
     let mut parts: Vec<&str> = Vec::new();
@@ -185,6 +189,18 @@ mod tests {
         let key =
             response::ResponseCache::generate_static_fast_cache_key("/", Some(&filtered), None);
         assert_eq!(key, "/?page=2");
+    }
+
+    #[test]
+    fn link_clicks_are_kept_apart_by_how_many_layouts_they_reuse() {
+        let key = |reused: &[&str]| {
+            let reused: Vec<String> = reused.iter().map(ToString::to_string).collect();
+            response_cache_key("/a/b", None, Some(&navigation_render_mode(&reused)), None, None)
+        };
+
+        assert_ne!(key(&["/"]), key(&["/", "/a"]));
+        assert_ne!(key(&["/"]), response_cache_key("/a/b", None, Some("rsc"), None, None));
+        assert!(response::ResponseCache::cache_key_matches_route(&key(&["/"]), "/a/b"));
     }
 
     #[test]

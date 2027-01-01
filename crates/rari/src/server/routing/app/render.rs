@@ -1174,6 +1174,7 @@ mod tests {
             headers: FxHashMap::default(),
             pathname: "/".to_string(),
             template_navigation_id: None,
+            navigation_key_placeholder: None,
             metadata: None,
             reuse_layout_paths: Vec::new(),
         }

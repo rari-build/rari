@@ -4,6 +4,7 @@ pub mod handler;
 mod redis;
 pub mod response;
 pub mod revalidate;
+pub mod static_layouts;
 pub mod warmup;
 
 use std::{env, sync::LazyLock};

@@ -12,6 +12,7 @@ pub struct LayoutRenderContext {
     pub headers: FxHashMap<String, String>,
     pub pathname: String,
     pub template_navigation_id: Option<u32>,
+    pub navigation_key_placeholder: Option<String>,
     pub metadata: Option<PageMetadata>,
     pub reuse_layout_paths: Vec<String>,
 }
