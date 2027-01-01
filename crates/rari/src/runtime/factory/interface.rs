@@ -45,6 +45,11 @@ pub fn script_with_global_args(body: &str) -> String {
 }
 
 pub trait JsRuntimeInterface: Send + Sync {
+    /// Whether the isolate has no work at all, including timers and open connections.
+    fn is_idle(&self) -> bool {
+        true
+    }
+
     fn execute_script(
         &self,
         script_name: String,

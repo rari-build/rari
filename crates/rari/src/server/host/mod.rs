@@ -35,6 +35,7 @@ use crate::{
             custom_cache::start_custom_handlers, deliver_remote_revalidations,
             follow_remote_revalidations,
         },
+        factory::AdaptivePoolOptions,
     },
     server::{
         actions::{handle_page_server_action, handle_server_action},
@@ -147,6 +148,9 @@ impl Server {
             Some(env_vars),
             config.server.js_pool_size,
         ));
+        if config.is_production() {
+            js_runtime.pool().record_setup();
+        }
         js_runtime.set_setup_mode(true);
         let mut renderer = RenderEngine::new(Arc::clone(&js_runtime));
         renderer.initialize().await?;
@@ -293,6 +297,10 @@ impl Server {
         }
 
         proxy::initialize_proxy(&state).await?;
+
+        if config.is_production() && !config.server.js_pool_size_configured {
+            js_runtime.pool().adapt_to_demand(AdaptivePoolOptions::default());
+        }
 
         let router = Self::build_router(&config, state.clone());
 

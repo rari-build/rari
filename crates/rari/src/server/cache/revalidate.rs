@@ -13,7 +13,7 @@ pub(crate) async fn invalidate_use_cache_entries(
     path: Option<&str>,
 ) -> Result<(), RariError> {
     let script = use_cache_invalidate_script(tag, path);
-    pipelines.runtime().broadcast_script("use_cache_invalidate", &script).await
+    pipelines.runtime().broadcast_transient_script("use_cache_invalidate", &script).await
 }
 
 pub(crate) async fn invalidate_use_cache_entries_on(

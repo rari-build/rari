@@ -2,7 +2,7 @@ use std::{
     future::Future,
     pin::Pin,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
@@ -177,8 +177,8 @@ impl JsRuntimeInterface for CountingRuntime {
 
 fn wrap_runtimes(
     runtimes: Vec<Arc<dyn JsRuntimeInterface>>,
-) -> Vec<RwLock<Arc<dyn JsRuntimeInterface>>> {
-    runtimes.into_iter().map(RwLock::new).collect()
+) -> Vec<RwLock<Option<Arc<dyn JsRuntimeInterface>>>> {
+    runtimes.into_iter().map(|runtime| RwLock::new(Some(runtime))).collect()
 }
 
 fn counting_runtime_factory() -> RuntimeFactory {
@@ -208,6 +208,10 @@ fn pool_from_runtimes(
         timeout_ms,
         heal_after_ms,
         post_rebuild_hook: parking_lot::RwLock::new(None),
+        journal: OnceLock::new(),
+        adaptive: OnceLock::new(),
+        broadcasts: parking_lot::Mutex::new(0),
+        working: Arc::new(AtomicUsize::new(0)),
     })
 }
 
@@ -366,6 +370,10 @@ async fn probe_and_heal_rebuilds_and_re_admits_when_probe_fails() -> Result<(), 
         timeout_ms: DEFAULT_TIMEOUT_MS,
         heal_after_ms: 1,
         post_rebuild_hook: parking_lot::RwLock::new(None),
+        journal: OnceLock::new(),
+        adaptive: OnceLock::new(),
+        broadcasts: parking_lot::Mutex::new(0),
+        working: Arc::new(AtomicUsize::new(0)),
     });
 
     pool.mark_unhealthy(0);
@@ -404,6 +412,10 @@ async fn probe_and_heal_keeps_unhealthy_when_rebuild_still_fails() -> Result<(),
         timeout_ms: DEFAULT_TIMEOUT_MS,
         heal_after_ms: 1,
         post_rebuild_hook: parking_lot::RwLock::new(None),
+        journal: OnceLock::new(),
+        adaptive: OnceLock::new(),
+        broadcasts: parking_lot::Mutex::new(0),
+        working: Arc::new(AtomicUsize::new(0)),
     });
 
     pool.mark_unhealthy(0);
@@ -1310,6 +1322,10 @@ async fn with_request_context_returns_cleanup_error_and_quarantines() {
         timeout_ms: DEFAULT_TIMEOUT_MS,
         heal_after_ms: 1,
         post_rebuild_hook: parking_lot::RwLock::new(None),
+        journal: OnceLock::new(),
+        adaptive: OnceLock::new(),
+        broadcasts: parking_lot::Mutex::new(0),
+        working: Arc::new(AtomicUsize::new(0)),
     });
 
     let ctx = Arc::new(RequestContext::new("/cleanup_fails".to_string()));

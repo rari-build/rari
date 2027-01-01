@@ -3,7 +3,10 @@ use std::{
     future::Future,
     pin::Pin,
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     task::Poll,
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -192,10 +195,14 @@ enum JsRequest {
     },
 }
 
+/// A quiet isolate gives the memory of its last burst back after this long.
+const COLLECT_GARBAGE_AFTER: Duration = Duration::from_secs(10);
+
 #[derive(Clone)]
 pub struct RariRuntime {
     request_sender: mpsc::Sender<JsRequest>,
     priority_sender: mpsc::Sender<JsRequest>,
+    idle: Arc<AtomicBool>,
 }
 
 fn is_priority_js_request(req: &JsRequest) -> bool {
@@ -256,6 +263,9 @@ impl RariRuntime {
         let (request_sender, mut request_receiver) = mpsc::channel(CHANNEL_CAPACITY);
         let (priority_sender, mut priority_receiver) = mpsc::channel(CHANNEL_CAPACITY);
 
+        let idle = Arc::new(AtomicBool::new(false));
+        let idle_on_thread = Arc::clone(&idle);
+
         thread::spawn(move || {
             #[expect(clippy::expect_used, reason = "Infallible operation with valid inputs")]
             let runtime = Builder::new_current_thread()
@@ -284,6 +294,7 @@ impl RariRuntime {
                     // polled. Every pump updates it; the no-pending branch drives the
                     // loop while waiting for requests whenever it is set.
                     let mut event_loop_busy = false;
+                    let mut has_garbage = true;
 
                     while continue_processing {
                         let has_pending = !pending_batches.is_empty()
@@ -466,7 +477,19 @@ impl RariRuntime {
                                     }
                                 }
                             } else {
-                                Some(recv_js_request(&mut priority_receiver, &mut request_receiver).await)
+                                idle_on_thread.store(true, Ordering::Release);
+                                let next_request = recv_js_request(&mut priority_receiver, &mut request_receiver);
+                                let received = if has_garbage {
+                                    time::timeout(COLLECT_GARBAGE_AFTER, next_request).await.ok()
+                                } else {
+                                    Some(next_request.await)
+                                };
+                                idle_on_thread.store(false, Ordering::Release);
+                                if received.is_none() {
+                                    js_runtime.v8_isolate().low_memory_notification();
+                                }
+                                has_garbage = received.is_some();
+                                received
                             };
 
                             if let Some(request) = received {
@@ -543,7 +566,7 @@ impl RariRuntime {
             });
         });
 
-        Self { request_sender, priority_sender }
+        Self { request_sender, priority_sender, idle }
     }
 }
 
@@ -1386,6 +1409,10 @@ fn extract_component_id_from_specifier(specifier: &str) -> String {
 }
 
 impl JsRuntimeInterface for RariRuntime {
+    fn is_idle(&self) -> bool {
+        self.idle.load(Ordering::Acquire)
+    }
+
     fn execute_script(
         &self,
         script_name: String,
@@ -1693,10 +1720,7 @@ impl JsRuntimeInterface for RariRuntime {
         script_code: String,
         chunk_sender: mpsc::Sender<Result<Vec<u8>, RariError>>,
     ) -> Pin<Box<dyn Future<Output = Result<(), RariError>> + Send>> {
-        let runtime = Self {
-            request_sender: self.request_sender.clone(),
-            priority_sender: self.priority_sender.clone(),
-        };
+        let runtime = self.clone();
 
         Box::pin(async move {
             let completion = runtime
@@ -1714,10 +1738,7 @@ impl JsRuntimeInterface for RariRuntime {
         chunk_sender: mpsc::Sender<Result<Vec<u8>, RariError>>,
         request_context: Option<Arc<RequestContext>>,
     ) -> QueueStreamingScriptFuture {
-        let runtime = Self {
-            request_sender: self.request_sender.clone(),
-            priority_sender: self.priority_sender.clone(),
-        };
+        let runtime = self.clone();
 
         Box::pin(async move {
             let (response_sender, response_receiver) = oneshot::channel();
@@ -1754,10 +1775,7 @@ impl JsRuntimeInterface for RariRuntime {
         stream: Option<RequestStream>,
         timeout: Option<Duration>,
     ) -> Pin<Box<dyn Future<Output = Result<Value, RariError>> + Send>> {
-        let runtime = Self {
-            request_sender: self.request_sender.clone(),
-            priority_sender: self.priority_sender.clone(),
-        };
+        let runtime = self.clone();
 
         Box::pin(async move {
             let (response_sender, response_receiver) = oneshot::channel();
@@ -1783,10 +1801,7 @@ impl JsRuntimeInterface for RariRuntime {
         &self,
         request_context: Arc<RequestContext>,
     ) -> Pin<Box<dyn Future<Output = Result<(), RariError>> + Send>> {
-        let runtime = Self {
-            request_sender: self.request_sender.clone(),
-            priority_sender: self.priority_sender.clone(),
-        };
+        let runtime = self.clone();
 
         Box::pin(async move {
             let (response_sender, response_receiver) = oneshot::channel();
@@ -1808,10 +1823,7 @@ impl JsRuntimeInterface for RariRuntime {
         &self,
         request_id: &str,
     ) -> Pin<Box<dyn Future<Output = Result<(), RariError>> + Send>> {
-        let runtime = Self {
-            request_sender: self.request_sender.clone(),
-            priority_sender: self.priority_sender.clone(),
-        };
+        let runtime = self.clone();
         let request_id = request_id.to_string();
 
         Box::pin(async move {

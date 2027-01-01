@@ -6,7 +6,7 @@ use tokio::{
     time::{self, Duration},
 };
 
-use super::{super::interface::JsRuntimeInterface, JsRuntimePool};
+use super::{super::interface::JsRuntimeInterface, JsRuntimePool, adaptive::WorkLease};
 use crate::{error::RariError, server::middleware::request_context::RequestContext};
 
 /// Holds a pool slot lease with request context installed for multi-step work.
@@ -18,7 +18,7 @@ pub struct LeasedRequestRuntime {
     idx: usize,
     runtime: Arc<dyn JsRuntimeInterface>,
     ctx: Arc<RequestContext>,
-    lease: Option<OwnedMutexGuard<()>>,
+    lease: Option<WorkLease<OwnedMutexGuard<()>>>,
     timeout_ms: u64,
 }
 
@@ -118,7 +118,7 @@ impl JsRuntimePool {
         let handle = self.pick_runtime().await?;
         let idx = handle.idx();
         let runtime = Arc::clone(handle.runtime());
-        let lease = self.acquire_owned_slot_lease_for_execute(idx, &runtime).await?;
+        let lease = self.acquire_owned_slot_lease_for_execute(idx, &runtime, Some(&ctx)).await?;
         self.lease_request_runtime(idx, runtime, ctx, lease).await
     }
 
@@ -128,7 +128,7 @@ impl JsRuntimePool {
         runtime: Arc<dyn JsRuntimeInterface>,
         ctx: Arc<RequestContext>,
     ) -> Result<LeasedRequestRuntime, RariError> {
-        let lease = self.acquire_owned_slot_lease(idx).await?;
+        let lease = self.acquire_owned_slot_lease(idx, Some(&ctx)).await?;
         self.lease_request_runtime(idx, runtime, ctx, lease).await
     }
 
@@ -137,7 +137,7 @@ impl JsRuntimePool {
         idx: usize,
         runtime: Arc<dyn JsRuntimeInterface>,
         ctx: Arc<RequestContext>,
-        lease: OwnedMutexGuard<()>,
+        lease: WorkLease<OwnedMutexGuard<()>>,
     ) -> Result<LeasedRequestRuntime, RariError> {
         match time::timeout(
             Duration::from_millis(self.timeout_ms),

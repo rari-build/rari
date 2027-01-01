@@ -291,6 +291,14 @@ impl JsExecutionRuntime {
         self.pool.broadcast_script(script_name, script_code).await
     }
 
+    pub async fn broadcast_transient_script(
+        &self,
+        script_name: &str,
+        script_code: &str,
+    ) -> Result<(), RariError> {
+        self.pool.broadcast_transient_script(script_name, script_code).await
+    }
+
     pub async fn add_module_to_loader(
         &self,
         specifier: &str,
