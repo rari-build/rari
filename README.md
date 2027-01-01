@@ -29,16 +29,18 @@ Your app is now running at `http://localhost:5173`.
 
 ## Benchmarks
 
-Head-to-head with Next.js (rari v0.18.1, December 15, 2026):
+Head-to-head with Next.js 16.5.3 (rari v0.19.1, January 1, 2027), on a 16-core Linux server:
 
 | Metric                             | rari    | Next.js |
 | ---------------------------------- | ------- | ------- |
-| Requests/sec (50 connections, 30s) | 112,968 | 3,026   |
-| Avg latency under load             | 0.44ms  | 16.52ms |
-| Single request response time (avg) | 0.12ms  | 1.28ms  |
-| Streaming TTFB                     | 1ms     | 11ms    |
-| Build time                         | 0.70s   | 1.96s   |
-| Bundle size                        | 364 KB  | 580 KB  |
+| Requests/sec (50 connections, 30s) | 177,112 | 1,768   |
+| Avg latency under load             | 0.28ms  | 28.29ms |
+| Single request response time (avg) | 0.16ms  | 1.54ms  |
+| Streaming TTFB                     | 0.45ms  | 2.85ms  |
+| Build time                         | 0.93s   | 2.78s   |
+| Bundle size                        | 343 KB  | 580 KB  |
+
+Each framework runs as one server process with default settings. rari uses every core, while `next start` runs JavaScript on a single thread, so the gap under load depends on the machine.
 
 Streaming first content, last byte and throughput come out about even. Full results and methodology are in [rari-build/benchmarks](https://github.com/rari-build/benchmarks), and you can run them yourself.
 
