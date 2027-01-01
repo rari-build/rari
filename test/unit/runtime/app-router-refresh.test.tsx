@@ -68,4 +68,51 @@ describe('refreshing the page', () => {
     })
     expect(flightRouteCache.currentRevalidationMark()).not.toBe(mark)
   })
+
+  it('keeps the page mounted by asking for it under the same key', async () => {
+    await act(async () => {
+      emitRariEvent(RARI_EVENTS.rscInvalidate)
+      await vi.waitFor(() => {
+        expect(fetch).toHaveBeenCalledOnce()
+      })
+    })
+
+    const headers = new Headers(vi.mocked(fetch).mock.calls[0][1]?.headers)
+    expect(headers.has('rari-navigation-id')).toBe(false)
+  })
+
+  describe('when updates keep failing', () => {
+    async function failTwice() {
+      vi.spyOn(console, 'error').mockReturnValue(undefined)
+      vi.mocked(fetch).mockRejectedValue(new Error('offline'))
+      const failures = vi.fn<(event: Readonly<Event>) => void>()
+      window.addEventListener('rari:hmr-failure', failures)
+      for (const count of [1, 2]) {
+        // oxlint-disable-next-line no-await-in-loop
+        await act(async () => {
+          emitRariEvent(RARI_EVENTS.appRouterRerender)
+          await vi.waitFor(() => {
+            expect(failures).toHaveBeenCalledTimes(count)
+          })
+        })
+      }
+      window.removeEventListener('rari:hmr-failure', failures)
+    }
+
+    afterEach(() => {
+      vi.unstubAllEnvs()
+      vi.restoreAllMocks()
+    })
+
+    it('tells the developer', async () => {
+      await failTwice()
+      expect(document.body.textContent).toContain('HMR Update Failed')
+    })
+
+    it('does not show visitors a development message', async () => {
+      vi.stubEnv('DEV', false)
+      await failTwice()
+      expect(document.body.textContent).toBe('before')
+    })
+  })
 })

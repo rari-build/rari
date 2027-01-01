@@ -36,6 +36,49 @@ impl CompressionEncoding {
         best.0
     }
 
+    /// Picks the smallest copy among the encodings the client likes best. `size_of` gives the
+    /// size of the copy already made for an encoding, if there is one.
+    pub fn smallest_accepted(
+        accept_encoding: Option<&str>,
+        size_of: impl Fn(Self) -> Option<usize>,
+    ) -> Self {
+        let preferred = Self::from_accept_encoding(accept_encoding);
+        if preferred == Self::Identity {
+            return preferred;
+        }
+
+        let accept = accept_encoding.unwrap_or("");
+        let qualities = [
+            (Self::Zstd, accepted_quality(accept, &["zstd"])),
+            (Self::Brotli, accepted_quality(accept, &["br"])),
+            (Self::Gzip, accepted_quality(accept, &["gzip", "x-gzip"])),
+        ];
+        let best = qualities.iter().filter_map(|&(_, quality)| quality).fold(0.0, f32::max);
+
+        qualities
+            .into_iter()
+            .filter(|&(_, quality)| quality.is_some_and(|quality| quality >= best))
+            .filter_map(|(encoding, _)| Some((encoding, size_of(encoding)?)))
+            .min_by_key(|&(_, size)| size)
+            .map_or(preferred, |(encoding, _)| encoding)
+    }
+
+    /// Encodings with a copy written at build time, best first. Leaves out those the client
+    /// likes less than gzip or an uncompressed response.
+    pub fn precompressed_for(accept_encoding: Option<&str>) -> Vec<Self> {
+        let accept = accept_encoding.unwrap_or("");
+        let quality = |names: &[&str]| accepted_quality(accept, names).unwrap_or(0.0);
+        let at_least = quality(&["gzip", "x-gzip"]).max(quality(&["identity"]));
+
+        let mut accepted: Vec<(Self, f32)> =
+            [(Self::Brotli, quality(&["br"])), (Self::Zstd, quality(&["zstd"]))]
+                .into_iter()
+                .filter(|&(_, quality)| quality > 0.0 && quality >= at_least)
+                .collect();
+        accepted.sort_by(|(_, a), (_, b)| b.total_cmp(a));
+        accepted.into_iter().map(|(encoding, _)| encoding).collect()
+    }
+
     pub fn as_header_value(&self) -> Option<&'static str> {
         match self {
             Self::Zstd => Some("zstd"),
@@ -330,6 +373,40 @@ impl GzipCompressor {
 #[cfg(test)]
 #[expect(clippy::unwrap_used)]
 mod tests {
+    fn smallest(accept: &str, sizes: [Option<usize>; 3]) -> CompressionEncoding {
+        let [zstd, br, gzip] = sizes;
+        CompressionEncoding::smallest_accepted(Some(accept), |encoding| match encoding {
+            CompressionEncoding::Zstd => zstd,
+            CompressionEncoding::Brotli => br,
+            CompressionEncoding::Gzip => gzip,
+            CompressionEncoding::Identity => None,
+        })
+    }
+
+    #[test]
+    fn the_smallest_copy_wins_when_the_client_has_no_preference() {
+        let accept = "gzip, deflate, br, zstd";
+        assert_eq!(smallest(accept, [Some(30), Some(20), Some(25)]), CompressionEncoding::Brotli);
+        assert_eq!(smallest(accept, [Some(10), Some(20), Some(25)]), CompressionEncoding::Zstd);
+        assert_eq!(smallest(accept, [Some(20), Some(20), Some(20)]), CompressionEncoding::Zstd);
+        assert_eq!(smallest(accept, [None, None, Some(25)]), CompressionEncoding::Gzip);
+        assert_eq!(smallest(accept, [None, None, None]), CompressionEncoding::Zstd);
+    }
+
+    #[test]
+    fn a_smaller_copy_never_overrides_what_the_client_asked_for() {
+        let sizes = [Some(30), Some(20), Some(10)];
+        for (accept, expected) in [
+            ("zstd, br;q=0.9, gzip;q=0.8", CompressionEncoding::Zstd),
+            ("zstd, br;q=0, gzip;q=0", CompressionEncoding::Zstd),
+            ("br, zstd", CompressionEncoding::Brotli),
+            ("identity", CompressionEncoding::Identity),
+            ("", CompressionEncoding::Identity),
+        ] {
+            assert_eq!(smallest(accept, sizes), expected, "{accept}");
+        }
+    }
+
     use std::{
         fmt::Write,
         time::{Duration, Instant},

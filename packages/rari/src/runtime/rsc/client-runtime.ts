@@ -1,7 +1,12 @@
 import { RARI_EVENTS } from '@/shared/rari-events'
 import { emitRariEvent } from '@/shared/router-bus'
 import { isRecord } from '@/shared/utils/type-guards'
-import { installRscChunkLoader, requireClientComponent } from '../shared/get-client-component'
+import {
+  importFromDevServer,
+  installRscChunkLoader,
+  replaceUpdatedClientComponent,
+  requireClientComponent,
+} from '../shared/get-client-component'
 import { getClientComponents, getRariGlobal } from '../shared/rari-global'
 
 getRariGlobal().isDevelopment = process.env.NODE_ENV !== 'production'
@@ -18,6 +23,13 @@ if (typeof window !== 'undefined') {
 }
 
 if (import.meta.hot) {
+  import.meta.hot.on('vite:afterUpdate', ({ updates }) => {
+    for (const { type, path, acceptedPath, timestamp } of updates) {
+      if (type !== 'js-update' || path !== acceptedPath) continue
+      void replaceUpdatedClientComponent(path, async () => importFromDevServer(path, timestamp))
+    }
+  })
+
   function isServerComponent(filePath: string): boolean {
     if (!filePath) return false
     try {

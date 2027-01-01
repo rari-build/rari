@@ -933,6 +933,11 @@ mod tests {
               throw new Error('an unresolved not-found component must not break the page');
             }
 
+            const nowClient = pageInside({ routeFilePath: 'src/app/client/page.tsx' });
+            if (nowClient.children[0].children[0].type.$$id !== 'src/app/client/page.tsx#default') {
+              throw new Error('a page that became a client component must replace its server copy');
+            }
+
             const client = pageInside({
               pageComponentId: 'page:client',
               routeFilePath: 'src/app/client/page.tsx',

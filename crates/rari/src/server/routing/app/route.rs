@@ -168,7 +168,7 @@ pub async fn handle_app_route(
                     .expect("Valid 304 response"));
             }
 
-            let encoding = CompressionEncoding::from_accept_encoding(accept_encoding);
+            let encoding = prebuilt.encoding_for(accept_encoding);
             let (body, encoding_header) = prebuilt.body_for(encoding);
             let status = if prebuilt.is_not_found { StatusCode::NOT_FOUND } else { StatusCode::OK };
 
@@ -458,7 +458,7 @@ pub async fn handle_app_route(
 
                 let merged_vary = merge_vary_with_accept(cached.headers.get("vary"));
 
-                let encoding = CompressionEncoding::from_accept_encoding(accept_encoding);
+                let encoding = cached.encoding_for(accept_encoding);
 
                 let (body_bytes, actual_encoding) =
                     if let Some(pre_compressed) = cached.get_compressed(&encoding) {

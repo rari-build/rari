@@ -623,8 +623,8 @@ export function AppRouterProvider({
         const url = pathToFetch + window.location.search
         const response = await fetch(url, {
           headers: {
-            'Accept': 'text/x-component',
-            'rari-navigation-id': String(currentNavigationIdRef.current),
+            Accept: 'text/x-component',
+            ...(navigationId > 0 ? { 'rari-navigation-id': String(navigationId) } : {}),
           },
           cache: 'no-store',
           signal: abortSignal,
@@ -1208,7 +1208,7 @@ export function AppRouterProvider({
 
   return (
     <PendingLoadingLeafContext value={pendingLoadingLeaf}>
-      {hmrError == null
+      {!import.meta.env.DEV || hmrError == null
         ? flightDocument
         : [
             <HmrFailureBanner

@@ -2,6 +2,7 @@ import type { ComponentInfo, GlobalWithRari } from '@rari/runtime/shared/types'
 import {
   clientComponentsSettled,
   installRscChunkLoader,
+  replaceUpdatedClientComponent,
   requireClientComponent,
 } from '@rari/runtime/shared/get-client-component'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
@@ -173,5 +174,69 @@ describe('requireClientComponent exports', () => {
     } finally {
       setClientComponents({})
     }
+  })
+})
+
+describe('replaceUpdatedClientComponent', () => {
+  const updated = { default: () => 'new', Named: () => 'new' }
+
+  afterEach(() => {
+    Reflect.deleteProperty(globalThis, '~clientComponents')
+  })
+
+  it.each([
+    ['src/a.tsx', '/src/a.tsx'],
+    ['/elsewhere/a.tsx', '/@fs/elsewhere/a.tsx'],
+    ['C:/elsewhere/a.tsx', '/@fs/C:/elsewhere/a.tsx'],
+  ])('uses the updated module for %s', async (path, url) => {
+    setClientComponents({ [path]: loadedComponent(path) })
+
+    await replaceUpdatedClientComponent(url, async () => Promise.resolve(updated))
+
+    expect(requireModule(path).default).toBe(updated.default)
+  })
+
+  it('recognizes a component by the address the dev server gave it', async () => {
+    const path = 'src/a.tsx'
+    setClientComponents({ [path]: { ...loadedComponent(path), url: '/web/src/a.tsx' } })
+
+    await replaceUpdatedClientComponent('/web/src/a.tsx', async () => Promise.resolve(updated))
+
+    expect(requireModule(path).default).toBe(updated.default)
+  })
+
+  it('leaves components alone when they have not loaded or were not updated', async () => {
+    setClientComponents({
+      'src/a.tsx': { ...loadedComponent('src/a.tsx'), component: null },
+      'src/b.tsx': loadedComponent('src/b.tsx'),
+    })
+    const load = vi.fn<() => Promise<unknown>>()
+
+    await replaceUpdatedClientComponent('/src/a.tsx', load)
+    await replaceUpdatedClientComponent('/src/c.tsx', load)
+
+    expect(load).not.toHaveBeenCalled()
+  })
+})
+
+describe('a client component added while the dev server runs', () => {
+  afterEach(() => {
+    Reflect.deleteProperty(globalThis, '~clientComponents')
+  })
+
+  it.each([
+    ['src/new.tsx', true],
+    ['virtual:new.tsx', false],
+    ['rari/image', false],
+  ])('%s is registered: %s', async (id, registered) => {
+    const components: NonNullable<GlobalWithRari['~clientComponents']> = {}
+    setClientComponents(components)
+    installRscChunkLoader()
+    vi.spyOn(console, 'error').mockReturnValue(undefined)
+
+    const { __rari_chunk_load__: load } = globalThis as GlobalWithChunkLoader
+    await load?.(id).catch(() => {})
+
+    expect(Object.keys(components)).toEqual(registered ? [id] : [])
   })
 })

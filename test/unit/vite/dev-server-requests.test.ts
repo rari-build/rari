@@ -1,5 +1,14 @@
 import type { ViteDevServer } from 'vite-plus'
-import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
@@ -7,6 +16,7 @@ import { setTimeout } from 'node:timers/promises'
 import { isRecord } from '@rari/shared/utils/type-guards'
 import { rari } from '@rari/vite'
 import { HMRCoordinator } from '@rari/vite/hmr/coordinator'
+import { ServerComponentBuilder } from '@rari/vite/server/build'
 import { getRariDevServer } from '@rari/vite/server/rari-dev-server'
 import { createServer } from 'vite-plus'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
@@ -45,6 +55,23 @@ server.listen(0, '127.0.0.1', () => {
 })
 `
 
+const CLIENT_IMPORT_FILES = {
+  'letters.ts': `export const letters = 'before'`,
+  'logo.tsx': `import { letters } from './letters'
+export function Logo() { return <b>{letters}</b> }`,
+  'label.ts': `export const label = 'before'`,
+  'header.tsx': `'use client'
+import { label } from './label'
+import { Logo } from './logo'
+export function Header() { return <p title="before">{label}<Logo /></p> }`,
+  'server-only.ts': `export const text = 'before'`,
+}
+
+const LIVE_DIRS = ['src/app/live', 'src/live']
+const LIVE_FILES = LIVE_DIRS.flatMap(dir =>
+  Object.entries(CLIENT_IMPORT_FILES).map(([name, source]) => [`${dir}/${name}`, source] as const),
+)
+
 const APP_FILES = {
   'vite.config.mjs': 'export default () => globalThis.createRariTestConfig()',
   'src/components/Greeting.tsx': 'export default function Greeting() { return <p>hi</p> }',
@@ -57,6 +84,8 @@ export default function Layout({ children }) { return <main>{children}</main> }`
   'src/app/docs/docs.css': 'p { padding: 0 }',
   'src/app/docs/layout.tsx': `import './docs.css'
 export default function Docs({ children }) { return <section>{children}</section> }`,
+  'src/app/client/page.tsx': `'use client'
+export default function Page() { return <h1>before</h1> }`,
   'src/app/page.tsx': 'export default function Page() { return <h1>home</h1> }',
   'src/app/api/hello/route.ts': `export function GET() { return new Response('hello') }`,
 }
@@ -64,8 +93,17 @@ export default function Docs({ children }) { return <section>{children}</section
 const NESTED_LAYOUT = `import '../extra.css'
 export default function Blog({ children }) { return <section>{children}</section> }`
 
+const RELOAD_CLIENT_CODE = '/_rari/hmr reload-client-components'
+
 function isLayoutCssReload(payload: unknown): boolean {
   return isRecord(payload) && payload.type === 'full-reload' && payload.path == null
+}
+
+function updatedPaths(payload: unknown): string[] {
+  if (!isRecord(payload) || payload.type !== 'update' || !Array.isArray(payload.updates)) return []
+  return payload.updates.flatMap((update: unknown) =>
+    isRecord(update) && typeof update.path === 'string' ? [update.path] : [],
+  )
 }
 
 function parseAccepted(value: unknown): string[] {
@@ -99,6 +137,16 @@ describe.skipIf(process.platform === 'win32')('requests from the Vite plugin', (
   const POLL = { timeout: 10_000, interval: 50 }
   const layoutCssUpdates = async (): Promise<string[]> =>
     (await accepted()).flatMap(line => line.split('/_rari/hmr set-layout-css ').slice(1))
+  const servedClientCode = async (component: string): Promise<string> => {
+    const dist = path.join(root, 'dist')
+    const manifest: unknown = JSON.parse(
+      await readFile(path.join(dist, 'ssr/manifest.json'), 'utf8'),
+    )
+    const entry = isRecord(manifest) ? manifest[component] : undefined
+    if (!isRecord(entry) || typeof entry.bundlePath !== 'string')
+      throw new TypeError(`${component} has no server bundle`)
+    return readFile(path.join(dist, entry.bundlePath), 'utf8')
+  }
   const saveFile = async (name: string, source: string, event = 'change'): Promise<void> => {
     const file = path.join(root, name)
     await mkdir(path.dirname(file), { recursive: true })
@@ -109,7 +157,7 @@ describe.skipIf(process.platform === 'win32')('requests from the Vite plugin', (
 
   beforeEach(async () => {
     root = await realpath(await mkdtemp(path.join(tmpdir(), 'rari-dev-requests-')))
-    for (const [name, source] of Object.entries(APP_FILES)) {
+    for (const [name, source] of [...Object.entries(APP_FILES), ...LIVE_FILES]) {
       const file = path.join(root, name)
       await mkdir(path.dirname(file), { recursive: true })
       await writeFile(file, source)
@@ -254,5 +302,201 @@ describe.skipIf(process.platform === 'win32')('requests from the Vite plugin', (
     await expect
       .poll(layoutCssUpdates, POLL)
       .toEqual(['/src/app/docs/docs.css,/src/app/extra.css,/src/app/globals.css'])
+  })
+
+  it('edits to a client page update it as client code', { timeout: 30_000 }, async () => {
+    const page = 'src/app/client/page.tsx'
+    const { client } = server.environments
+    await expect.poll(accepted, POLL).toContainEqual(expect.stringContaining('register-client'))
+    await client.transformRequest(`/${page}`)
+    const sent = vi.spyOn(client.hot, 'send')
+    const rebuild = vi.spyOn(ServerComponentBuilder.prototype, 'rebuildComponent')
+
+    await saveFile(page, APP_FILES[page].replace('before', 'after'))
+    await expect
+      .poll(() => sent.mock.calls.flatMap(([payload]) => updatedPaths(payload)), POLL)
+      .toContain(`/${page}`)
+    await expect.poll(accepted, POLL).toContain(RELOAD_CLIENT_CODE)
+    expect(await servedClientCode(page)).toContain('after')
+    expect(rebuild).not.toHaveBeenCalled()
+  })
+
+  it(
+    'a new client component is ready before the page that uses it',
+    {
+      timeout: 30_000,
+    },
+    async () => {
+      await expect.poll(accepted, POLL).toContainEqual(expect.stringContaining('register-client'))
+      const { moduleGraph } = server.environments.client
+      const entry = await moduleGraph.ensureEntryFromUrl('virtual:rari-entry-client.ts')
+      const invalidated = vi.spyOn(moduleGraph, 'invalidateModule')
+      await writeFile(
+        path.join(root, 'src/app/fresh.tsx'),
+        `'use client'\nexport const Fresh = () => 'fresh'`,
+      )
+      await saveFile(
+        'src/app/page.tsx',
+        `import { Fresh } from './fresh'\nexport default function Page() { return <Fresh /> }`,
+      )
+
+      const updates = async () =>
+        (await accepted()).filter(line => /reload-(?:client-)?component/.test(line))
+      await expect
+        .poll(updates, POLL)
+        .toContainEqual(expect.stringContaining('/_rari/hmr reload-component app/page'))
+      expect((await updates())[0]).toBe(RELOAD_CLIENT_CODE)
+      expect(await servedClientCode('src/app/fresh.tsx')).toContain('fresh')
+      expect(invalidated).toHaveBeenCalledWith(entry)
+    },
+  )
+
+  it(
+    'a page follows an imported component to client code and back',
+    { timeout: 30_000 },
+    async () => {
+      const PAGE = 'src/app/page.tsx'
+      const part = (text: string) => `export const Part = () => <i>${text}</i>`
+      const servedPage = async () => {
+        const line = (await accepted()).findLast(entry =>
+          entry.includes('reload-component app/page'),
+        )
+        const id = line?.split(' ').at(-1)
+        return id == null ? '' : readFile(path.join(root, `dist/server/${id}.js`), 'utf8')
+      }
+      await expect.poll(accepted, POLL).toContainEqual(expect.stringContaining('register-client'))
+
+      await saveFile('src/app/part.tsx', part('one'), 'add')
+      await saveFile(
+        PAGE,
+        `import { Part } from './part'\nexport default function Page() { return <Part /> }`,
+      )
+      await expect.poll(servedPage, POLL).toContain('"one"')
+
+      await saveFile('src/app/part.tsx', `'use client'\n${part('two')}`)
+      await expect.poll(servedPage, POLL).toContain('registerClientReference')
+
+      await saveFile('src/app/part.tsx', part('three'))
+      await expect.poll(servedPage, POLL).toContain('"three"')
+    },
+  )
+
+  it(
+    'client code the server could not load is retried from a new file',
+    { timeout: 30_000 },
+    async () => {
+      const counter = 'src/components/Counter.tsx'
+      const bundlePath = async () => {
+        const manifest: unknown = JSON.parse(
+          await readFile(path.join(root, 'dist/ssr/manifest.json'), 'utf8'),
+        )
+        const entry = isRecord(manifest) ? manifest[counter] : undefined
+        return isRecord(entry) ? entry.bundlePath : undefined
+      }
+      await expect.poll(accepted, POLL).toContainEqual(expect.stringContaining('register-client'))
+      const realFetch = globalThis.fetch
+      const reloads: unknown[] = []
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+        const response = await realFetch(url, init)
+        if (typeof init?.body !== 'string' || !init.body.includes('reload-client-components'))
+          return response
+        reloads.push(await bundlePath())
+        return Response.json({ success: true, failed: reloads.length === 1 ? [counter] : [] })
+      })
+
+      await saveFile(counter, APP_FILES[counter])
+      await expect.poll(() => reloads.length, POLL).toBeGreaterThan(0)
+      await saveFile(counter, APP_FILES[counter])
+      await expect.poll(() => reloads.length, POLL).toBeGreaterThan(1)
+
+      expect(reloads[1]).not.toBe(reloads[0])
+    },
+  )
+
+  it(
+    'the list of client exports is updated even when the code is not',
+    { timeout: 30_000 },
+    async () => {
+      const rebuild = vi.spyOn(ServerComponentBuilder.prototype, 'rebuildSSRClientComponents')
+      await expect.poll(accepted, POLL).toContainEqual(expect.stringContaining('register-client'))
+      await saveFile('src/components/Counter.tsx', APP_FILES['src/components/Counter.tsx'])
+      await expect.poll(accepted, POLL).toContain(RELOAD_CLIENT_CODE)
+      const builder = rebuild.mock.contexts.find(
+        context => context instanceof ServerComponentBuilder,
+      )
+      if (builder == null) throw new Error('the client components were not rebuilt')
+      const counter = path.join(root, 'src/components/Counter.tsx')
+
+      expect(await builder.rebuildSSRClientComponents()).toBe(false)
+      builder.recordClientComponent(counter, `'use client'\nexport function Renamed() {}`)
+      expect(await builder.rebuildSSRClientComponents()).toBe(true)
+      expect(
+        await readFile(path.join(root, 'dist/server/client-reference-manifest.json'), 'utf8'),
+      ).toContain('src/components/Counter.tsx#Renamed')
+    },
+  )
+
+  describe.each(LIVE_DIRS)('edits in %s', dir => {
+    const edit = async (name: keyof typeof CLIENT_IMPORT_FILES): Promise<() => string[]> => {
+      const { client } = server.environments
+      await expect
+        .poll(accepted, POLL)
+        .toContainEqual(expect.stringContaining('/_rari/register-client Counter'))
+      for (const file of ['header.tsx', 'label.ts', 'logo.tsx', 'letters.ts'])
+        await client.transformRequest(`/${dir}/${file}`)
+      const sent = vi.spyOn(client.hot, 'send')
+      await saveFile(`${dir}/${name}`, CLIENT_IMPORT_FILES[name].replace('before', 'after'))
+      return () => sent.mock.calls.flatMap(([payload]) => updatedPaths(payload))
+    }
+
+    it.each([
+      ['header.tsx', 'header.tsx'],
+      ['label.ts', 'header.tsx'],
+      ['letters.ts', 'logo.tsx'],
+    ] as const)('to %s update the open page', { timeout: 30_000 }, async (name, updated) => {
+      const paths = await edit(name)
+
+      await expect.poll(paths, POLL).toContain(`/${dir}/${updated}`)
+    })
+
+    it.each(['header.tsx', 'label.ts', 'letters.ts'] as const)(
+      'to %s reach the HTML the server sends',
+      { timeout: 30_000 },
+      async name => {
+        await edit(name)
+
+        await expect.poll(accepted, POLL).toContain(RELOAD_CLIENT_CODE)
+        const served = await servedClientCode(`${dir}/header.tsx`)
+        expect(served.match(/before/g)).toHaveLength(2)
+        expect(served.match(/after/g)).toHaveLength(1)
+      },
+    )
+
+    it(
+      'to a plain file never load client components as server code',
+      {
+        timeout: 30_000,
+      },
+      async () => {
+        const rebuild = vi.spyOn(ServerComponentBuilder.prototype, 'rebuildComponent')
+        await edit('label.ts')
+
+        await expect.poll(() => rebuild.mock.calls.length, POLL).toBeGreaterThan(0)
+        await expect.poll(accepted, POLL).toContain(RELOAD_CLIENT_CODE)
+        const rebuilt = new Set(rebuild.mock.calls.map(([file]) => path.relative(root, file)))
+        expect(rebuilt).toEqual(new Set([`${dir}/label.ts`]))
+      },
+    )
+
+    it('to a file only the server uses stay out of the browser', { timeout: 30_000 }, async () => {
+      const rebuild = vi.spyOn(HMRCoordinator.prototype, 'handleServerComponentUpdate')
+      const sent = vi.spyOn(server.environments.client.hot, 'send')
+      const paths = await edit('server-only.ts')
+
+      await expect.poll(() => rebuild.mock.calls.length, POLL).toBeGreaterThan(0)
+      await setTimeout(200)
+      expect(paths()).toEqual([])
+      expect(sent).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'full-reload' }))
+    })
   })
 })

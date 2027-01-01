@@ -13,6 +13,7 @@ import {
   parseJsonRecord,
   warnInvalidStaticParams,
 } from '@/shared/utils/type-guards'
+import { analyzeModuleSource } from '@/vite/analysis/directives'
 import { toRariPlugin } from '@/vite/plugin/types'
 import { getRariDevServer } from '@/vite/server/rari-dev-server'
 import { evaluateGenerateStaticParams } from './evaluate-static-params'
@@ -22,6 +23,25 @@ const METADATA_EXPORT_REGEX = /export\s+const\s+metadata\s*(?::\s*\w+\s*)?=\s*(\
 const TITLE_REGEX = /title\s*:\s*['"]([^'"]+)['"]/
 const DESCRIPTION_REGEX = /description\s*:\s*['"]([^'"]+)['"]/
 const KEYWORDS_REGEX = /keywords\s*:\s*\[([\s\S]*?)\]/
+
+function manifestRoutePaths(manifestContent: string | null): string[] | null {
+  if (manifestContent == null || manifestContent === '') return null
+  try {
+    const manifest = parseJsonRecord(manifestContent)
+    return manifest && isAppRouteManifest(manifest) ? manifest.routes.map(r => r.path) : null
+  } catch (error) {
+    console.error('[rari] Router: Failed to parse manifest for affected routes:', error)
+    return null
+  }
+}
+
+async function isClientFile(file: string): Promise<boolean> {
+  try {
+    return analyzeModuleSource(await fs.readFile(file, 'utf-8')).topLevelUseClient
+  } catch {
+    return false
+  }
+}
 
 interface RariRouterPluginOptions {
   readonly appDir?: string
@@ -391,19 +411,9 @@ export function rariRouter(options: RariRouterPluginOptions = {}): RariPlugin {
               const manifestUpdated = previousManifest !== cachedManifestContent
               const routePath = filePathToRoutePath(file, appDir)
 
-              let allRoutes: string[] = [routePath]
-              if (cachedManifestContent != null && cachedManifestContent !== '') {
-                try {
-                  const manifestRecord = parseJsonRecord(cachedManifestContent)
-                  if (manifestRecord && isAppRouteManifest(manifestRecord))
-                    allRoutes = manifestRecord.routes.map(r => r.path)
-                } catch (error) {
-                  console.error(
-                    '[rari] Router: Failed to parse manifest for affected routes:',
-                    error,
-                  )
-                }
-              }
+              const allRoutes = manifestRoutePaths(cachedManifestContent) ?? [routePath]
+
+              if (await isClientFile(file)) return
 
               const affectedRoutes = getAffectedRoutes(routePath, fileType, allRoutes)
 
@@ -461,11 +471,10 @@ export function rariRouter(options: RariRouterPluginOptions = {}): RariPlugin {
 
           pendingHMRUpdates.set(file, timer)
 
-          return []
+          return undefined
         }
 
         cachedManifestContent = await generateAppRoutes(server.config.root)
-        return []
       }
 
       return undefined

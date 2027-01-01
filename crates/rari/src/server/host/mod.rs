@@ -642,6 +642,7 @@ mod tests {
             json!({ "action": "reload", "componentId": "a", "filePath": "src/a.tsx" }),
             json!({ "action": "invalidate-api-route", "filePath": "src/a.ts" }),
             json!({ "action": "set-layout-css", "hrefs": ["/src/a.css"] }),
+            json!({ "action": "reload-client-components" }),
         ] {
             assert_eq!(
                 post_to_dev_server("/_rari/hmr", &body).await,

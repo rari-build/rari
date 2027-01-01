@@ -57,6 +57,11 @@ export class HMRCoordinator {
   private readonly pendingUpdates = new Map<string, NodeJS.Timeout>()
   private readonly pendingFiles = new Set<string>()
   private batchTimer: NodeJS.Timeout | null = null
+  private clientCodeTimer: NodeJS.Timeout | null = null
+  private clientCodeNeedsReload = false
+  private switchedFiles = new Set<string>()
+  private reloadingSwitchedFiles = new Set<string>()
+  private clientCodeReload: Promise<void> = Promise.resolve()
   private readonly DEBOUNCE_DELAY = 200
   private readonly errorHandler: HMRErrorHandler
   private logBatch: Array<{ type: HmrLogType; message: string; timestamp: number }> = []
@@ -102,7 +107,110 @@ export class HMRCoordinator {
     return Promise.resolve()
   }
 
+  updateClientCode(filePath: string, server: ViteDevServer): void {
+    for (const file of this.serverComponentBuilder.updateClientComponentList(filePath))
+      this.switchedFiles.add(file)
+    if (this.clientCodeTimer) clearTimeout(this.clientCodeTimer)
+    this.clientCodeTimer = setTimeout(() => {
+      this.startClientCodeReload(server)
+    }, this.DEBOUNCE_DELAY)
+  }
+
+  private startClientCodeReload(server: ViteDevServer): void {
+    if (this.clientCodeTimer) clearTimeout(this.clientCodeTimer)
+    this.clientCodeTimer = null
+    this.clientCodeReload = this.clientCodeReload.then(async () => this.rebuildClientCode(server))
+  }
+
+  private async afterNewClientComponents<T>(
+    server: ViteDevServer,
+    rebuild: () => Promise<T>,
+  ): Promise<T> {
+    if (this.switchedFiles.size === 0 && this.reloadingSwitchedFiles.size === 0) return rebuild()
+
+    let finishedReload: Promise<void>
+    do {
+      if (this.clientCodeTimer) this.startClientCodeReload(server)
+      finishedReload = this.clientCodeReload
+      await finishedReload
+    } while (
+      finishedReload !== this.clientCodeReload ||
+      (this.switchedFiles.size > 0 && this.clientCodeTimer)
+    )
+    return rebuild()
+  }
+
+  private async rebuildClientCode(server: ViteDevServer): Promise<void> {
+    const switched = this.switchedFiles
+    this.reloadingSwitchedFiles = switched
+    this.switchedFiles = new Set()
+    try {
+      const rebuilt = await this.serverComponentBuilder.rebuildSSRClientComponents(
+        this.clientCodeNeedsReload,
+      )
+      this.clientCodeNeedsReload ||= rebuilt
+      const failed = this.clientCodeNeedsReload
+        ? await this.reloadClientComponents()
+        : new Set<string>()
+      const { loaded = [], stillFailing = [] } = Object.groupBy(switched, file =>
+        failed.has(toPosixPath(file)) ? 'stillFailing' : 'loaded',
+      )
+      this.switchedFiles = this.switchedFiles.union(new Set(stillFailing))
+      if (switched.size > 0) this.refreshBrowserClientList(server)
+      await this.showNewClientComponents(loaded, server)
+    } catch (error) {
+      this.switchedFiles = this.switchedFiles.union(switched)
+      this.queueLog(
+        'error',
+        `Failed to update client components on the server: ${errorMessage(error, String(error))}`,
+      )
+    } finally {
+      this.reloadingSwitchedFiles = new Set()
+    }
+  }
+
+  private async reloadClientComponents(): Promise<Set<string>> {
+    const { failed } = await this.postHmrAction({ action: 'reload-client-components' })
+    const failedToLoad = Array.isArray(failed) ? failed.map(String) : []
+    this.clientCodeNeedsReload = failedToLoad.length > 0
+    if (this.clientCodeNeedsReload)
+      this.queueLog('error', `The server couldn't load: ${failedToLoad.join(', ')}`)
+
+    const projectRoot = this.serverComponentBuilder.getProjectRoot()
+    return new Set(failedToLoad.map(id => toPosixPath(path.resolve(projectRoot, id))))
+  }
+
+  private async showNewClientComponents(
+    switched: readonly string[],
+    server: ViteDevServer,
+  ): Promise<void> {
+    const added = switched.filter(file => this.detectComponentType(file) === 'client')
+    if (added.length === 0) return
+
+    const dependentPages = this.collectDependentPageComponents(added)
+    for (const page of dependentPages) this.serverComponentBuilder.invalidateBuildCacheFor(page)
+    await this.rebuildAndReport(dependentPages, server)
+    for (const file of added)
+      server.hot.send('rari:server-component-updated', { id: file, t: Date.now() })
+  }
+
+  private refreshBrowserClientList(server: ViteDevServer): void {
+    const { moduleGraph } = server.environments.client
+    const entry = moduleGraph.getModuleById('virtual:rari-entry-client.ts')
+    if (entry != null) moduleGraph.invalidateModule(entry)
+  }
+
   async rebuildAndNotifyNow(
+    filePath: string,
+    server?: ViteDevServer,
+  ): Promise<ComponentRebuildResult> {
+    if (server == null) return this.rebuildAndNotify(filePath)
+    return this.afterNewClientComponents(server, async () =>
+      this.rebuildAndNotify(filePath, server),
+    )
+  }
+
+  private async rebuildAndNotify(
     filePath: string,
     server?: ViteDevServer,
   ): Promise<ComponentRebuildResult> {
@@ -137,7 +245,7 @@ export class HMRCoordinator {
     if (this.batchTimer) clearTimeout(this.batchTimer)
 
     this.batchTimer = setTimeout(() => {
-      void (async () => {
+      void this.afterNewClientComponents(server, async () => {
         const filesToProcess = [...this.pendingFiles]
         this.pendingFiles.clear()
         this.batchTimer = null
@@ -146,115 +254,117 @@ export class HMRCoordinator {
 
         const dependentPages = this.collectDependentPageComponents(filesToProcess)
         for (const dep of dependentPages) this.serverComponentBuilder.invalidateBuildCacheFor(dep)
-        const allFilesToRebuild = [...filesToProcess, ...dependentPages]
-
-        const results = await Promise.allSettled(
-          allFilesToRebuild.map(async file => {
-            const relativePath = path.relative(process.cwd(), file)
-
-            try {
-              const result = await this.serverComponentBuilder.rebuildComponent(file)
-
-              if (!result.success)
-                throw new Error(
-                  result.error != null && result.error !== '' ? result.error : 'Build failed',
-                )
-
-              await this.notifyRustServer(result.componentId, result.bundlePath)
-
-              return {
-                success: true,
-                componentId: result.componentId,
-                filePath: file,
-                relativePath,
-              }
-            } catch (error) {
-              return {
-                success: false,
-                filePath: file,
-                relativePath,
-                error: toError(error),
-              }
-            }
-          }),
-        )
-
-        const successful: Array<{ componentId: string; filePath: string; relativePath: string }> =
-          []
-        const failed: Array<{ filePath: string; relativePath: string; error: Error }> = []
-
-        results.forEach(result => {
-          if (result.status === 'fulfilled' && isSuccessfulRebuildResult(result.value)) {
-            successful.push(result.value)
-          } else if (result.status === 'fulfilled' && isFailedRebuildResult(result.value)) {
-            failed.push(result.value)
-          } else if (result.status === 'rejected') {
-            failed.push({
-              filePath: '',
-              relativePath: 'unknown',
-              error: new Error(String(result.reason)),
-            })
-          }
-        })
-
-        if (successful.length > 0) {
-          const timestamp = Date.now()
-
-          successful.forEach(({ componentId }) => {
-            server.hot.send('rari:server-component-updated', {
-              id: componentId,
-              t: timestamp,
-            })
-          })
-
-          this.errorHandler.reset()
-
-          server.ws.send({
-            type: 'custom',
-            event: 'rari:hmr-error-cleared',
-            data: { t: timestamp },
-          })
-        }
-
-        if (failed.length > 0) {
-          const timestamp = Date.now()
-
-          failed.forEach(({ relativePath, error }) => {
-            const message = error.message
-            const errorStack = (
-              error.stack != null && error.stack !== '' ? error.stack : ''
-            ).substring(0, 500)
-
-            this.queueLog('error', `Failed to rebuild: ${relativePath} - ${message}`)
-
-            this.errorHandler.recordError(error)
-
-            server.ws.send({
-              type: 'custom',
-              event: 'rari:hmr-error',
-              data: {
-                msg: message,
-                stack: errorStack,
-                file: relativePath,
-                t: timestamp,
-                count: this.errorHandler.getErrorCount(),
-                max: 5,
-              },
-            })
-          })
-
-          if (this.errorHandler.hasReachedMaxErrors()) {
-            this.queueLog(
-              'error',
-              `Maximum error count reached (${this.errorHandler.getErrorCount()}). ` +
-                'Consider restarting the dev server if issues persist.',
-            )
-          }
-        }
-      })()
+        await this.rebuildAndReport([...filesToProcess, ...dependentPages], server)
+      })
     }, this.DEBOUNCE_DELAY)
 
     return Promise.resolve()
+  }
+
+  private async rebuildAndReport(files: readonly string[], server: ViteDevServer): Promise<void> {
+    const results = await Promise.allSettled(
+      files.map(async file => {
+        const relativePath = path.relative(process.cwd(), file)
+
+        try {
+          const result = await this.serverComponentBuilder.rebuildComponent(file)
+
+          if (!result.success)
+            throw new Error(
+              result.error != null && result.error !== '' ? result.error : 'Build failed',
+            )
+
+          await this.notifyRustServer(result.componentId, result.bundlePath)
+
+          return {
+            success: true,
+            componentId: result.componentId,
+            filePath: file,
+            relativePath,
+          }
+        } catch (error) {
+          return {
+            success: false,
+            filePath: file,
+            relativePath,
+            error: toError(error),
+          }
+        }
+      }),
+    )
+
+    const successful: Array<{ componentId: string; filePath: string; relativePath: string }> = []
+    const failed: Array<{ filePath: string; relativePath: string; error: Error }> = []
+
+    results.forEach(result => {
+      if (result.status === 'fulfilled' && isSuccessfulRebuildResult(result.value)) {
+        successful.push(result.value)
+      } else if (result.status === 'fulfilled' && isFailedRebuildResult(result.value)) {
+        failed.push(result.value)
+      } else if (result.status === 'rejected') {
+        failed.push({
+          filePath: '',
+          relativePath: 'unknown',
+          error: new Error(String(result.reason)),
+        })
+      }
+    })
+
+    if (successful.length > 0) {
+      const timestamp = Date.now()
+
+      successful.forEach(({ componentId }) => {
+        server.hot.send('rari:server-component-updated', {
+          id: componentId,
+          t: timestamp,
+        })
+      })
+
+      this.errorHandler.reset()
+
+      server.ws.send({
+        type: 'custom',
+        event: 'rari:hmr-error-cleared',
+        data: { t: timestamp },
+      })
+    }
+
+    if (failed.length > 0) {
+      const timestamp = Date.now()
+
+      failed.forEach(({ relativePath, error }) => {
+        const message = error.message
+        const errorStack = (error.stack != null && error.stack !== '' ? error.stack : '').substring(
+          0,
+          500,
+        )
+
+        this.queueLog('error', `Failed to rebuild: ${relativePath} - ${message}`)
+
+        this.errorHandler.recordError(error)
+
+        server.ws.send({
+          type: 'custom',
+          event: 'rari:hmr-error',
+          data: {
+            msg: message,
+            stack: errorStack,
+            file: relativePath,
+            t: timestamp,
+            count: this.errorHandler.getErrorCount(),
+            max: 5,
+          },
+        })
+      })
+
+      if (this.errorHandler.hasReachedMaxErrors()) {
+        this.queueLog(
+          'error',
+          `Maximum error count reached (${this.errorHandler.getErrorCount()}). ` +
+            'Consider restarting the dev server if issues persist.',
+        )
+      }
+    }
   }
 
   private relativeBundlePathInsideProject(bundlePath: string): string {
@@ -270,7 +380,11 @@ export class HMRCoordinator {
     return relative
   }
 
-  private assertSuccessfulHmrResponse(parsed: unknown, responseText: string, status: number): void {
+  private successfulHmrResponse(
+    parsed: unknown,
+    responseText: string,
+    status: number,
+  ): Record<string, unknown> {
     if (!isRecord(parsed)) {
       throw new Error(
         `Invalid server response (status ${status}): expected object, got ${typeof parsed}. ` +
@@ -278,7 +392,7 @@ export class HMRCoordinator {
       )
     }
 
-    if (parsed.success === true) return
+    if (parsed.success === true) return parsed
 
     const message =
       typeof parsed.message === 'string' && parsed.message !== ''
@@ -301,7 +415,9 @@ export class HMRCoordinator {
     })
   }
 
-  private async postHmrAction(action: Readonly<Record<string, unknown>>): Promise<void> {
+  private async postHmrAction(
+    action: Readonly<Record<string, unknown>>,
+  ): Promise<Record<string, unknown>> {
     try {
       const serverUrl = this.server.url
       if (serverUrl == null) throw new Error('The rari server is not running')
@@ -326,7 +442,7 @@ export class HMRCoordinator {
         )
       }
 
-      this.assertSuccessfulHmrResponse(parsed, responseText, response.status)
+      return this.successfulHmrResponse(parsed, responseText, response.status)
     } catch (error) {
       console.error(`[rari] HMR: Failed to notify Rust server:`, error)
       throw error
@@ -338,6 +454,7 @@ export class HMRCoordinator {
       this.serverComponentBuilder.getImportGraph(),
       changedFiles,
       importer => importer.includes('/app/') || importer.includes('\\app\\'),
+      importer => this.detectComponentType(importer) === 'client',
     )
 
     return [...dependentPages]
@@ -416,6 +533,11 @@ export class HMRCoordinator {
     if (this.batchTimer) {
       clearTimeout(this.batchTimer)
       this.batchTimer = null
+    }
+
+    if (this.clientCodeTimer) {
+      clearTimeout(this.clientCodeTimer)
+      this.clientCodeTimer = null
     }
 
     for (const timer of this.pendingUpdates.values()) clearTimeout(timer)

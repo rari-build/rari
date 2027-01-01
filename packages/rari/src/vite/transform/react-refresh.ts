@@ -20,6 +20,13 @@ export function createReactRefreshPlugins(): Plugin[] {
     name: 'rari:react-refresh-runtime',
     enforce: 'pre',
     apply: 'serve',
+    config: () => ({
+      oxc: {
+        jsx: { refresh: true },
+        jsxRefreshInclude: INCLUDE_RE,
+        jsxRefreshExclude: EXCLUDE,
+      },
+    }),
     resolveId(id) {
       if (id === REACT_REFRESH_PATH) return id
       return null

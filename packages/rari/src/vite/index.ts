@@ -673,6 +673,7 @@ async function loadNamedVirtualModule(
     buildMdxRegistryModule: () => string
     resolveProjectRoot: () => string
     viteRoot: string
+    isDevServer: boolean
     resolvedAlias: Readonly<Record<string, string>>
     moduleAnalysisCache: ModuleAnalysisCache
     getKnownClientComponentPaths: () => ReadonlySet<string>
@@ -689,6 +690,7 @@ async function loadNamedVirtualModule(
     return buildVirtualEntryClientModule(
       ctx.resolveProjectRoot(),
       ctx.viteRoot,
+      ctx.isDevServer,
       ctx.resolvedAlias,
       ctx.moduleAnalysisCache,
       ctx.getKnownClientComponentPaths,
@@ -736,6 +738,8 @@ function tryResolveProductionServerComponent(
   return null
 }
 
+const RARI_IMAGE_MODULE_REGEX = /node_modules[/\\]rari[/\\]dist[/\\]image\.mjs$/
+
 const FRAMEWORK_CHUNKS = [
   { name: 'react', packages: ['react'], priority: -1 },
   { name: 'react-dom', packages: ['react-dom', 'scheduler'], priority: -2 },
@@ -754,7 +758,7 @@ function belongsToPackages(
   packages: readonly string[],
   userGroups: ReadonlyArray<{ readonly test?: unknown }>,
 ): boolean {
-  if (!moduleId.includes('node_modules')) return false
+  if (!moduleId.includes('node_modules') || RARI_IMAGE_MODULE_REGEX.test(moduleId)) return false
 
   for (const group of userGroups) {
     if (group.test == null) continue
@@ -926,6 +930,7 @@ function buildLazyLoaderEntry(
   componentPath: string,
   projectRoot: string,
   viteRoot: string,
+  isDevServer: boolean,
   moduleAnalysisCache: ModuleAnalysisCache,
 ): string {
   const relativePath = toPosixPath(path.relative(projectRoot, componentPath))
@@ -940,14 +945,13 @@ function buildLazyLoaderEntry(
     moduleAnalysisCache,
   )
 
-  const importPath =
-    viteRelativePath.startsWith('..') || path.isAbsolute(viteRelativePath)
-      ? toPosixPath(componentPath)
-      : `/${viteRelativePath}`
+  const isOutsideViteRoot = viteRelativePath.startsWith('..') || path.isAbsolute(viteRelativePath)
+  const importPath = isOutsideViteRoot ? toPosixPath(componentPath) : `/${viteRelativePath}`
+  const devServerUrl = isOutsideViteRoot ? path.posix.join('/@fs/', importPath) : importPath
 
   return `  "${registrationPath}": {
     id: "${componentId}",
-    path: "${registrationPath}",
+    path: "${registrationPath}",${isDevServer ? `\n    url: ${JSON.stringify(devServerUrl)},` : ''}
     exportName: "${exportName}",
     displayName: "${displayName}",
     type: "client",
@@ -957,6 +961,18 @@ function buildLazyLoaderEntry(
     registered: false
   }`
 }
+
+const RARI_IMAGE_LAZY_ENTRY = `  "rari/image": {
+    id: "rari/image",
+    path: "rari/image",
+    exportName: "Image",
+    displayName: "Image",
+    type: "client",
+    loader: () => import("rari/image"),
+    component: null,
+    loading: false,
+    registered: false
+  }`
 
 function buildExternalClientRegistrations(
   externalClientComponents: ReadonlyArray<{
@@ -995,6 +1011,7 @@ globalThis['~clientComponents'] = globalThis['~clientComponents'] || {};
 async function buildVirtualEntryClientModule(
   projectRoot: string,
   viteRoot: string,
+  isDevServer: boolean,
   resolvedAlias: Readonly<Record<string, string>>,
   moduleAnalysisCache: ModuleAnalysisCache,
   getKnownClientComponentPaths: () => ReadonlySet<string>,
@@ -1008,7 +1025,6 @@ async function buildVirtualEntryClientModule(
   const allClientComponents = getKnownClientComponentPaths().union(new Set(scannedClientComponents))
 
   const externalClientComponents = [
-    { path: 'rari/image', exports: ['Image'] },
     {
       path: 'virtual:error-boundary-wrapper.tsx',
       exports: ['NotFoundBoundary', 'ErrorBoundaryWrapper'],
@@ -1023,11 +1039,12 @@ async function buildVirtualEntryClientModule(
     }
   })
 
-  const lazyLoaderRegistry = clientComponentsArray
-    .map(componentPath =>
-      buildLazyLoaderEntry(componentPath, projectRoot, viteRoot, moduleAnalysisCache),
-    )
-    .join(',\n')
+  const lazyLoaderRegistry = [
+    ...clientComponentsArray.map(componentPath =>
+      buildLazyLoaderEntry(componentPath, projectRoot, viteRoot, isDevServer, moduleAnalysisCache),
+    ),
+    RARI_IMAGE_LAZY_ENTRY,
+  ].join(',\n')
 
   const external = buildExternalClientRegistrations(externalClientComponents)
 
@@ -2681,6 +2698,7 @@ ${clientTransformedCode}`
             ? options.projectRoot
             : process.cwd(),
         viteRoot: this.environment.config.root,
+        isDevServer: this.environment.mode === 'dev',
         resolvedAlias,
         moduleAnalysisCache,
         getKnownClientComponentPaths,
@@ -2747,20 +2765,21 @@ ${clientTransformedCode}`
       moduleAnalysisCache.invalidate(file)
       setClientEntry(file, isClientEntry(file))
       if (type === 'delete' || !belongsInBrowser(file)) setClientImports(file, [])
+      hmrCoordinator?.updateClientCode(file, server)
 
       if (isAppRouterSpecialRouteFile(file)) {
         if (type === 'delete') {
           await reloadForDeletedAppRouterFile(file, server)
           return undefined
         }
-        const rebuilt = await rebuildAppRouterFile(file, server)
+        const rebuilt = !isClientEntry(file) && (await rebuildAppRouterFile(file, server))
         return rebuilt ? [] : undefined
       }
 
       const componentType = hmrCoordinator?.detectComponentType(file) ?? 'unknown'
       if (componentType === 'server' && hmrCoordinator) {
         await hmrCoordinator.handleServerComponentUpdate(file, server)
-        return []
+        return belongsInBrowser(file) ? undefined : []
       }
 
       return undefined

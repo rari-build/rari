@@ -100,16 +100,19 @@
   }
 
   function resolveRouteComponent(id: string, filePath: string | undefined): unknown {
+    const fromClient = resolveClientReference(filePath)
+    if (fromClient != null) return fromClient
+
     const registered = resolveRegisteredComponent(id)
-    return typeof registered === 'function' ? registered : resolveClientReference(filePath)
+    return typeof registered === 'function' ? registered : null
   }
 
   function resolveTemplateComponent(componentId: string, ssrModuleKey: string): unknown {
-    const fromRsc = resolveRegisteredComponent(componentId)
-    if (typeof fromRsc === 'function') return fromRsc
-
     const fromClient = resolveClientReference(ssrModuleKey)
     if (fromClient != null) return fromClient
+
+    const fromRsc = resolveRegisteredComponent(componentId)
+    if (typeof fromRsc === 'function') return fromRsc
 
     const ssrModules = g['~rari']?.ssrModules
     const fromSsr =

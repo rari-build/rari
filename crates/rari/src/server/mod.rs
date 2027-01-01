@@ -10,6 +10,7 @@ pub mod launch;
 pub mod loader;
 pub mod middleware;
 pub mod og;
+mod precompressed;
 pub mod routing;
 pub mod static_assets;
 pub mod vite;
