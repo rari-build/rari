@@ -487,12 +487,20 @@ impl ComponentLoader {
             .map_err(|e| RariError::internal(format!("Failed to register component: {e}")))
     }
 
+    /// Loads every client component it can, and returns the ones that failed.
     pub async fn load_ssr_client_components(
         runtime: &Arc<JsExecutionRuntime>,
-    ) -> Result<(), RariError> {
-        let manifest_path = Path::new(DIST_DIR).join("ssr").join("manifest.json");
+    ) -> Result<Vec<String>, RariError> {
+        Self::load_ssr_client_components_from(Path::new(DIST_DIR), runtime).await
+    }
+
+    async fn load_ssr_client_components_from(
+        dist_dir: &Path,
+        runtime: &Arc<JsExecutionRuntime>,
+    ) -> Result<Vec<String>, RariError> {
+        let manifest_path = dist_dir.join("ssr").join("manifest.json");
         if !fs::try_exists(&manifest_path).await.unwrap_or(false) {
-            return Ok(());
+            return Ok(Vec::new());
         }
 
         let init_script = r"
@@ -502,6 +510,7 @@ impl ComponentLoader {
             if (!globalThis['~rari'].ssrModules) {
                 globalThis['~rari'].ssrModules = {};
             }
+            globalThis['~rari'].failedSsrModules = [];
         ";
         runtime
             .broadcast_script("init_ssr_modules", init_script)
@@ -516,19 +525,17 @@ impl ComponentLoader {
             .map_err(|e| RariError::internal(format!("Failed to parse SSR manifest: {e}")))?;
 
         let Some(entries) = manifest.as_object() else {
-            return Ok(());
+            return Ok(Vec::new());
         };
 
+        let mut failed: Vec<String> = Vec::new();
         let mut to_import: Vec<(String, String)> = Vec::new();
         for (module_path, info) in entries {
             let bundle_path = info.get("bundlePath").and_then(|v| v.as_str()).unwrap_or_default();
 
-            let component_file = Path::new(DIST_DIR).join(bundle_path);
-            if !fs::try_exists(&component_file).await.unwrap_or(false) {
-                continue;
-            }
-
+            let component_file = dist_dir.join(bundle_path);
             let Ok(code) = fs::read_to_string(&component_file).await else {
+                failed.push(module_path.clone());
                 continue;
             };
 
@@ -537,6 +544,7 @@ impl ComponentLoader {
             let module_specifier = path_to_file_url(&canonical_path);
             if let Err(e) = runtime.add_module_to_loader(&module_specifier, code).await {
                 tracing::error!("Failed to add SSR module {}: {}", module_path, e);
+                failed.push(module_path.clone());
                 continue;
             }
 
@@ -575,6 +583,7 @@ impl ComponentLoader {
                         return true;
                     }} catch (e) {{
                         console.error('[rari] SSR: Failed to import module ' + {path} + ':', e?.message || e);
+                        globalThis['~rari']?.failedSsrModules?.push({path});
                         throw e instanceof Error ? e : new Error(String(e?.message || e));
                     }}
                 }})()",
@@ -591,10 +600,25 @@ impl ComponentLoader {
                 .await
             {
                 tracing::error!("Failed to load SSR module {}: {}", module_path, e);
+                failed.push(module_path.to_string());
             }
         }
 
-        Ok(())
+        let failed_imports = runtime
+            .execute_script(
+                "failed_ssr_modules".to_string(),
+                "globalThis['~rari'].failedSsrModules".to_string(),
+            )
+            .await?;
+        failed.extend(
+            failed_imports
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|path| path.as_str().map(String::from)),
+        );
+
+        Ok(failed)
     }
 
     pub async fn load_client_reference_manifest(
@@ -656,5 +680,50 @@ impl ComponentLoader {
         )?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[expect(clippy::expect_used)]
+mod tests {
+    use std::{env, fs};
+
+    use serde_json::json;
+    use uuid::Uuid;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn client_components_that_fail_to_load_are_reported_and_the_rest_still_load() {
+        let dist = env::temp_dir().join(format!("rari-ssr-{}", Uuid::new_v4()));
+        fs::create_dir_all(dist.join("ssr")).expect("create dist");
+        fs::write(dist.join("ssr/broken.js"), "window.scrollTo(0, 0)").expect("write broken");
+        fs::write(dist.join("ssr/fine.js"), "export const Fine = 'fine'").expect("write fine");
+        let manifest = json!({
+            "src/broken.tsx": { "bundlePath": "ssr/broken.js", "exports": [] },
+            "src/fine.tsx": { "bundlePath": "ssr/fine.js", "exports": ["Fine"] },
+            "src/missing.tsx": { "bundlePath": "ssr/missing.js", "exports": [] },
+        });
+        fs::write(dist.join("ssr/manifest.json"), manifest.to_string()).expect("write manifest");
+        let runtime = Arc::new(JsExecutionRuntime::new(None));
+
+        let load = || ComponentLoader::load_ssr_client_components_from(&dist, &runtime);
+        let mut failed = load().await.expect("load");
+        failed.sort();
+        let fine = runtime
+            .execute_script(
+                "read_fine".to_string(),
+                "globalThis['~rari'].ssrModules['src/fine.tsx#Fine'].Fine".to_string(),
+            )
+            .await;
+        fs::write(dist.join("ssr/fixed.js"), "export {}").expect("write fixed");
+        let manifest = json!({ "src/broken.tsx": { "bundlePath": "ssr/fixed.js" } });
+        fs::write(dist.join("ssr/manifest.json"), manifest.to_string()).expect("write manifest");
+        let failed_after_fix = load().await.expect("load again");
+        let _ = fs::remove_dir_all(&dist);
+
+        assert_eq!(failed, ["src/broken.tsx", "src/missing.tsx"]);
+        assert_eq!(fine.expect("fine loaded"), json!("fine"));
+        assert!(failed_after_fix.is_empty(), "{failed_after_fix:?}");
     }
 }

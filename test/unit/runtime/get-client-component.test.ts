@@ -187,10 +187,20 @@ describe('replaceUpdatedClientComponent', () => {
   it.each([
     ['src/a.tsx', '/src/a.tsx'],
     ['/elsewhere/a.tsx', '/@fs/elsewhere/a.tsx'],
+    ['C:/elsewhere/a.tsx', '/@fs/C:/elsewhere/a.tsx'],
   ])('uses the updated module for %s', async (path, url) => {
     setClientComponents({ [path]: loadedComponent(path) })
 
     await replaceUpdatedClientComponent(url, async () => Promise.resolve(updated))
+
+    expect(requireModule(path).default).toBe(updated.default)
+  })
+
+  it('recognizes a component by the address the dev server gave it', async () => {
+    const path = 'src/a.tsx'
+    setClientComponents({ [path]: { ...loadedComponent(path), url: '/web/src/a.tsx' } })
+
+    await replaceUpdatedClientComponent('/web/src/a.tsx', async () => Promise.resolve(updated))
 
     expect(requireModule(path).default).toBe(updated.default)
   })

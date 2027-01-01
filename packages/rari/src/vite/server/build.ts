@@ -375,18 +375,27 @@ export class ServerComponentBuilder {
     this.clientComponentFiles.set(filePath, code)
   }
 
-  updateClientComponentList(filePath: string): boolean {
-    const changes = [filePath, ...this.importedFiles(filePath)].map(file =>
-      this.updateClientComponentEntry(file),
-    )
-    return changes.includes(true)
+  updateClientComponentList(filePath: string): string[] {
+    const imported = this.importedFiles(filePath)
+    this.setImports(filePath, imported)
+    return [filePath, ...imported].filter(file => this.updateClientComponentEntry(file))
+  }
+
+  private setImports(filePath: string, imported: readonly string[]): void {
+    for (const importers of this.fileImporters.values()) importers.delete(filePath)
+    for (const file of imported) this.addImporter(file, filePath)
+  }
+
+  private addImporter(filePath: string, importer: string): void {
+    const importers = this.fileImporters.get(filePath) ?? new Set()
+    this.fileImporters.set(filePath, importers.add(importer))
   }
 
   private importedFiles(filePath: string): string[] {
     if (!fs.existsSync(filePath)) return []
     return this.getModuleAnalysis(filePath)
       .importSources.map(source => this.resolveImportedFilePath(filePath, source))
-      .filter(file => file != null)
+      .filter((file): file is string => file != null && file !== '')
   }
 
   private updateClientComponentEntry(filePath: string): boolean {
@@ -647,9 +656,7 @@ export class ServerComponentBuilder {
         const foundPath = this.resolveImportedFilePath(filePath, importPath)
         if (foundPath == null || foundPath === '') continue
 
-        if (!this.fileImporters.has(foundPath)) this.fileImporters.set(foundPath, new Set())
-
-        this.fileImporters.get(foundPath)!.add(filePath)
+        this.addImporter(foundPath, filePath)
       }
     }
   }
@@ -1193,6 +1200,7 @@ export class ServerComponentBuilder {
     const hash = contentHash(
       JSON.stringify([
         [...viteBuilt.entries].map(([filePath, { code }]) => [filePath, code]),
+        clientFiles.map(({ filePath, code }) => [filePath, this.extractExportNames(code)]),
         viteBuilt.extraFiles.map(({ fileName }) => fileName),
       ]),
     )

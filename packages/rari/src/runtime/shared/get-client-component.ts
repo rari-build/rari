@@ -129,8 +129,11 @@ export function requireClientComponent(id: string): any {
   return formatLoadedModule(componentInfo, componentInfo.component, exportName)
 }
 
+const WINDOWS_DRIVE_REGEX = /^[a-z]:\//i
+
 function devServerPath(componentPath: string): string {
-  return componentPath.startsWith('/') ? `/@fs${componentPath}` : `/${componentPath}`
+  if (componentPath.startsWith('/')) return `/@fs${componentPath}`
+  return WINDOWS_DRIVE_REGEX.test(componentPath) ? `/@fs/${componentPath}` : `/${componentPath}`
 }
 
 export async function importFromDevServer(path: string, timestamp?: number): Promise<unknown> {
@@ -157,7 +160,7 @@ export async function replaceUpdatedClientComponent(
 ): Promise<void> {
   const loaded = new Set(
     Object.values(getClientComponents()).filter(
-      info => info.component != null && devServerPath(info.path) === url,
+      info => info.component != null && (info.url ?? devServerPath(info.path)) === url,
     ),
   )
   if (loaded.size === 0) return

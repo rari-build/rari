@@ -351,6 +351,59 @@ describe.skipIf(process.platform === 'win32')('requests from the Vite plugin', (
     },
   )
 
+  it(
+    'a page follows an imported component to client code and back',
+    { timeout: 30_000 },
+    async () => {
+      const PAGE = 'src/app/page.tsx'
+      const part = (text: string) => `export const Part = () => <i>${text}</i>`
+      const servedPage = async () => {
+        const line = (await accepted()).findLast(entry =>
+          entry.includes('reload-component app/page'),
+        )
+        const id = line?.split(' ').at(-1)
+        return id == null ? '' : readFile(path.join(root, `dist/server/${id}.js`), 'utf8')
+      }
+      await expect.poll(accepted, POLL).toContainEqual(expect.stringContaining('register-client'))
+
+      await saveFile('src/app/part.tsx', part('one'), 'add')
+      await saveFile(
+        PAGE,
+        `import { Part } from './part'\nexport default function Page() { return <Part /> }`,
+      )
+      await expect.poll(servedPage, POLL).toContain('"one"')
+
+      await saveFile('src/app/part.tsx', `'use client'\n${part('two')}`)
+      await expect.poll(servedPage, POLL).toContain('registerClientReference')
+
+      await saveFile('src/app/part.tsx', part('three'))
+      await expect.poll(servedPage, POLL).toContain('"three"')
+    },
+  )
+
+  it(
+    'the list of client exports is updated even when the code is not',
+    { timeout: 30_000 },
+    async () => {
+      const rebuild = vi.spyOn(ServerComponentBuilder.prototype, 'rebuildSSRClientComponents')
+      await expect.poll(accepted, POLL).toContainEqual(expect.stringContaining('register-client'))
+      await saveFile('src/components/Counter.tsx', APP_FILES['src/components/Counter.tsx'])
+      await expect.poll(accepted, POLL).toContain(RELOAD_CLIENT_CODE)
+      const builder = rebuild.mock.contexts.find(
+        context => context instanceof ServerComponentBuilder,
+      )
+      if (builder == null) throw new Error('the client components were not rebuilt')
+      const counter = path.join(root, 'src/components/Counter.tsx')
+
+      expect(await builder.rebuildSSRClientComponents()).toBe(false)
+      builder.recordClientComponent(counter, `'use client'\nexport function Renamed() {}`)
+      expect(await builder.rebuildSSRClientComponents()).toBe(true)
+      expect(
+        await readFile(path.join(root, 'dist/server/client-reference-manifest.json'), 'utf8'),
+      ).toContain('src/components/Counter.tsx#Renamed')
+    },
+  )
+
   describe.each(LIVE_DIRS)('edits in %s', dir => {
     const edit = async (name: keyof typeof CLIENT_IMPORT_FILES): Promise<() => string[]> => {
       const { client } = server.environments

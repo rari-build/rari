@@ -3,6 +3,7 @@ import type { ModuleAnalysis } from '@rari/vite/analysis/directives'
 import type { ComponentRebuildResult } from '@rari/vite/server/build'
 import type { ModuleNode, ViteDevServer } from 'vite-plus'
 import fs from 'node:fs'
+import { isRecord } from '@rari/shared/utils/type-guards'
 import { analyzeModuleSource } from '@rari/vite/analysis/directives'
 import { HMRCoordinator } from '@rari/vite/hmr/coordinator'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
@@ -19,7 +20,7 @@ interface MockServerComponentBuilder {
   invalidateBuildCacheFor: (filePath: string) => void
   getModuleAnalysis: (filePath: string, source?: string) => ModuleAnalysis
   getProjectRoot: () => string
-  updateClientComponentList: (filePath: string) => boolean
+  updateClientComponentList: (filePath: string) => string[]
   rebuildSSRClientComponents: () => Promise<boolean>
 }
 
@@ -83,7 +84,7 @@ describe('hmr coordinator', () => {
         return analyzeModuleSource(code)
       }),
       getProjectRoot: vi.fn(() => '/test'),
-      updateClientComponentList: vi.fn(() => true),
+      updateClientComponentList: vi.fn((file: string) => [file]),
       rebuildSSRClientComponents: vi.fn(async () => Promise.resolve(true)),
     }
 
@@ -225,6 +226,102 @@ describe('hmr coordinator', () => {
     clientBuild.resolve(true)
     await rebuilt
     expect(mockBuilder.rebuildComponent).toHaveBeenCalledOnce()
+  })
+
+  describe('client components that are added', () => {
+    const respond = (body: Readonly<Record<string, unknown>>) => ({
+      ok: true,
+      json: async () => Promise.resolve(body),
+      text: async () => Promise.resolve(JSON.stringify(body)),
+    })
+    const actions = (): unknown[] =>
+      mockFetch.mock.calls.map((call: readonly unknown[]) => {
+        const init = call[1]
+        const action: unknown = isRecord(init) ? JSON.parse(String(init.body)) : undefined
+        return isRecord(action) ? action.action : undefined
+      })
+    const nextClientBuild = async () => vi.advanceTimersByTimeAsync(TEST_DEBOUNCE_MS)
+
+    beforeEach(() => {
+      mockFetch.mockResolvedValue(respond({ success: true }))
+      vi.mocked(mockBuilder.rebuildComponent).mockResolvedValue({
+        success: true,
+        componentId: 'app/page',
+        bundlePath: 'dist/server/app/page.js',
+      })
+    })
+
+    it('during a client build are ready before the page that uses them', async () => {
+      const firstBuild = Promise.withResolvers<boolean>()
+      const secondBuild = Promise.withResolvers<boolean>()
+      vi.mocked(mockBuilder.rebuildSSRClientComponents)
+        .mockReturnValueOnce(firstBuild.promise)
+        .mockReturnValueOnce(secondBuild.promise)
+
+      coordinator.updateClientCode('/test/src/first.tsx', mockServer)
+      await nextClientBuild()
+      coordinator.updateClientCode('/test/src/second.tsx', mockServer)
+      firstBuild.resolve(true)
+      await vi.advanceTimersByTimeAsync(0)
+
+      const rebuilt = coordinator.rebuildAndNotifyNow('/test/src/app/page.tsx', mockServer)
+      await nextClientBuild()
+      expect(mockBuilder.rebuildSSRClientComponents).toHaveBeenCalledTimes(2)
+      expect(mockBuilder.rebuildComponent).not.toHaveBeenCalled()
+
+      secondBuild.resolve(true)
+      await rebuilt
+      expect(mockBuilder.rebuildComponent).toHaveBeenCalledOnce()
+    })
+
+    it('refresh the open page only once the server has them', async () => {
+      const reloaded = Promise.withResolvers<ReturnType<typeof respond>>()
+      mockFetch.mockReturnValueOnce(reloaded.promise)
+      const sent = vi.spyOn(mockServer.hot, 'send')
+      vi.spyOn(coordinator, 'detectComponentType').mockReturnValue('client')
+
+      coordinator.updateClientCode('/test/src/app/page.tsx', mockServer)
+      await nextClientBuild()
+      expect(actions()).toEqual(['reload-client-components'])
+      expect(sent).not.toHaveBeenCalled()
+
+      reloaded.resolve(respond({ success: true }))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(sent).toHaveBeenCalledWith(
+        'rari:server-component-updated',
+        expect.objectContaining({ id: '/test/src/app/page.tsx' }),
+      )
+    })
+
+    it('rebuild the pages that import them', async () => {
+      const component = '/test/src/app/part.tsx'
+      const page = '/test/src/app/page.tsx'
+      vi.mocked(mockBuilder.getImportGraph).mockReturnValue(new Map([[component, new Set([page])]]))
+      vi.spyOn(coordinator, 'detectComponentType').mockImplementation(file =>
+        file === component ? 'client' : 'server',
+      )
+
+      coordinator.updateClientCode(component, mockServer)
+      await nextClientBuild()
+
+      expect(mockBuilder.rebuildComponent).toHaveBeenCalledExactlyOnceWith(page)
+      expect(actions()).toEqual(['reload-client-components', 'reload-component'])
+    })
+
+    it('are loaded again after the server could not load them', async () => {
+      vi.mocked(mockBuilder.updateClientComponentList).mockReturnValue([])
+      vi.mocked(mockBuilder.rebuildSSRClientComponents)
+        .mockResolvedValueOnce(true)
+        .mockResolvedValue(false)
+      mockFetch.mockResolvedValueOnce(respond({ success: true, failed: ['src/broken.tsx'] }))
+
+      for (let save = 0; save < 3; save += 1) {
+        coordinator.updateClientCode('/test/src/broken.tsx', mockServer)
+        await nextClientBuild()
+      }
+
+      expect(actions()).toEqual(['reload-client-components', 'reload-client-components'])
+    })
   })
 
   describe('handleServerComponentUpdate', () => {

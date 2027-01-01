@@ -37,6 +37,7 @@ export interface CookieStore {
 export interface ComponentInfo {
   id: string
   path: string
+  url?: string
   type: string
   component?: any
   registered: boolean

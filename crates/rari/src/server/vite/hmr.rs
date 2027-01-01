@@ -403,25 +403,29 @@ fn handle_invalidate_api_route(state: &ServerState, file_path: &str) -> axum::Js
 
 async fn handle_reload_client_components(state: &ServerState) -> Json<Value> {
     let reloaded = run_with_renderer_result(Arc::clone(&state.renderer), |renderer| async move {
-        ComponentLoader::load_ssr_client_components(&renderer.runtime).await?;
-        ComponentLoader::load_client_reference_manifest(&renderer.runtime).await
+        let failed = ComponentLoader::load_ssr_client_components(&renderer.runtime).await?;
+        ComponentLoader::load_client_reference_manifest(&renderer.runtime).await?;
+        Ok(failed)
     })
     .await;
 
-    if let Err(e) = reloaded {
-        tracing::error!("Failed to reload client components: {e}");
-        return Json(serde_json::json!({
-            "success": false,
-            "message": format!("Failed to reload client components: {e}")
-        }));
-    }
+    let failed = match reloaded {
+        Ok(failed) => failed,
+        Err(e) => {
+            tracing::error!("Failed to reload client components: {e}");
+            return Json(serde_json::json!({
+                "success": false,
+                "message": format!("Failed to reload client components: {e}")
+            }));
+        }
+    };
 
     state.response_cache.clear().await;
     if let Err(e) = state.layout_html_cache.clear().await {
         tracing::warn!(error = %e, "Failed to clear layout_html_cache during reload-client-components");
     }
 
-    Json(serde_json::json!({ "success": true }))
+    Json(serde_json::json!({ "success": true, "failed": failed }))
 }
 
 async fn handle_reload_component(
