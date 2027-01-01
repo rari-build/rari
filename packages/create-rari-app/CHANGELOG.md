@@ -1,3 +1,11 @@
+## [create-rari-app@0.7.4] - 2027-01-01
+
+### 🐛 Bug Fixes
+
+- update rari dependency to version 0.19.1
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/create-rari-app@0.7.3...create-rari-app@0.7.4
 ## [create-rari-app@0.7.3] - 2026-12-30
 
 ### ⚙️ Miscellaneous Tasks
