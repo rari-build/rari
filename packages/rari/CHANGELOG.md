@@ -1,3 +1,93 @@
+## [rari@0.19.1] - 2027-01-01
+
+## Highlights
+
+- **Fix: `matcher` now works in every proxy.** Some `proxy.ts` files are turned into static rules at build time, and the rest run as JavaScript. `matcher` didn't work in the JavaScript ones. If your proxy uses `matcher`, please upgrade.
+- **Fix: proxy redirects are no longer dropped.** In 0.19.0, if a proxy mixed a simple redirect with one behind a helper function, the second could be ignored and the page returned a 404. An early `return` could be ignored too. Those proxies now run as JavaScript, so every rule counts.
+- **Fix: `rari` and `@rari/font` install together again.** Installing the latest version of both failed with an `ERESOLVE` error.
+- **Workers follow your traffic:** in production, rari still starts with one worker per CPU core, up to 8. It now stops the ones that haven't been needed for two minutes, and starts them again when requests begin to wait. Quiet workers also give back memory they no longer use. See [Rendering workers](https://rari.build/docs/getting-started/deploying#rendering-workers).
+- **Smaller pages:** in our test app, first-load JavaScript went from 105 KB to 88 KB, and a cached page from 48 KB to 39 KB.
+  - `rari build` now compresses assets ahead of time with Brotli and zstd.
+  - Cached pages are sent in the smallest form the browser accepts.
+  - Streamed pages are now compressed too.
+  - npm packages and `rari/image` load only on pages that use them.
+- **Live updates in `rari dev`:** editing a client component, or a plain file it imports, now updates the open page and keeps its state. The server's HTML updates too, so a reload no longer causes a hydration mismatch. You can also add a client component, or switch a file to `'use client'` and back, without a restart.
+- **Fix: client components can import through other files.** The build failed when a `'use client'` file reached a plain file through another plain file, or through an `index.ts` that re-exports it.
+- **Fix: links to a section of a page.** The browser now handles links like `#install` itself. New pages start at the top, and going back while a page is loading takes you to the right place.
+- **Fix: `rari dev` when installed from npm.** rari's client code could load twice and crash the page.
+- **Fix: layout styles are no longer sent twice,** and adding or removing a stylesheet in a layout shows up in `rari dev` without a restart.
+- **Fix: the server stops when `rari dev` is killed,** instead of staying behind in the background.
+- **Smaller binaries:** about 1.5 MB less JavaScript is built into each one.
+
+## Behaviour Changes
+
+Nothing here should need a code change, but you might notice:
+
+- **Some proxies now run as JavaScript:** this is a little slower than static rules, and only affects proxies that could give wrong results before. The build warns you when the way a path check is written is the only reason.
+- **Section links follow your CSS:** they used to always scroll smoothly. Now they jump straight there unless your CSS sets `scroll-behavior: smooth` on `html`.
+- **The number of workers changes with traffic:** to keep a fixed number running, set `jsPoolSize` in the plugin options, or `RARI_JS_POOL_SIZE` when you deploy.
+
+### 🚀 Features
+
+- add benchmarks for request handling and module parsing by @skiniks
+- *(proxy)* redirect enterprise and sponsorship paths to partners page by @skiniks
+- *(proxy)* implement static rules extraction and enhance proxy analysis tests by @skiniks
+- *(proxy)* add URLPattern support and enhance proxy analysis by @skiniks
+- *(runtime)* adapt the worker pool to traffic by @skiniks
+
+### 🐛 Bug Fixes
+
+- *(proxy)* read config matchers from the parsed proxy file by @skiniks
+- *(proxy)* run configs with an inherited matcher as JavaScript by @skiniks
+- *(vite)* stop serving layout CSS twice by @skiniks
+- honour refused encodings and keep conditional CSS layers by @skiniks
+- vary streamed responses by encoding and load new layout CSS in dev by @skiniks
+- *(dev)* stop the server when rari dev or Vite is killed by @skiniks
+- *(vite)* parse layered imports and unterminated layer statements by @skiniks
+- *(vite)* avoid exponential backtracking on CSS comments by @skiniks
+- *(dev)* update layout stylesheet links when imports change by @skiniks
+- *(ci)* install cargo-nextest and update Rust test command by @skiniks
+- *(dev)* refresh layout stylesheets in order and after deletes by @skiniks
+- *(dev)* load rari's client runtime once when installed from npm by @skiniks
+- *(router)* let the browser handle links to a section of the page by @skiniks
+- *(router)* start new pages at the top and keep section links on the site by @skiniks
+- *(router)* cancel a loading page when going back to a section by @skiniks
+- *(router)* restore the page and its layout when going back mid-navigation by @skiniks
+- *(router)* keep abandoned pages out of the restored route cache by @skiniks
+- *(router)* ignore replaced pages when going back by @skiniks
+- *(vite)* keep files that client components import indirectly in the browser bundle by @skiniks
+- *(vite)* track client imports as they change by @skiniks
+- *(cli)* limit memory when compressing assets by @skiniks
+- *(vite)* load npm packages only with the components that use them by @skiniks
+- *(vite)* respect chunk groups added by later plugins by @skiniks
+- *(dev)* update the open page when client code changes by @skiniks
+- *(dev)* keep server HTML and component state in sync with edits by @skiniks
+- *(dev)* update open pages when components switch to client code by @skiniks
+- *(dev)* keep client components pending until the server loads them by @skiniks
+- *(runtime)* close gaps in the adaptive worker pool by @skiniks
+- *(runtime)* keep half-rebuilt workers out of the pool by @skiniks
+- update optional dependencies to version 0.19.1
+
+### 💼 Other
+
+- Merge remote-tracking branch 'origin/main' into precompress-assets by @skiniks
+- Merge remote-tracking branch 'origin/main' into precompress-assets by @skiniks
+
+### 🚜 Refactor
+
+- streamline encoding selection and enhance plugin hook filters by @skiniks
+
+### 📚 Documentation
+
+- add release notes for 0.19.1 by @skiniks
+
+### ⚡ Performance
+
+- *(vite)* remember which files are client components when tracing imports by @skiniks
+- send smaller assets and cached pages by @skiniks
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/rari@0.19.0...rari@0.19.1
 ## [rari@0.19.0] - 2026-12-30
 
 ## Highlights
