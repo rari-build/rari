@@ -63,7 +63,6 @@ catalogs:
   analytics:
     posthog-js: ^1.467.15
   build:
-    '@napi-rs/cli': ^3.13.0
     oxc-transform-react: ^0.164.0
     rolldown: ^1.6.0
     vite: ^8.4.6
