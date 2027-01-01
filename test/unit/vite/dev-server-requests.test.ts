@@ -382,6 +382,38 @@ describe.skipIf(process.platform === 'win32')('requests from the Vite plugin', (
   )
 
   it(
+    'client code the server could not load is retried from a new file',
+    { timeout: 30_000 },
+    async () => {
+      const counter = 'src/components/Counter.tsx'
+      const bundlePath = async () => {
+        const manifest: unknown = JSON.parse(
+          await readFile(path.join(root, 'dist/ssr/manifest.json'), 'utf8'),
+        )
+        const entry = isRecord(manifest) ? manifest[counter] : undefined
+        return isRecord(entry) ? entry.bundlePath : undefined
+      }
+      await expect.poll(accepted, POLL).toContainEqual(expect.stringContaining('register-client'))
+      const realFetch = globalThis.fetch
+      const reloads: unknown[] = []
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+        const response = await realFetch(url, init)
+        if (typeof init?.body !== 'string' || !init.body.includes('reload-client-components'))
+          return response
+        reloads.push(await bundlePath())
+        return Response.json({ success: true, failed: reloads.length === 1 ? [counter] : [] })
+      })
+
+      await saveFile(counter, APP_FILES[counter])
+      await expect.poll(() => reloads.length, POLL).toBeGreaterThan(0)
+      await saveFile(counter, APP_FILES[counter])
+      await expect.poll(() => reloads.length, POLL).toBeGreaterThan(1)
+
+      expect(reloads[1]).not.toBe(reloads[0])
+    },
+  )
+
+  it(
     'the list of client exports is updated even when the code is not',
     { timeout: 30_000 },
     async () => {

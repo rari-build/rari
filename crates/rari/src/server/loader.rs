@@ -694,6 +694,32 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn a_client_component_that_failed_runs_again_only_from_a_new_file() {
+        let dist = env::temp_dir().join(format!("rari-ssr-{}", Uuid::new_v4()));
+        fs::create_dir_all(dist.join("ssr")).expect("create dist");
+        let code = "if (!globalThis.ready) throw new Error('not ready')";
+        let build = |name: &str| {
+            fs::write(dist.join("ssr").join(name), code).expect("write bundle");
+            let manifest = json!({ "src/a.tsx": { "bundlePath": format!("ssr/{name}") } });
+            fs::write(dist.join("ssr/manifest.json"), manifest.to_string()).expect("manifest");
+        };
+        let runtime = Arc::new(JsExecutionRuntime::new(None));
+        let load = || ComponentLoader::load_ssr_client_components_from(&dist, &runtime);
+
+        build("first.js");
+        let first = load().await.expect("first load");
+        runtime.broadcast_script("ready", "globalThis.ready = true").await.expect("ready");
+        let same_file = load().await.expect("same file");
+        build("second.js");
+        let new_file = load().await.expect("new file");
+        let _ = fs::remove_dir_all(&dist);
+
+        assert_eq!(first, ["src/a.tsx"]);
+        assert_eq!(same_file, ["src/a.tsx"]);
+        assert!(new_file.is_empty(), "{new_file:?}");
+    }
+
+    #[tokio::test]
     async fn client_components_that_fail_to_load_are_reported_and_the_rest_still_load() {
         let dist = env::temp_dir().join(format!("rari-ssr-{}", Uuid::new_v4()));
         fs::create_dir_all(dist.join("ssr")).expect("create dist");

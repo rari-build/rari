@@ -1193,7 +1193,7 @@ export class ServerComponentBuilder {
     await this.writeSsrClientComponents('ssr', clientFiles, externalSources, viteBuilt)
   }
 
-  async rebuildSSRClientComponents(): Promise<boolean> {
+  async rebuildSSRClientComponents(isRetry = false): Promise<boolean> {
     const clientFiles = this.collectSsrClientFiles()
     const externalSources = this.collectExternalSsrSources()
     const viteBuilt = await this.buildSsrEntriesWithVite(clientFiles, externalSources)
@@ -1204,7 +1204,7 @@ export class ServerComponentBuilder {
         viteBuilt.extraFiles.map(({ fileName }) => fileName),
       ]),
     )
-    if (hash === this.lastSsrRebuildHash) return false
+    if (!isRetry && hash === this.lastSsrRebuildHash) return false
 
     this.ssrRebuildCount += 1
     const bundleDir = `ssr/rebuild-${this.ssrRebuildCount}`

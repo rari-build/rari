@@ -128,10 +128,15 @@ export class HMRCoordinator {
   ): Promise<T> {
     if (this.switchedFiles.size === 0 && this.reloadingSwitchedFiles.size === 0) return rebuild()
 
+    let finishedReload: Promise<void>
     do {
       if (this.clientCodeTimer) this.startClientCodeReload(server)
-      await this.clientCodeReload
-    } while (this.switchedFiles.size > 0 && this.clientCodeTimer)
+      finishedReload = this.clientCodeReload
+      await finishedReload
+    } while (
+      finishedReload !== this.clientCodeReload ||
+      (this.switchedFiles.size > 0 && this.clientCodeTimer)
+    )
     return rebuild()
   }
 
@@ -140,11 +145,19 @@ export class HMRCoordinator {
     this.reloadingSwitchedFiles = switched
     this.switchedFiles = new Set()
     try {
-      const rebuilt = await this.serverComponentBuilder.rebuildSSRClientComponents()
+      const rebuilt = await this.serverComponentBuilder.rebuildSSRClientComponents(
+        this.clientCodeNeedsReload,
+      )
       this.clientCodeNeedsReload ||= rebuilt
-      if (this.clientCodeNeedsReload) await this.reloadClientComponents()
+      const failed = this.clientCodeNeedsReload
+        ? await this.reloadClientComponents()
+        : new Set<string>()
+      const { loaded = [], stillFailing = [] } = Object.groupBy(switched, file =>
+        failed.has(toPosixPath(file)) ? 'stillFailing' : 'loaded',
+      )
+      this.switchedFiles = this.switchedFiles.union(new Set(stillFailing))
       if (switched.size > 0) this.refreshBrowserClientList(server)
-      await this.showNewClientComponents([...switched], server)
+      await this.showNewClientComponents(loaded, server)
     } catch (error) {
       this.switchedFiles = this.switchedFiles.union(switched)
       this.queueLog(
@@ -156,12 +169,15 @@ export class HMRCoordinator {
     }
   }
 
-  private async reloadClientComponents(): Promise<void> {
+  private async reloadClientComponents(): Promise<Set<string>> {
     const { failed } = await this.postHmrAction({ action: 'reload-client-components' })
     const failedToLoad = Array.isArray(failed) ? failed.map(String) : []
     this.clientCodeNeedsReload = failedToLoad.length > 0
     if (this.clientCodeNeedsReload)
       this.queueLog('error', `The server couldn't load: ${failedToLoad.join(', ')}`)
+
+    const projectRoot = this.serverComponentBuilder.getProjectRoot()
+    return new Set(failedToLoad.map(id => toPosixPath(path.resolve(projectRoot, id))))
   }
 
   private async showNewClientComponents(

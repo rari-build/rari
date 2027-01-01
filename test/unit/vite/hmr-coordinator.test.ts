@@ -308,6 +308,68 @@ describe('hmr coordinator', () => {
       expect(actions()).toEqual(['reload-client-components', 'reload-component'])
     })
 
+    it('hold back a page that was already waiting for an earlier client build', async () => {
+      const firstBuild = Promise.withResolvers<boolean>()
+      const secondBuild = Promise.withResolvers<boolean>()
+      vi.mocked(mockBuilder.rebuildSSRClientComponents)
+        .mockReturnValueOnce(firstBuild.promise)
+        .mockReturnValueOnce(secondBuild.promise)
+
+      coordinator.updateClientCode('/test/src/first.tsx', mockServer)
+      const rebuilt = coordinator.rebuildAndNotifyNow('/test/src/app/page.tsx', mockServer)
+      coordinator.updateClientCode('/test/src/second.tsx', mockServer)
+      await nextClientBuild()
+      firstBuild.resolve(true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(mockBuilder.rebuildSSRClientComponents).toHaveBeenCalledTimes(2)
+      expect(mockBuilder.rebuildComponent).not.toHaveBeenCalled()
+
+      secondBuild.resolve(true)
+      await rebuilt
+      expect(mockBuilder.rebuildComponent).toHaveBeenCalledOnce()
+    })
+
+    it('reach the page once the server can load them', async () => {
+      const pages = { broken: '/test/src/app/a/page.tsx', fine: '/test/src/app/b/page.tsx' }
+      vi.mocked(mockBuilder.updateClientComponentList)
+        .mockReturnValueOnce(['/test/src/app/broken.tsx', '/test/src/app/fine.tsx'])
+        .mockReturnValue([])
+      vi.mocked(mockBuilder.getImportGraph).mockReturnValue(
+        new Map([
+          ['/test/src/app/broken.tsx', new Set([pages.broken])],
+          ['/test/src/app/fine.tsx', new Set([pages.fine])],
+        ]),
+      )
+      vi.spyOn(coordinator, 'detectComponentType').mockImplementation(file =>
+        file.endsWith('page.tsx') ? 'server' : 'client',
+      )
+      const sent = vi.spyOn(mockServer.hot, 'send')
+      const refreshed = (id: string): unknown => expect.objectContaining({ id })
+      mockFetch.mockResolvedValueOnce(respond({ success: true, failed: ['src/app/broken.tsx'] }))
+
+      coordinator.updateClientCode('/test/src/app/broken.tsx', mockServer)
+      await nextClientBuild()
+      expect(mockBuilder.rebuildComponent).toHaveBeenCalledExactlyOnceWith(pages.fine)
+      expect(sent).toHaveBeenCalledWith(
+        'rari:server-component-updated',
+        refreshed('/test/src/app/fine.tsx'),
+      )
+      expect(sent).not.toHaveBeenCalledWith(
+        'rari:server-component-updated',
+        refreshed('/test/src/app/broken.tsx'),
+      )
+
+      vi.mocked(mockBuilder.rebuildSSRClientComponents).mockResolvedValue(false)
+      coordinator.updateClientCode('/test/src/app/broken.tsx', mockServer)
+      await nextClientBuild()
+      expect(mockBuilder.rebuildComponent).toHaveBeenLastCalledWith(pages.broken)
+      expect(mockBuilder.rebuildComponent).toHaveBeenCalledTimes(2)
+      expect(sent).toHaveBeenCalledWith(
+        'rari:server-component-updated',
+        refreshed('/test/src/app/broken.tsx'),
+      )
+    })
+
     it('are loaded again after the server could not load them', async () => {
       vi.mocked(mockBuilder.updateClientComponentList).mockReturnValue([])
       vi.mocked(mockBuilder.rebuildSSRClientComponents)
