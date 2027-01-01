@@ -11,6 +11,7 @@ import {
   runCleanups,
   startInstance,
 } from './shared/instances'
+import { linkClickHeaders } from './shared/link-click'
 
 async function startCountingSource(onCleanup: OnCleanup): Promise<string> {
   let requests = 0
@@ -39,6 +40,18 @@ async function readPage({ url }: Instance, id: string) {
   const page = /record=.*? render=[^;]*/.exec(html)?.[0]
   if (!response.ok || page === undefined)
     throw new Error(`/shared-cache/${id} answered ${response.status} without the page: ${html}`)
+  return page
+}
+
+async function clickToPage({ url }: Instance, id: string, navigationId: number) {
+  const headers = linkClickHeaders({ from: '/', navigationId })
+  const response = await fetch(`${url}/shared-cache/${id}`, { headers })
+  const body = await response.text()
+  const page = /record=.*? render=[^;]*/.exec(body)?.[0]
+  if (!response.ok || page === undefined)
+    throw new Error(`clicking to /shared-cache/${id} answered ${response.status}: ${body}`)
+  expect(body).toContain(`/shared-cache/${id}:`)
+  expect(Number(/:(\d+)",/.exec(body)?.[1])).toBe(navigationId)
   return page
 }
 
@@ -181,6 +194,23 @@ for (const { name, handler, isAvailable } of BACKENDS)
       expect(await readPage(second, id)).not.toBe(cached)
       await expect.poll(async () => readPage(first, id), { timeout: 5000 }).not.toBe(cached)
       for (const server of [first, second]) expect(await readPage(server, otherId)).toBe(other)
+    })
+
+    test('link clicks share one render until its tag or path is revalidated', async () => {
+      const id = pageId('clicked')
+      const page = await clickToPage(first, id, 1)
+      await expect.poll(async () => clickToPage(second, id, 23)).toBe(page)
+
+      await update(second, 'after-click')
+      expect(await clickToPage(second, id, 24)).toContain('record=after-click')
+      const readFirst = async () => clickToPage(first, id, 2)
+      await expect.poll(readFirst, { timeout: 5000 }).toContain('record=after-click')
+
+      const beforePath = await clickToPage(second, id, 25)
+      await expect.poll(readFirst).toBe(beforePath)
+      await update(second, 'unused', `?path=/shared-cache/${id}`)
+      expect(await clickToPage(second, id, 26)).not.toBe(beforePath)
+      await expect.poll(readFirst, { timeout: 5000 }).not.toBe(beforePath)
     })
 
     test('one uses what the other fetched until its tag is revalidated', async () => {

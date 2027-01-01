@@ -279,6 +279,7 @@ impl Server {
             ),
             response_cache,
             static_fast_cache: Arc::new(response::StaticFastCache::new()),
+            static_layouts: Arc::default(),
             og_generator,
             app_icons,
             project_root,

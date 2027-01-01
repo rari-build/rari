@@ -150,13 +150,16 @@ pub fn create_layout_context(
         headers,
         pathname,
         template_navigation_id: None,
+        navigation_key_placeholder: None,
         metadata: None,
         reuse_layout_paths: Vec::new(),
     }
 }
 
 pub fn template_key_json(context: &LayoutRenderContext) -> String {
-    let template_key = if let Some(navigation_id) = context.template_navigation_id {
+    let template_key = if let Some(placeholder) = &context.navigation_key_placeholder {
+        format!("{}:{placeholder}", context.pathname)
+    } else if let Some(navigation_id) = context.template_navigation_id {
         format!("{}:{}", context.pathname, navigation_id)
     } else {
         context.pathname.clone()

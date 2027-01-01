@@ -165,6 +165,7 @@ async fn warm_route(
     let html_cache_key = response::ResponseCache::generate_cache_key(path, None);
     let cache_control = state.config.get_cache_control_for_route(path);
     let cache_policy = response::RouteCachePolicy::from_cache_control(cache_control, path);
+    state.static_layouts.record_render(&route_match.layouts, &request_context);
     let for_response_cache = cache_policy.enabled
         && state.response_cache.config.enabled
         && state.config.server.origin.is_some()
@@ -283,6 +284,7 @@ fn create_warmup_context(route_match: &AppRouteMatch) -> LayoutRenderContext {
         headers: FxHashMap::default(),
         pathname: route_match.pathname.clone(),
         template_navigation_id: None,
+        navigation_key_placeholder: None,
         metadata: None,
         reuse_layout_paths: Vec::new(),
     }

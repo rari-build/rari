@@ -117,7 +117,7 @@ Values you leave out come from `default`. A `revalidate` or `expire` of `0` mean
 
 When a cached function calls another, its own `cacheLife` always wins. If it doesn't set one, a shorter lifetime inside it shortens its own.
 
-The page cache follows the same lifetimes: a cached page is never kept longer than the shortest `revalidate` of the data in it.
+The page cache follows the same lifetimes: a cached page is never kept longer than the shortest `revalidate` of the data in it. It answers link clicks as well as direct visits, except to pages with a `loading.tsx`, which are rendered for every click.
 
 `stale` applies in production, to pages that don't read `cookies()`, `headers()` or `connection()` outside a private function. Pages with a `loading.tsx` are always fetched again, because rari starts sending them before it knows their lifetime.
 

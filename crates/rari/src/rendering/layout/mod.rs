@@ -7,6 +7,7 @@ mod utils;
 
 pub use core::{LayoutHtmlCache, LayoutRenderer, is_rari_page_not_found};
 
+pub(crate) use layout_reuse::layout_segment_path;
 pub use layout_reuse::{
     pathname_from_router_state_header, router_state_from_headers,
     shared_layout_paths_for_navigation, tree_from_router_state_header,
@@ -69,6 +70,7 @@ mod tests {
             headers: FxHashMap::default(),
             pathname: "/test".to_string(),
             template_navigation_id: None,
+            navigation_key_placeholder: None,
             metadata: None,
             reuse_layout_paths: Vec::new(),
         };
@@ -128,6 +130,7 @@ mod tests {
             headers: FxHashMap::default(),
             pathname: "/test".to_string(),
             template_navigation_id: None,
+            navigation_key_placeholder: None,
             metadata: None,
             reuse_layout_paths: Vec::new(),
         };
@@ -187,6 +190,7 @@ mod tests {
             headers: FxHashMap::default(),
             pathname: "/test".to_string(),
             template_navigation_id: None,
+            navigation_key_placeholder: None,
             metadata: None,
             reuse_layout_paths: Vec::new(),
         };
@@ -246,6 +250,7 @@ mod tests {
             headers: FxHashMap::default(),
             pathname: "/test".to_string(),
             template_navigation_id: None,
+            navigation_key_placeholder: None,
             metadata: None,
             reuse_layout_paths: Vec::new(),
         };
@@ -289,6 +294,7 @@ mod tests {
             headers: FxHashMap::default(),
             pathname: "/test".to_string(),
             template_navigation_id: None,
+            navigation_key_placeholder: None,
             metadata: None,
             reuse_layout_paths: Vec::new(),
         };
@@ -337,6 +343,7 @@ mod tests {
             headers: FxHashMap::default(),
             pathname: "/test".to_string(),
             template_navigation_id: None,
+            navigation_key_placeholder: None,
             metadata: None,
             reuse_layout_paths: Vec::new(),
         };
@@ -400,6 +407,7 @@ mod tests {
             headers: FxHashMap::default(),
             pathname: "/test".to_string(),
             template_navigation_id: None,
+            navigation_key_placeholder: None,
             metadata: None,
             reuse_layout_paths: Vec::new(),
         };
@@ -452,6 +460,7 @@ mod tests {
             headers: FxHashMap::default(),
             pathname: "/test".to_string(),
             template_navigation_id: None,
+            navigation_key_placeholder: None,
             metadata: None,
             reuse_layout_paths: Vec::new(),
         };
@@ -500,6 +509,7 @@ mod tests {
             headers: FxHashMap::default(),
             pathname: "/about".to_string(),
             template_navigation_id: Some(7),
+            navigation_key_placeholder: None,
             metadata: None,
             reuse_layout_paths: Vec::new(),
         };
@@ -541,6 +551,7 @@ mod tests {
             headers: FxHashMap::default(),
             pathname: pathname.to_string(),
             template_navigation_id: None,
+            navigation_key_placeholder: None,
             metadata: None,
             reuse_layout_paths: Vec::new(),
         };

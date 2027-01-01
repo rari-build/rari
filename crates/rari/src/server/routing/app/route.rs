@@ -16,9 +16,11 @@ use tokio::{fs, sync::oneshot};
 use super::{
     cache::{
         can_use_static_fast_cache, decompress_bytes, insert_response_cache_vary_header,
-        request_cookie_header, response_cache_key, route_query_params_for_cache, rsc_vary_header,
-        should_store_response_cache, static_html_vary_header,
+        navigation_render_mode, request_cookie_header, response_cache_key,
+        route_query_params_for_cache, rsc_vary_header, should_store_response_cache,
+        static_html_vary_header,
     },
+    navigation_key::NavigationKey,
     render::{
         collect_page_metadata, mark_route_not_found_if_signaled, render_chunked_response,
         render_fallback_html, render_rsc_navigation_streaming, render_with_fallback,
@@ -280,8 +282,44 @@ pub async fn handle_app_route(
                 )
                 .await;
             }
-            let cache_key =
-                response_cache_key(path, query_params_ref, Some("rsc"), cookie_header, origin);
+            let partial_navigation_id =
+                context.template_navigation_id.filter(|_| !context.reuse_layout_paths.is_empty());
+            let cache_mode = match partial_navigation_id {
+                Some(_) => navigation_render_mode(&context.reuse_layout_paths),
+                None => "rsc".to_string(),
+            };
+            let cache_key = response_cache_key(
+                path,
+                query_params_ref,
+                Some(&cache_mode),
+                cookie_header,
+                origin,
+            );
+
+            if let Some(navigation_id) = partial_navigation_id
+                && route_match.not_found.is_none()
+                && let Some(cached) = state.response_cache.get(&cache_key).await
+                && let Some(key) = NavigationKey::of_cached(&cached)
+            {
+                let mut response_builder = Response::builder()
+                    .header("content-type", "text/x-component")
+                    .header("vary", rsc_vary_header(cookie_header, true))
+                    .header("x-cache", "HIT");
+
+                for (name, value) in &cached.headers {
+                    if name != "vary" && name != NavigationKey::HEADER {
+                        response_builder = response_builder.header(name, value);
+                    }
+                }
+
+                #[expect(
+                    clippy::expect_used,
+                    reason = "Response::builder() with valid components never fails"
+                )]
+                return Ok(response_builder
+                    .body(Body::from(key.fill(&cached.body, navigation_id)))
+                    .expect("Valid cached navigation response"));
+            }
 
             if context.template_navigation_id.is_none()
                 && let Some(cached) = state.response_cache.get(&cache_key).await
@@ -314,6 +352,10 @@ pub async fn handle_app_route(
                     .body(Body::from(cached.body))
                     .expect("Valid cached RSC response"));
             }
+
+            let navigation = partial_navigation_id.map(|id| (id, NavigationKey::random()));
+            context.navigation_key_placeholder =
+                navigation.as_ref().map(|(_, key)| key.placeholder().to_string());
 
             context.metadata =
                 collect_page_metadata(&state, &route_match, &context, &request_context).await;
@@ -392,7 +434,13 @@ pub async fn handle_app_route(
                 let cache_policy =
                     response::RouteCachePolicy::from_cache_control(cache_control, path);
 
-                let can_cache_rsc = !router_state_sensitive
+                let reuses_static_layouts =
+                    state.static_layouts.contains_all(&context.reuse_layout_paths);
+                if reuses_static_layouts {
+                    state.static_layouts.record_render(&route_match.layouts, &request_context);
+                }
+                let can_cache_navigation = navigation.is_some() && reuses_static_layouts;
+                let can_cache_rsc = (!router_state_sensitive || can_cache_navigation)
                     && route_match.not_found.is_none()
                     && should_store_response_cache(&state, &cache_policy, &request_context);
                 if can_cache_rsc {
@@ -400,6 +448,11 @@ pub async fn handle_app_route(
                         merge_page_cache_tags(cache_policy.tags.clone(), &request_context);
                     if cookie_header.is_some() {
                         insert_response_cache_vary_header(&mut cache_headers, cookie_header, false);
+                    }
+                    if let Some((_, key)) = &navigation
+                        && let Some(placeholder) = key.header_value()
+                    {
+                        cache_headers.insert(NavigationKey::HEADER, placeholder);
                     }
                     let cached_response = response::CachedResponse {
                         body: Bytes::from(flight_protocol.clone()),
@@ -424,7 +477,12 @@ pub async fn handle_app_route(
                     clippy::expect_used,
                     reason = "Response::builder() with valid components never fails"
                 )]
-                Ok(response_builder.body(Body::from(flight_protocol)).expect("Valid RSC response"))
+                Ok(response_builder
+                    .body(match &navigation {
+                        Some((id, key)) => Body::from(key.fill(&flight_protocol, *id)),
+                        None => Body::from(flight_protocol),
+                    })
+                    .expect("Valid RSC response"))
             }
         }
         RenderMode::Ssr => {
@@ -576,6 +634,7 @@ pub async fn handle_app_route(
                         policy
                     };
 
+                    state.static_layouts.record_render(&route_match.layouts, &request_context);
                     if should_store_response_cache(&state, &cache_policy, &request_context) {
                         let response_encoding = parts
                             .headers
@@ -764,6 +823,7 @@ pub async fn handle_app_route(
             let cache_control_value = state.config.get_cache_control_for_route(path);
             let cache_policy =
                 response::RouteCachePolicy::from_cache_control(cache_control_value, path);
+            state.static_layouts.record_render(&route_match.layouts, &request_context);
             let mut for_response_cache =
                 should_store_response_cache(&state, &cache_policy, &request_context);
             if route_match.not_found.is_some() {
