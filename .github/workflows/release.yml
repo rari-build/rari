@@ -453,16 +453,12 @@ jobs:
         with:
           linux-cache: |
             rust
-            pnpm
             apt
           macos-cache: |
             rust
-            pnpm
             brew
           windows-cache: |
             rust
-            pnpm
-          node-version: ${{ env.NODE_VERSION }}
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # v1
@@ -474,43 +470,30 @@ jobs:
         with:
           fontconfig: 'false'
 
-      - uses: ./.github/actions/setup-pnpm
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: 'false'
-          setup-toolchain: 'false'
-
       - name: Build addon (Linux)
         if: runner.os == 'Linux'
-        run: |
-          pnpm exec napi build --release --strip --platform --cwd crates/rari_use_cache --target ${{ matrix.target }}
+        run: cargo run --manifest-path tools/prepare-binaries/Cargo.toml -- --addon --target ${{ matrix.target }}
         env:
           RUSTFLAGS: -C link-arg=-fuse-ld=mold
 
       - name: Build addon (macOS)
         if: runner.os == 'macOS'
-        run: |
-          pnpm exec napi build --release --strip --platform --cwd crates/rari_use_cache --target ${{ matrix.target }}
+        run: cargo run --manifest-path tools/prepare-binaries/Cargo.toml -- --addon --target ${{ matrix.target }}
+        env:
+          RUSTFLAGS: '' # Override .cargo/config.toml to use default linker
 
       - name: Build addon (Windows)
         if: runner.os == 'Windows'
-        run: |
-          pnpm exec napi build --release --strip --platform --cwd crates/rari_use_cache --target ${{ matrix.target }}
+        shell: bash
+        run: cargo run --manifest-path tools/prepare-binaries/Cargo.toml -- --addon --target ${{ matrix.target }}
         env:
           AWS_LC_SYS_PREBUILT_NASM: 1
-
-      - name: Collect addon artifact
-        shell: bash
-        run: |
-          mkdir -p addon-output
-          find crates/rari_use_cache -name "*.node" -exec cp {} addon-output/rari_use_cache.node \;
-          ls -la addon-output/
 
       - name: Upload addon artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: use-cache-addon-${{ matrix.platform }}
-          path: addon-output/rari_use_cache.node
+          path: packages/use-cache-${{ matrix.platform }}/rari_use_cache.node
           if-no-files-found: error
           retention-days: 7
 

@@ -82,6 +82,7 @@ jobs:
             use_cache_crate:
               - '.github/workflows/ci.yml'
               - 'crates/rari_use_cache/**'
+              - 'tools/prepare-binaries/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'rust-toolchain.toml'
@@ -330,7 +331,6 @@ jobs:
         with:
           linux-cache: |
             rust
-            pnpm
             apt
 
       - name: Install Rust
@@ -341,12 +341,6 @@ jobs:
       - uses: ./.github/actions/setup-rust-build-deps
         with:
           fontconfig: 'false'
-
-      - uses: ./.github/actions/setup-pnpm
-        with:
-          node-version: 24.21.0
-          cache: 'false'
-          setup-toolchain: 'false'
 
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
 
@@ -382,7 +376,6 @@ jobs:
         with:
           windows-cache: |
             rust
-            pnpm
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # v1
@@ -392,12 +385,6 @@ jobs:
       - uses: ./.github/actions/setup-rust-build-deps
         with:
           fontconfig: 'false'
-
-      - uses: ./.github/actions/setup-pnpm
-        with:
-          node-version: 24.21.0
-          cache: 'false'
-          setup-toolchain: 'false'
 
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
 
