@@ -13,6 +13,7 @@ import {
   startTransition,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -365,10 +366,13 @@ export function AppRouterProvider({
     onNavigateRef.current = onNavigate
   }, [onNavigate])
 
+  const wasSuperseded = useEffectEvent((payload: FlightPayload | undefined) => {
+    const navigationId = payload?.navigationId
+    return navigationId != null && navigationId !== currentNavigationIdRef.current
+  })
+
   useLayoutEffect(() => {
-    const navigationId = flightPayload?.navigationId
-    const wasSuperseded = navigationId != null && navigationId !== currentNavigationIdRef.current
-    if (wasSuperseded) return
+    if (wasSuperseded(flightPayload)) return
     flightPayloadRef.current = flightPayload
     cacheBeforeNavigationRef.current = null
   }, [flightPayload])
@@ -426,7 +430,7 @@ export function AppRouterProvider({
   }, [rememberRouteCache])
 
   useEffect(() => {
-    if (flightPayload?.element == null) return
+    if (flightPayload?.element == null || wasSuperseded(flightPayload)) return
     rememberRouteCache(flightPayload.element)
   }, [flightPayload, rememberRouteCache])
 
@@ -1106,8 +1110,10 @@ export function AppRouterProvider({
       setPendingLoadingLeaf(null)
     }
 
-    const restoreCommittedRoute = () => {
-      pendingNavigateCommittedIdRef.current = null
+    const restoreCommittedRoute = (detail: unknown) => {
+      const navigationId = isNavigationStartDetail(detail) ? detail.navigationId : null
+      pendingNavigateCommittedIdRef.current = navigationId
+      setCommittedNavigationId(navigationId)
       pendingEvictLeavesRef.current = []
       if (cacheBeforeNavigationRef.current != null) {
         flightRouteCache.restore(cacheBeforeNavigationRef.current)

@@ -19,13 +19,13 @@ export interface StatePreserverConfig {
 
 export class StatePreserver {
   private readonly stateHistory: Map<string, PreservedState>
-  private readonly routeAccessOrder: string[]
+  private readonly accessOrder: string[]
   private readonly maxHistorySize: number
   private readonly scrollableSelector: string
 
   constructor(config: StatePreserverConfig = {}) {
     this.stateHistory = new Map()
-    this.routeAccessOrder = []
+    this.accessOrder = []
     this.maxHistorySize =
       config.maxHistorySize != null && config.maxHistorySize !== 0 ? config.maxHistorySize : 50
     this.scrollableSelector =
@@ -34,14 +34,14 @@ export class StatePreserver {
         : '[data-scrollable], .scrollable, [style*="overflow"]'
   }
 
-  public captureState(route: string): PreservedState {
+  public captureState(entryKey: string): PreservedState {
     const state: PreservedState = {
       scrollPositions: this.captureScrollPositions(),
       formData: this.captureFormData(),
       focusedElement: this.captureFocusedElement(),
     }
 
-    this.storeState(route, state)
+    this.storeState(entryKey, state)
 
     return state
   }
@@ -117,21 +117,25 @@ export class StatePreserver {
     return null
   }
 
-  private storeState(route: string, state: PreservedState): void {
-    const existingIndex = this.routeAccessOrder.indexOf(route)
-    if (existingIndex !== -1) this.routeAccessOrder.splice(existingIndex, 1)
+  private storeState(entryKey: string, state: PreservedState): void {
+    const existingIndex = this.accessOrder.indexOf(entryKey)
+    if (existingIndex !== -1) this.accessOrder.splice(existingIndex, 1)
 
-    this.routeAccessOrder.push(route)
-    this.stateHistory.set(route, state)
+    this.accessOrder.push(entryKey)
+    this.stateHistory.set(entryKey, state)
 
-    while (this.routeAccessOrder.length > this.maxHistorySize) {
-      const oldestRoute = this.routeAccessOrder.shift()
-      if (oldestRoute != null && oldestRoute !== '') this.stateHistory.delete(oldestRoute)
+    while (this.accessOrder.length > this.maxHistorySize) {
+      const oldestKey = this.accessOrder.shift()
+      if (oldestKey != null && oldestKey !== '') this.stateHistory.delete(oldestKey)
     }
   }
 
-  public restoreState(route: string): boolean {
-    const state = this.stateHistory.get(route)
+  public hasState(entryKey: string): boolean {
+    return this.stateHistory.has(entryKey)
+  }
+
+  public restoreState(entryKey: string): boolean {
+    const state = this.stateHistory.get(entryKey)
 
     if (!state) return false
 
@@ -143,6 +147,11 @@ export class StatePreserver {
       this.restoreFocus(state.focusedElement)
 
     return success
+  }
+
+  public restoreScroll(entryKey: string): void {
+    const state = this.stateHistory.get(entryKey)
+    if (state) this.restoreScrollPositions(state.scrollPositions)
   }
 
   private restoreScrollPositions(positions: Map<string, ScrollPosition>): boolean {

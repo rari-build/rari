@@ -23,14 +23,39 @@ function pageAt(url: string): Response {
   return response
 }
 
+class FakeTraversal extends Event {
+  readonly canIntercept = true
+  readonly navigationType = 'traverse'
+  readonly destination: { readonly url: string; readonly key: string; readonly sameDocument: true }
+  handler: (() => Promise<void>) | undefined
+
+  constructor(path: string) {
+    super('navigate')
+    const { href } = new URL(path, window.location.href)
+    this.destination = { url: href, key: 'earlier', sameDocument: true }
+  }
+
+  intercept(options: { readonly handler: () => Promise<void> }) {
+    this.handler = options.handler
+  }
+}
+
+function addNavigationApi(): EventTarget {
+  const navigation = Object.assign(new EventTarget(), { currentEntry: { key: 'current' } })
+  vi.stubGlobal('navigation', navigation)
+  return navigation
+}
+
 describe('navigating with ClientRouter', () => {
   const fetchPage = vi.fn(async (url: string) => Promise.resolve(pageAt(url)))
   let root: Root
+  let navigation: EventTarget
   let stopCommitting: () => void
 
   beforeEach(async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     vi.stubGlobal('fetch', fetchPage)
+    navigation = addNavigationApi()
     fetchPage.mockImplementation(async url => Promise.resolve(pageAt(url)))
     stopCommitting = commitEveryNavigation()
     root = createRoot(document.createElement('div'))
@@ -85,16 +110,17 @@ describe('navigating with ClientRouter', () => {
 
     await visit('/same-page#answer')
     expect(window.location.hash).toBe('#answer')
-    window.dispatchEvent(new PopStateEvent('popstate'))
+    navigation.dispatchEvent(new Event('currententrychange'))
     await visit('/same-page')
     expect(window.location.hash).toBe('')
     expect(fetchPage).not.toHaveBeenCalled()
   })
 
   function goBackTo(path: string) {
-    const state = { route: path, navigationId: 0, timestamp: 0, key: 'earlier' }
-    window.history.replaceState(state, '', path)
-    window.dispatchEvent(new PopStateEvent('popstate', { state }))
+    const event = new FakeTraversal(path)
+    navigation.dispatchEvent(event)
+    window.history.replaceState(null, '', path)
+    void event.handler?.()
   }
 
   it('fetches the page when only a trailing slash in the search differs', async () => {

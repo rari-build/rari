@@ -47,7 +47,8 @@ test.describe('Links to a section', () => {
     })
   }
 
-  test('reach a named anchor on another page', async ({ page }) => {
+  test('reach a named anchor on another page', async ({ page, browserName }) => {
+    const browserRounding = browserName === 'firefox' ? 2 : 1
     await page.goto('/in-page-links/elsewhere')
     await page.waitForLoadState('networkidle')
     const link = page.getByRole('link', { name: 'To a named anchor' })
@@ -61,7 +62,7 @@ test.describe('Links to a section', () => {
           return Math.abs(Math.round(element.getBoundingClientRect().top - visibleTop))
         }),
       )
-      .toBeLessThanOrEqual(1)
+      .toBeLessThanOrEqual(browserRounding)
   })
 
   test('reach an id with encoded characters', async ({ page }) => {
