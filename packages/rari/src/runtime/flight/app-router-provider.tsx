@@ -1,7 +1,7 @@
 'use client'
 
 import type { ReactNode } from 'react'
-import type { HmrFailure } from '../boundaries/hmr-failure-banner'
+import type { HmrFailureType } from '../boundaries/hmr-failure'
 import type { PendingLeafEviction } from './apply-flight-patch'
 import type { PendingLoadingLeaf } from './pending-loading'
 import type { PendingScrollToTop } from './pending-scroll'
@@ -31,7 +31,8 @@ import {
   toError,
 } from '@/shared/utils/type-guards'
 import { ActionDidRevalidateStaticAndDynamic } from '../actions/revalidation-kind'
-import { HmrFailureBanner } from '../boundaries/hmr-failure-banner'
+import { clearHmrFailure, reportHmrFailure } from '../boundaries/hmr-failure'
+import { HmrFailureOverlay } from '../boundaries/hmr-failure-banner'
 import { clientComponentsSettled } from '../shared/get-client-component'
 import { applyActionFlightPatch, applySoftNavFlightPatch } from './apply-flight-patch'
 import {
@@ -53,12 +54,11 @@ import {
 import { resolvePreviousDocument } from './resolve-previous-document'
 import { containsLayoutSlot, currentRouteLocation, flightRouteCache } from './route-cache'
 
-const TIMESTAMP_REGEX = /"timestamp":(\d+)/
-const STALE_PAYLOAD_THRESHOLD_MS = 5000
-const HMR_REFETCH_RETRIES = 3
-const HMR_REFETCH_RETRY_MS = 150
+const MAX_REFETCH_FAILURES = 3
+const REFETCH_ATTEMPTS = 3
+const REFETCH_RETRY_MS = 150
 
-function isTransientHmrFetchError(error: unknown): boolean {
+function isTransientFetchError(error: unknown): boolean {
   if (!isError(error)) return false
   if (isAbortError(error)) return false
   const message = error.message
@@ -344,18 +344,14 @@ export function AppRouterProvider({
 
   const currentNavigationIdRef = useRef<number>(0)
   const actionRefreshGenerationRef = useRef(0)
-  const hmrRouteCacheSeqRef = useRef(new Map<string, number>())
+  const refetchSeqRef = useRef(new Map<string, number>())
   const pendingFormScrollRestoreRef = useRef<FlightPayload | null>(null)
   const pendingNavigateCommittedIdRef = useRef<number | null>(null)
   const [committedNavigationId, setCommittedNavigationId] = useState<number | null>(null)
   const pendingEvictLeavesRef = useRef<PendingLeafEviction[]>([])
   const cacheBeforeNavigationRef = useRef<FlightRouteCacheSnapshot | null>(null)
   const pendingFetchesRef = useRef<Map<string, Promise<FlightPayload | undefined>>>(new Map())
-  const failureHistoryRef = useRef<HmrFailure[]>([])
-  const lastSuccessfulPayloadRef = useRef<string | null>(null)
   const consecutiveFailuresRef = useRef<number>(0)
-  const [hmrError, setHmrError] = useState<HmrFailure | null>(null)
-  const MAX_RETRIES = 3
 
   useEffect(() => {
     routeLocationRef.current = routeLocation
@@ -460,36 +456,18 @@ export function AppRouterProvider({
     restoreFormState()
   }, [flightPayload, renderKey])
 
-  const trackHMRFailure = (
-    error: Error,
-    type: HmrFailure['type'],
-    details: string,
-    filePath?: string,
-  ) => {
+  const trackFailure = (error: Error, type: HmrFailureType, details: string) => {
     consecutiveFailuresRef.current += 1
+    if (!import.meta.env.DEV) return
 
-    const failure: HmrFailure = {
+    reportHmrFailure({
       timestamp: Date.now(),
       error,
       type,
       details,
-      filePath,
+      filePath: window.location.pathname,
       consecutiveFailures: consecutiveFailuresRef.current,
-    }
-
-    failureHistoryRef.current.push(failure)
-
-    if (failureHistoryRef.current.length > 10) failureHistoryRef.current.shift()
-
-    if (consecutiveFailuresRef.current >= MAX_RETRIES - 1) setHmrError(failure)
-
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('rari:hmr-failure', {
-          detail: failure,
-        }),
-      )
-    }
+    })
   }
 
   const handleFallbackReload = () => {
@@ -499,23 +477,8 @@ export function AppRouterProvider({
   }
 
   const resetFailureTracking = () => {
-    if (consecutiveFailuresRef.current > 0) consecutiveFailuresRef.current = 0
-  }
-
-  const isStaleContent = (flightProtocol: string): boolean => {
-    if (lastSuccessfulPayloadRef.current == null || lastSuccessfulPayloadRef.current === '')
-      return false
-
-    if (flightProtocol === lastSuccessfulPayloadRef.current) return true
-
-    const timestampMatch = TIMESTAMP_REGEX.exec(flightProtocol)
-    if (timestampMatch) {
-      const payloadTimestamp = Number.parseInt(timestampMatch[1], 10)
-      const now = Date.now()
-      if (now - payloadTimestamp > STALE_PAYLOAD_THRESHOLD_MS) return true
-    }
-
-    return false
+    consecutiveFailuresRef.current = 0
+    if (import.meta.env.DEV) clearHmrFailure()
   }
 
   const parseFlightProtocol = (flightProtocol: string): FlightPayload => {
@@ -544,10 +507,9 @@ export function AppRouterProvider({
 
     const bodyComplete = protocolClone
       .text()
-      .then(async flightProtocol => {
+      .then(async () => {
         await element
         await clientComponentsSettled()
-        if (flightProtocol !== '') lastSuccessfulPayloadRef.current = flightProtocol
         return true
       })
       .catch(() => false)
@@ -559,17 +521,9 @@ export function AppRouterProvider({
     }
   }
 
-  const parseRefetchResponse = async (
-    response: Response,
-    requestKey: string,
-  ): Promise<FlightPayload | Error | 'stale'> => {
+  const parseRefetchResponse = async (response: Response): Promise<FlightPayload | Error> => {
     try {
       const flightProtocol = await response.text()
-
-      if (isStaleContent(flightProtocol)) {
-        pendingFetchesRef.current.delete(requestKey)
-        return 'stale'
-      }
 
       const parsed = parseFlightProtocol(flightProtocol)
       const resolvedElement = await resolveFlightContent(parsed.element)
@@ -588,7 +542,7 @@ export function AppRouterProvider({
       const wrapped = new Error(`Failed to parse Flight protocol: ${error.message}`, {
         cause: error,
       })
-      trackHMRFailure(wrapped, 'parse', wrapped.message, window.location.pathname)
+      trackFailure(wrapped, 'parse', wrapped.message)
       return wrapped
     }
   }
@@ -607,11 +561,11 @@ export function AppRouterProvider({
 
     const navigationId = currentNavigationIdRef.current
     const commit = options?.commit !== false
-    const hmrSeqKey =
+    const seqKey =
       options?.expectedRoute != null && options.expectedSeq != null
-        ? `:hmr:${options.expectedRoute}:${options.expectedSeq}`
+        ? `:refetch:${options.expectedRoute}:${options.expectedSeq}`
         : ''
-    const requestKey = `${navigationId}:${pathToFetch}${window.location.search}:${commit ? 'commit' : 'defer'}${hmrSeqKey}`
+    const requestKey = `${navigationId}:${pathToFetch}${window.location.search}:${commit ? 'commit' : 'defer'}${seqKey}`
     const existingFetch = pendingFetchesRef.current.get(requestKey)
     if (existingFetch) return existingFetch
 
@@ -634,28 +588,20 @@ export function AppRouterProvider({
           const error = new Error(
             `Failed to fetch RSC data: ${response.status} ${response.statusText}`,
           )
-          trackHMRFailure(
-            error,
-            'fetch',
-            `HTTP ${response.status} when fetching ${url}`,
-            window.location.pathname,
-          )
+          trackFailure(error, 'fetch', `HTTP ${response.status} when fetching ${url}`)
           throw error
         }
 
-        const parsed = await parseRefetchResponse(response, requestKey)
-        if (parsed === 'stale') return undefined
+        const parsed = await parseRefetchResponse(response)
         if (parsed instanceof Error) throw parsed
 
-        const hmrStillCurrent =
+        const stillCurrent =
           expectedRoute == null ||
           expectedSeq == null ||
-          hmrRouteCacheSeqRef.current.get(expectedRoute) === expectedSeq
+          refetchSeqRef.current.get(expectedRoute) === expectedSeq
 
-        if (currentNavigationIdRef.current === navigationId && hmrStillCurrent) {
+        if (currentNavigationIdRef.current === navigationId && stillCurrent) {
           if (commit) setFlightPayload(parsed)
-          if (parsed.flightProtocol != null && parsed.flightProtocol !== '')
-            lastSuccessfulPayloadRef.current = parsed.flightProtocol
           resetFailureTracking()
         }
         pendingFetchesRef.current.delete(requestKey)
@@ -668,12 +614,7 @@ export function AppRouterProvider({
           !error.message.includes('Failed to fetch RSC data') &&
           !error.message.includes('Failed to parse')
         ) {
-          trackHMRFailure(
-            error,
-            'network',
-            `Network error: ${error.message}`,
-            window.location.pathname,
-          )
+          trackFailure(error, 'network', `Network error: ${error.message}`)
         }
         throw toError(error)
       }
@@ -811,15 +752,9 @@ export function AppRouterProvider({
         setFlightPayload,
         setRouteLocation,
         setPendingLoadingLeaf,
-        clearHmrError: () => {
-          setHmrError(null)
-        },
         pendingNavigateCommittedIdRef,
         setCommittedNavigationId,
       })
-
-      if (resolvedPayload.flightProtocol != null && resolvedPayload.flightProtocol !== '')
-        lastSuccessfulPayloadRef.current = resolvedPayload.flightProtocol
 
       resetFailureTracking()
 
@@ -862,7 +797,7 @@ export function AppRouterProvider({
       if (loaded.kind === 'aborted') return
       if (loaded.kind === 'error') {
         emitNavigateError(detail, loaded.error)
-        if (consecutiveFailuresRef.current >= MAX_RETRIES) handleFallbackReload()
+        if (consecutiveFailuresRef.current >= MAX_REFETCH_FAILURES) handleFallbackReload()
         return
       }
 
@@ -885,12 +820,12 @@ export function AppRouterProvider({
       })
     }
 
-    const refetchForHmr = async (options: {
+    const refetchWithRetries = async (options: {
       readonly expectedRoute: string
       readonly expectedSeq: number
     }): Promise<FlightPayload | undefined> => {
       let lastError: unknown
-      for (let attempt = 0; attempt < HMR_REFETCH_RETRIES; attempt += 1) {
+      for (let attempt = 0; attempt < REFETCH_ATTEMPTS; attempt += 1) {
         try {
           return await refetchFlightPayloadRef.current(undefined, undefined, {
             commit: true,
@@ -899,8 +834,8 @@ export function AppRouterProvider({
           })
         } catch (error) {
           lastError = error
-          if (!isTransientHmrFetchError(error) || attempt === HMR_REFETCH_RETRIES - 1) throw error
-          await sleep(HMR_REFETCH_RETRY_MS * (attempt + 1))
+          if (!isTransientFetchError(error) || attempt === REFETCH_ATTEMPTS - 1) throw error
+          await sleep(REFETCH_RETRY_MS * (attempt + 1))
         }
       }
       throw toError(lastError)
@@ -910,11 +845,11 @@ export function AppRouterProvider({
       const expectedNavigationId = currentNavigationIdRef.current
       const { pathname, search } = currentRouteLocation()
       const expectedRoute = `${pathname}${search}`
-      const seqMap = hmrRouteCacheSeqRef.current
+      const seqMap = refetchSeqRef.current
       const seq = (seqMap.get(expectedRoute) ?? 0) + 1
       seqMap.set(expectedRoute, seq)
 
-      const parsed = await refetchForHmr({ expectedRoute, expectedSeq: seq })
+      const parsed = await refetchWithRetries({ expectedRoute, expectedSeq: seq })
 
       if (currentNavigationIdRef.current !== expectedNavigationId) return false
       const { pathname: currentPath, search: currentSearch } = currentRouteLocation()
@@ -956,7 +891,6 @@ export function AppRouterProvider({
         }
 
         setRenderKey(prev => prev + 1)
-        setHmrError(null)
 
         requestAnimationFrame(() => {
           if (currentNavigationIdRef.current !== acceptedNavigationId) return
@@ -966,8 +900,8 @@ export function AppRouterProvider({
           restoreFormState()
         })
       } catch (error) {
-        console.error('HMR refetch error:', errorMessage(error, String(error)))
-        if (consecutiveFailuresRef.current >= MAX_RETRIES) handleFallbackReload()
+        console.error('[rari] Failed to refresh the page:', errorMessage(error, String(error)))
+        if (consecutiveFailuresRef.current >= MAX_REFETCH_FAILURES) handleFallbackReload()
       }
     }
 
@@ -1048,7 +982,6 @@ export function AppRouterProvider({
             pendingFormScrollRestoreRef.current = nextPayload
             startTransition(() => {
               setFlightPayload(nextPayload)
-              setHmrError(null)
             })
             rememberRouteCacheRef.current(resolved)
             resetFailureTracking()
@@ -1059,24 +992,18 @@ export function AppRouterProvider({
             )
               return
             const refreshError = toError(error)
-            trackHMRFailure(
+            trackFailure(
               refreshError,
               'parse',
               `Action flight refresh failed: ${refreshError.message}`,
-              window.location.pathname,
             )
-            if (consecutiveFailuresRef.current >= MAX_RETRIES) handleFallbackReload()
+            if (consecutiveFailuresRef.current >= MAX_REFETCH_FAILURES) handleFallbackReload()
           }
         })()
       } catch (error) {
         const refreshError = toError(error)
-        trackHMRFailure(
-          refreshError,
-          'parse',
-          `Action flight refresh failed: ${refreshError.message}`,
-          window.location.pathname,
-        )
-        if (consecutiveFailuresRef.current >= MAX_RETRIES) handleFallbackReload()
+        trackFailure(refreshError, 'parse', `Action flight refresh failed: ${refreshError.message}`)
+        if (consecutiveFailuresRef.current >= MAX_REFETCH_FAILURES) handleFallbackReload()
       }
     }
 
@@ -1089,10 +1016,9 @@ export function AppRouterProvider({
           actionRefreshGenerationRef.current += 1
 
         setRenderKey(prev => prev + 1)
-        setHmrError(null)
       } catch (error) {
         console.error('RSC invalidate error:', errorMessage(error, String(error)))
-        if (consecutiveFailuresRef.current >= MAX_RETRIES) handleFallbackReload()
+        if (consecutiveFailuresRef.current >= MAX_REFETCH_FAILURES) handleFallbackReload()
       }
     }
 
@@ -1208,22 +1134,12 @@ export function AppRouterProvider({
 
   return (
     <PendingLoadingLeafContext value={pendingLoadingLeaf}>
-      {!import.meta.env.DEV || hmrError == null
-        ? flightDocument
-        : [
-            <HmrFailureBanner
-              key="hmr-failure"
-              failure={hmrError}
-              maxRetries={MAX_RETRIES}
-              onRefresh={() => {
-                window.location.reload()
-              }}
-              onDismiss={() => {
-                setHmrError(null)
-              }}
-            />,
+      {import.meta.env.DEV
+        ? [
+            <HmrFailureOverlay key="hmr-failure" maxFailures={MAX_REFETCH_FAILURES} />,
             flightDocument,
-          ]}
+          ]
+        : flightDocument}
     </PendingLoadingLeafContext>
   )
 }

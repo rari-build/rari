@@ -80,9 +80,6 @@ describe('commitNavigationPayload', () => {
       setRouteLocation: () => {
         order.push('setRouteLocation')
       },
-      clearHmrError: () => {
-        order.push('clearHmrError')
-      },
       pendingNavigateCommittedIdRef: { current: null },
     })
 
@@ -92,7 +89,6 @@ describe('commitNavigationPayload', () => {
       'setRouteLocation',
       'setRenderKey',
       'setFlightPayload',
-      'clearHmrError',
       'transition-end',
     ])
   })
@@ -132,9 +128,6 @@ describe('commitNavigationPayload', () => {
       setRouteLocation: () => {
         order.push('setRouteLocation')
       },
-      clearHmrError: () => {
-        order.push('clearHmrError')
-      },
       pendingNavigateCommittedIdRef: { current: null },
     })
 
@@ -144,7 +137,6 @@ describe('commitNavigationPayload', () => {
       'setRouteLocation',
       'setRenderKey',
       'setFlightPayload',
-      'clearHmrError',
       'transition-end',
     ])
   })
@@ -192,9 +184,6 @@ describe('commitNavigationPayload', () => {
             : 'pendingLoading:set',
         )
       },
-      clearHmrError: () => {
-        order.push('clearHmrError')
-      },
       pendingNavigateCommittedIdRef: { current: null },
       setCommittedNavigationId: () => {
         order.push('setCommittedNavigationId')
@@ -215,7 +204,6 @@ describe('commitNavigationPayload', () => {
       'setRouteLocation',
       'setRenderKey',
       'setFlightPayload',
-      'clearHmrError',
       'setCommittedNavigationId',
       'transition-end',
     ])
@@ -241,7 +229,6 @@ describe('commitNavigationPayload', () => {
       pendingScrollPayloadRef: { current: null },
       setRenderKey: () => {},
       setFlightPayload,
-      clearHmrError: () => {},
       pendingNavigateCommittedIdRef: { current: null },
     })
 
@@ -275,7 +262,6 @@ describe('commitNavigationPayload', () => {
       setFlightPayload: () => {
         generationsAtCommit.push(getNavigationTransitionSnapshot().generation)
       },
-      clearHmrError: () => {},
       pendingNavigateCommittedIdRef: { current: null },
     })
 
@@ -304,7 +290,6 @@ describe('commitNavigationPayload', () => {
         applyNumberUpdater(updater, 0)
       },
       setFlightPayload: () => {},
-      clearHmrError: () => {},
       pendingNavigateCommittedIdRef,
     })
 
@@ -356,7 +341,6 @@ describe('commitNavigationPayload', () => {
         setRenderKey: () => {},
         setFlightPayload: () => {},
         setRouteLocation: () => {},
-        clearHmrError: () => {},
         pendingNavigateCommittedIdRef: { current: null },
       })
     } finally {
@@ -397,7 +381,6 @@ describe('commitNavigationPayload', () => {
         setRenderKey: () => {},
         setFlightPayload: () => {},
         setRouteLocation: () => {},
-        clearHmrError: () => {},
         pendingNavigateCommittedIdRef: { current: null },
       })
     }
