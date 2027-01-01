@@ -1,3 +1,15 @@
+## [@rari/use-cache@0.19.1] - 2027-01-01
+
+### 🚀 Features
+
+- add benchmarks for request handling and module parsing by @skiniks
+
+### 🐛 Bug Fixes
+
+- update optional dependencies to version 0.19.1
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/@rari/use-cache@0.19.0...@rari/use-cache@0.19.1
 ## [@rari/use-cache@0.19.0] - 2026-12-30
 
 ## Highlights
