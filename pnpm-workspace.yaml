@@ -3,13 +3,14 @@ cleanupUnusedCatalogs: true
 
 minimumReleaseAgeExcludePrune: true
 minimumReleaseAgeExclude:
-  - '@rari/font@0.19.0'
-  - '@rari/use-cache-darwin-arm64@0.19.0 || 0.19.1'
-  - '@rari/use-cache-darwin-x64@0.19.0 || 0.19.1'
-  - '@rari/use-cache-linux-arm64@0.19.0 || 0.19.1'
-  - '@rari/use-cache-linux-x64@0.19.0 || 0.19.1'
-  - '@rari/use-cache-win32-arm64@0.19.0 || 0.19.1'
-  - '@rari/use-cache-win32-x64@0.19.0 || 0.19.1'
+  - '@rari/font@0.19.1'
+  - '@rari/use-cache-darwin-arm64@0.19.1'
+  - '@rari/use-cache-darwin-x64@0.19.1'
+  - '@rari/use-cache-linux-arm64@0.19.1'
+  - '@rari/use-cache-linux-x64@0.19.1'
+  - '@rari/use-cache-win32-arm64@0.19.1'
+  - '@rari/use-cache-win32-x64@0.19.1'
+  - '@rari/use-cache@0.19.1'
   - rari-darwin-arm64@0.19.0
   - rari-darwin-x64@0.19.0
   - rari-linux-arm64@0.19.0
@@ -40,7 +41,6 @@ minimumReleaseAgeExclude:
   - '@typescript/typescript-win32-x64@7.1.2'
   - typescript@7.1.2
   - railway@3.26.0
-  - '@rari/use-cache@0.19.0'
 
 shellEmulator: true
 
@@ -106,7 +106,7 @@ catalogs:
   monitoring:
     '@sentry/react': ^11.30.0
   rari:
-    '@rari/font': ^0.19.0
+    '@rari/font': ^0.19.1
     '@rari/use-cache': ^0.19.1
     rari: ^0.19.0
   react:
