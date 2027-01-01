@@ -110,14 +110,6 @@ export function isComponentType(value: unknown): value is ComponentType<any> {
   )
 }
 
-export function isClientReferenceType(type: unknown): boolean {
-  return isRecord(type) && type.$$typeof === Symbol.for('react.client.reference')
-}
-
-export function hasClientReferenceId(type: unknown): type is { $$id: string } {
-  return isRecord(type) && typeof type.$$id === 'string'
-}
-
 export function aliasEntriesFromRecord(
   aliases: Readonly<Record<string, unknown>>,
 ): Array<{ find: string; replacement: string }> {

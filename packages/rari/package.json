@@ -91,10 +91,6 @@
       "types": "./dist/runtime/action-flight-refresh.d.mts",
       "default": "./dist/runtime/action-flight-refresh.mjs"
     },
-    "./runtime/merge-flight-refresh": {
-      "types": "./dist/runtime/merge-flight-refresh.d.mts",
-      "default": "./dist/runtime/merge-flight-refresh.mjs"
-    },
     "./runtime/action-revalidation-kind": {
       "types": "./dist/runtime/action-revalidation-kind.d.mts",
       "default": "./dist/runtime/action-revalidation-kind.mjs"

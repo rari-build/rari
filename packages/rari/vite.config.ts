@@ -37,7 +37,6 @@ export default defineConfig({
       'headers': 'src/headers.ts',
       'runtime/call-server': 'src/runtime/actions/call-server.ts',
       'runtime/action-flight-refresh': 'src/runtime/actions/flight-refresh.ts',
-      'runtime/merge-flight-refresh': 'src/runtime/flight/merge-refresh.ts',
       'runtime/action-revalidation-kind': 'src/runtime/actions/revalidation-kind.ts',
       'runtime/entry-client': 'src/runtime/entry-client.ts',
       'runtime/rsc-references': 'src/runtime/rsc/references.ts',

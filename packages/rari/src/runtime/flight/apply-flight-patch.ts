@@ -1,12 +1,6 @@
 import type { ReactElement, ReactNode } from 'react'
 import { isValidElement } from 'react'
-import { mergeFlightRefresh } from './merge-refresh'
-import {
-  flightTreeMaySuspend,
-  isDocumentRoot,
-  isLayoutReuseMarker,
-  leafHasLoadingFallback,
-} from './react-helpers'
+import { flightTreeMaySuspend, isDocumentRoot, leafHasLoadingFallback } from './react-helpers'
 import { flightRouteCache } from './route-cache'
 
 export interface PendingLeafEviction {
@@ -106,26 +100,10 @@ export function applySoftNavFlightPatch(options: {
   }
 }
 
-function ingestActionRefresh(
-  previousDocument: ReactNode | null,
-  refresh: ReactNode,
-  pathname: string,
-  search: string,
-): boolean {
-  if (isDocumentRoot(refresh)) {
-    return flightRouteCache.ingest(refresh, pathname, search)
-  }
-
-  if (isValidElement(refresh) && flightRouteCache.getShell() != null) {
-    return flightRouteCache.ingestSegment(refresh, pathname, search)
-  }
-
-  const merged = mergeFlightRefresh(previousDocument, refresh)
-  if (isValidElement(refresh) && isLayoutReuseMarker(refresh) && merged === previousDocument) {
-    return false
-  }
-  if (!isDocumentRoot(merged)) return false
-  return flightRouteCache.ingest(merged, pathname, search)
+function ingestActionRefresh(refresh: ReactNode, pathname: string, search: string): boolean {
+  return isDocumentRoot(refresh)
+    ? flightRouteCache.ingest(refresh, pathname, search)
+    : flightRouteCache.ingestSegment(refresh, pathname, search)
 }
 
 function actionPatchElement(
@@ -157,14 +135,7 @@ export function applyActionFlightPatch(options: {
     return { kind: 'hard-nav' }
   }
 
-  if (
-    !ingestActionRefresh(
-      options.previousDocument,
-      options.refresh,
-      options.pathname,
-      options.search,
-    )
-  ) {
+  if (!ingestActionRefresh(options.refresh, options.pathname, options.search)) {
     return { kind: 'hard-nav' }
   }
 
