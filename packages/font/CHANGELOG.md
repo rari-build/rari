@@ -1,3 +1,11 @@
+## [@rari/font@0.19.1] - 2027-01-01
+
+### 🚜 Refactor
+
+- streamline encoding selection and enhance plugin hook filters by @skiniks
+
+
+**Full Changelog**: https://github.com/rari-build/rari/compare/@rari/font@0.19.0...@rari/font@0.19.1
 ## [@rari/font@0.18.4] - 2026-12-18
 
 ### ⚙️ Miscellaneous Tasks
