@@ -1,19 +1,11 @@
 'use client'
 
 import type { CSSProperties, ReactNode } from 'react'
+import type { HmrFailure, HmrFailureType } from './hmr-failure'
+import { useEffect, useState } from 'react'
+import { HMR_FAILURE_EVENT, HMR_RECOVERED_EVENT, isHmrFailureEvent } from './hmr-failure'
 
-export type HmrFailureType = 'fetch' | 'parse' | 'stale' | 'network'
-
-export interface HmrFailure {
-  readonly timestamp: number
-  readonly error: Error
-  readonly type: HmrFailureType
-  readonly details: string
-  readonly filePath?: string
-  readonly consecutiveFailures: number
-}
-
-export interface HmrFailureBannerProps {
+interface HmrFailureBannerProps {
   readonly failure: HmrFailure
   readonly maxRetries: number
   readonly onRefresh: () => void
@@ -59,7 +51,6 @@ const SECONDARY_BUTTON_STYLE: CSSProperties = {
 const FAILURE_MESSAGES: Record<HmrFailureType, string> = {
   fetch: 'Failed to fetch updated content from server.',
   parse: 'Failed to parse server response.',
-  stale: 'Server returned stale content.',
   network: 'Network error occurred.',
 }
 
@@ -67,7 +58,7 @@ function failureMessage(type: HmrFailureType): string {
   return FAILURE_MESSAGES[type]
 }
 
-export function HmrFailureBanner({
+function HmrFailureBanner({
   failure,
   maxRetries,
   onRefresh,
@@ -104,5 +95,41 @@ export function HmrFailureBanner({
         Check the console for detailed error logs.
       </div>
     </div>
+  )
+}
+
+export function HmrFailureOverlay({ maxFailures }: { readonly maxFailures: number }): ReactNode {
+  const [failure, setFailure] = useState<HmrFailure | null>(null)
+
+  useEffect(() => {
+    const showRepeatedFailure = (event: Readonly<Event>) => {
+      if (isHmrFailureEvent(event) && event.detail.consecutiveFailures >= maxFailures - 1)
+        setFailure(event.detail)
+    }
+    const hide = () => {
+      setFailure(null)
+    }
+
+    window.addEventListener(HMR_FAILURE_EVENT, showRepeatedFailure)
+    window.addEventListener(HMR_RECOVERED_EVENT, hide)
+    return () => {
+      window.removeEventListener(HMR_FAILURE_EVENT, showRepeatedFailure)
+      window.removeEventListener(HMR_RECOVERED_EVENT, hide)
+    }
+  }, [maxFailures])
+
+  if (failure == null) return null
+
+  return (
+    <HmrFailureBanner
+      failure={failure}
+      maxRetries={maxFailures}
+      onRefresh={() => {
+        window.location.reload()
+      }}
+      onDismiss={() => {
+        setFailure(null)
+      }}
+    />
   )
 }
