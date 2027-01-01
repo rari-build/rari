@@ -661,7 +661,7 @@ jobs:
           "$bin" scan-images --help >/dev/null
 
       - name: Install Playwright
-        run: pnpm playwright install chromium --with-deps
+        run: pnpm playwright install chromium firefox webkit --with-deps
 
       - name: Test (e2e)
         run: pnpm test:e2e

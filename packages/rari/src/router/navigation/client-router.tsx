@@ -3,13 +3,12 @@
 import type { ReactNode } from 'react'
 import type { NavigationError } from './error-handler'
 import type { NavigationOptions } from './types'
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { flightRouteCache, navigationRouterState } from '@/runtime/flight/route-cache'
 import { RARI_EVENTS } from '@/shared/rari-events'
 import { emitRariEvent, onRariEvent } from '@/shared/router-bus'
 import { normalizePath, normalizeRoute } from '@/shared/utils/path'
-import { isAbortError, isHistoryState, isRecord } from '@/shared/utils/type-guards'
-import { debounce } from './debounce'
+import { isAbortError, isRecord } from '@/shared/utils/type-guards'
 import { NavigationErrorHandler } from './error-handler'
 import { followFragment, hasFragmentTarget } from './fragment'
 import { extractPathname, isExternalUrl } from './match'
@@ -117,12 +116,17 @@ interface PendingNavigation {
   bodyHandedOff: boolean
 }
 
-interface HistoryState {
-  route: string
-  navigationId: number
-  scrollPosition?: { x: number; y: number }
-  timestamp: number
-  key: string
+function supportsNavigationApi(): boolean {
+  return typeof window !== 'undefined' && 'navigation' in window
+}
+
+function currentEntryKey(): string {
+  return window.navigation.currentEntry?.key ?? ''
+}
+
+function pathOf(url: string): string {
+  const { pathname, search, hash } = new URL(url)
+  return `${pathname}${search}${hash}`
 }
 
 export function ClientRouter({ children, initialRoute }: ClientRouterProps): ReactNode {
@@ -167,17 +171,6 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
 
   const reusableResponsesRef = useRef(new ReusableResponses())
 
-  const NAVIGATION_DEBOUNCE_MS = 50
-  const NAVIGATION_MAX_WAIT_MS = 200
-
-  const generateHistoryKey = (): string => {
-    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-      return crypto.randomUUID()
-    }
-
-    return `hk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 11)}`
-  }
-
   const cancelNavigation = () => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort()
@@ -198,6 +191,11 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
     }
 
     pendingNavigationsRef.current.clear()
+  }
+
+  const rememberPageState = () => {
+    if (pendingNavigationsRef.current.size === 0)
+      statePreserverRef.current.captureState(currentEntryKey())
   }
 
   const supersedePendingNavigations = (targetPath: string): number => {
@@ -236,14 +234,11 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
     committedUrlRef.current = currentUrl()
   }
 
-  const handleScrollAfterNavigation = (
-    actualTargetPath: string,
-    hash: string,
-    options: NavigationOptions,
-  ) => {
-    if (options.historyKey != null && options.historyKey !== '') {
+  const handleScrollAfterNavigation = (hash: string, options: NavigationOptions) => {
+    const { historyKey } = options
+    if (historyKey != null && historyKey !== '') {
       requestAnimationFrame(() => {
-        statePreserverRef.current.restoreState(actualTargetPath)
+        statePreserverRef.current.restoreState(historyKey)
       })
     } else if (hash) {
       const settledUrl = currentUrl()
@@ -279,7 +274,15 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
       error: null,
     }))
 
-    handleScrollAfterNavigation(actualTargetPath, hash, options)
+    handleScrollAfterNavigation(hash, options)
+  }
+
+  const returnToSettledPage = (targetPath: string, replace: boolean) => {
+    if (pendingNavigationsRef.current.size === 0) return
+    if (replace) window.history.replaceState({}, '', targetPath)
+    else window.history.pushState({}, '', targetPath)
+    supersedePendingNavigations(targetPath)
+    emitRariEvent(RARI_EVENTS.restoreRoute)
   }
 
   const handleNavigationError = (
@@ -323,12 +326,17 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
     const targetPath = normalizeRoute(pathWithoutHash)
 
     if (targetPath === currentRouteRef.current) {
+      if (`${window.location.pathname}${window.location.search}` !== targetPath)
+        returnToSettledPage(targetPath, options.replace === true)
       handleSameRouteNavigation(hash, { replace: options.replace === true })
       return
     }
 
     const existingPending = pendingNavigationsRef.current.get(targetPath)
     if (existingPending) return existingPending.promise
+
+    const movesThroughHistory = options.historyKey != null && options.historyKey !== ''
+    if (!movesThroughHistory) rememberPageState()
 
     const navigationId = supersedePendingNavigations(targetPath)
     const abortController = new AbortController()
@@ -337,23 +345,7 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
     const navigationPromise = (async () => {
       const fromRoute = committedUrlRef.current
       try {
-        if (options.historyKey == null || options.historyKey === '')
-          statePreserverRef.current.captureState(currentRouteRef.current)
-
-        const historyKey =
-          options.historyKey != null && options.historyKey !== ''
-            ? options.historyKey
-            : generateHistoryKey()
-
         const fetchUrl = window.location.origin + targetPath
-
-        const historyState: HistoryState = {
-          route: targetPath,
-          navigationId,
-          scrollPosition: { x: window.scrollX, y: window.scrollY },
-          timestamp: Date.now(),
-          key: historyKey,
-        }
 
         const { response, url, revalidationMark } = await reusableResponsesRef.current.findOrFetch(
           () => `${targetPath} ${navigationRouterState() ?? ''}`,
@@ -390,11 +382,9 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
         const finalUrl = new URL(url)
         const pathname = finalUrl.pathname
         const routeIdentity = `${finalUrl.pathname}${finalUrl.search}`
-        const settledHistoryState: HistoryState = {
-          ...historyState,
-          route: routeIdentity,
-        }
         const settledUrl = `${routeIdentity}${hash ? `#${hash}` : ''}`
+
+        const addressIsSettled = movesThroughHistory && settledUrl === currentUrl()
 
         if (navigationIdCounterRef.current !== navigationId) return
 
@@ -412,11 +402,9 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
           abortSignal: abortController.signal,
           rscResponse: response,
           revalidationMark,
-          pendingHistory: {
-            url: settledUrl,
-            state: settledHistoryState,
-            replace: options.replace === true,
-          },
+          pendingHistory: addressIsSettled
+            ? undefined
+            : { url: settledUrl, state: {}, replace: options.replace === true },
         })
 
         if (navigationIdCounterRef.current !== navigationId) {
@@ -457,154 +445,86 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
     return navigationPromise
   }
 
-  const navigateRef = useRef<typeof navigate | null>(navigate)
+  const returnThroughHistory = async (targetPath: string, historyKey: string) => {
+    const navigationId = supersedePendingNavigations(targetPath)
+    const abortController = new AbortController()
+    abortControllerRef.current = abortController
+    const restored = waitForNavigationSettlement(navigationId, abortController.signal)
+    emitRariEvent(RARI_EVENTS.restoreRoute, { navigationId, targetPath })
+    if ((await restored) === 'committed') statePreserverRef.current.restoreScroll(historyKey)
+  }
 
-  useLayoutEffect(() => {
-    navigateRef.current = navigate
+  const navigateTo = useEffectEvent(navigate)
 
-    return () => {
-      navigateRef.current = null
-    }
+  const goThroughHistory = useEffectEvent((event: Readonly<NavigateEvent>) => {
+    const href = pathOf(event.destination.url)
+    const [route] = href.split('#', 1)
+    const showsCurrentPage = normalizeRoute(route) === normalizeRoute(currentRouteRef.current)
+    if (showsCurrentPage && pendingNavigationsRef.current.size === 0) return
+
+    rememberPageState()
+    const { key } = event.destination
+    event.intercept({
+      focusReset: 'manual',
+      scroll: statePreserverRef.current.hasState(key) ? 'manual' : 'after-transition',
+      handler: async () => {
+        if (showsCurrentPage) void returnThroughHistory(normalizeRoute(route), key)
+        else void navigate(href, { replace: true, scroll: false, historyKey: key })
+        return Promise.resolve()
+      },
+    })
   })
 
-  const debouncedNavigateRef = useRef<ReturnType<typeof debounce> | null>(null)
+  const handleNavigateEvent = useEffectEvent((event: Readonly<NavigateEvent>) => {
+    if (event.navigationType !== 'traverse') return
+    if (event.canIntercept && event.destination.sameDocument) goThroughHistory(event)
+  })
 
-  useLayoutEffect(() => {
-    if (debouncedNavigateRef.current != null) return
-    debouncedNavigateRef.current = debounce(
-      (pathname: string, options: NavigationOptions) => {
-        void navigateRef.current?.(pathname, options)
-      },
-      NAVIGATION_DEBOUNCE_MS,
-      {
-        leading: true,
-        trailing: true,
-        maxWait: NAVIGATION_MAX_WAIT_MS,
-      },
-    )
-  }, [])
-
-  const handleLinkClick = (event: MouseEvent) => {
-    if (event.button !== 0) return
+  const handleLinkClick = useEffectEvent((event: MouseEvent) => {
+    if (event.defaultPrevented || event.button !== 0) return
 
     if (event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return
 
-    let target: Element | null = event.target instanceof Element ? event.target : null
-    while (target && !(target instanceof HTMLAnchorElement)) target = target.parentElement
-
-    if (!(target instanceof HTMLAnchorElement)) return
-
-    const anchor = target
+    const anchor = event.target instanceof Element ? event.target.closest('a') : null
+    if (!(anchor instanceof HTMLAnchorElement)) return
 
     if (anchor.target && anchor.target !== '_self') return
 
     if (anchor.hasAttribute('download')) return
 
     const href = anchor.getAttribute('href')
-    if (href == null || href === '') return
-
-    if (isExternalUrl(href)) return
-
-    if (href.startsWith('#')) {
-      event.preventDefault()
-      followFragment(href.slice(1))
-      committedUrlRef.current = currentUrl()
-
-      return
-    }
+    if (href == null || href === '' || isExternalUrl(href)) return
 
     event.preventDefault()
+    if (href.startsWith('#')) followFragment(href.slice(1))
+    else void navigate(extractPathname(href))
+  })
 
-    const pathname = extractPathname(href)
-
-    debouncedNavigateRef.current?.(pathname, { replace: false })
-  }
-
-  const handlePopState = useEffectEvent((event: PopStateEvent) => {
-    const href = currentUrl()
-    const route = normalizeRoute(`${window.location.pathname}${window.location.search}`)
-    const historyState = isHistoryState(event.state) ? event.state : null
-
-    if (route === normalizeRoute(currentRouteRef.current)) {
-      const movedThroughHistory = historyState != null
-      if (movedThroughHistory && pendingNavigationsRef.current.size > 0) {
-        supersedePendingNavigations(route)
-        emitRariEvent(RARI_EVENTS.restoreRoute)
-      }
-      committedUrlRef.current = href
-      return
-    }
-
-    if (navigateRef.current) {
-      void navigateRef.current(href, {
-        replace: true,
-        scroll: false,
-        historyKey: historyState?.key,
-      })
-    }
+  const rememberSettledAddress = useEffectEvent(() => {
+    const [route] = currentUrl().split('#', 1)
+    if (route === currentRouteRef.current) committedUrlRef.current = currentUrl()
   })
 
   useEffect(() => {
-    const currentHistoryState = isHistoryState(window.history.state) ? window.history.state : null
+    if (!supportsNavigationApi()) return undefined
 
-    if (currentHistoryState?.key == null || currentHistoryState.key === '') {
-      const initialHistoryState: HistoryState = {
-        route: `${window.location.pathname}${window.location.search}`,
-        navigationId: 0,
-        scrollPosition: { x: window.scrollX, y: window.scrollY },
-        timestamp: Date.now(),
-        key: generateHistoryKey(),
-      }
-
-      window.history.replaceState(
-        initialHistoryState,
-        '',
-        window.location.pathname + window.location.search + window.location.hash,
-      )
-    }
-  }, [initialRoute])
-
-  const handlePageHide = (event: PageTransitionEvent) => {
-    if (event.persisted) {
-      const currentPath = window.location.pathname
-      statePreserverRef.current.captureState(currentPath)
-    }
-  }
-
-  const handlePageShow = (event: PageTransitionEvent) => {
-    if (event.persisted) {
-      const currentPath = window.location.pathname
-      const historyState = isHistoryState(window.history.state) ? window.history.state : null
-
-      requestAnimationFrame(() => {
-        statePreserverRef.current.restoreState(currentPath)
-
-        if (historyState?.scrollPosition)
-          window.scrollTo(historyState.scrollPosition.x, historyState.scrollPosition.y)
-      })
-    }
-  }
-
-  useEffect(() => {
+    const { navigation } = window
     document.addEventListener('click', handleLinkClick)
-    window.addEventListener('popstate', handlePopState)
-    window.addEventListener('pagehide', handlePageHide)
-    window.addEventListener('pageshow', handlePageShow)
+    navigation.addEventListener('navigate', handleNavigateEvent)
+    navigation.addEventListener('currententrychange', rememberSettledAddress)
 
     return () => {
       document.removeEventListener('click', handleLinkClick)
-      window.removeEventListener('popstate', handlePopState)
-      window.removeEventListener('pagehide', handlePageHide)
-      window.removeEventListener('pageshow', handlePageShow)
+      navigation.removeEventListener('navigate', handleNavigateEvent)
+      navigation.removeEventListener('currententrychange', rememberSettledAddress)
     }
   }, [])
 
   useEffect(() => {
     isMountedRef.current = true
 
-    registerNavigate(async (href, options) => {
-      return navigateRef.current?.(href, options) ?? Promise.resolve()
-    })
+    if (supportsNavigationApi())
+      registerNavigate(async (href, options) => navigateTo(href, options))
 
     return () => {
       isMountedRef.current = false
@@ -612,8 +532,6 @@ export function ClientRouter({ children, initialRoute }: ClientRouterProps): Rea
       deregisterNavigate()
       cancelNavigation()
       cancelAllPendingNavigations()
-
-      debouncedNavigateRef.current?.cancel()
     }
   }, [])
 

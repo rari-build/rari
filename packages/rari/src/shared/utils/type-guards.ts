@@ -126,22 +126,6 @@ export function aliasEntriesFromRecord(
   )
 }
 
-export function isHistoryState(value: unknown): value is {
-  route: string
-  navigationId: number
-  scrollPosition?: { x: number; y: number }
-  timestamp: number
-  key: string
-} {
-  return (
-    isRecord(value) &&
-    typeof value.route === 'string' &&
-    typeof value.navigationId === 'number' &&
-    typeof value.timestamp === 'number' &&
-    typeof value.key === 'string'
-  )
-}
-
 export function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(item => typeof item === 'string')
 }

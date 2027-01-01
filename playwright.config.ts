@@ -10,6 +10,7 @@ function env(name: string): string | undefined {
 const port = env('PORT') ?? '3000'
 const baseURL = env('BASE_URL') ?? `http://localhost:${port}`
 const isCI = env('CI') != null
+const NAVIGATION_SPECS = ['**/link-navigation.spec.ts', '**/in-page-links.spec.ts']
 
 export default defineConfig({
   testDir: './test/e2e',
@@ -62,6 +63,20 @@ export default defineConfig({
       name: 'Desktop Chrome',
       use: {
         ...devices['Desktop Chrome'],
+      },
+    },
+    {
+      name: 'Desktop Firefox',
+      testMatch: NAVIGATION_SPECS,
+      use: {
+        ...devices['Desktop Firefox'],
+      },
+    },
+    {
+      name: 'Desktop Safari',
+      testMatch: NAVIGATION_SPECS,
+      use: {
+        ...devices['Desktop Safari'],
       },
     },
   ],

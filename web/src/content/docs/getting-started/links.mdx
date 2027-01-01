@@ -78,10 +78,12 @@ Only the changed content is fetched and streamed. If you navigate from `/blog` t
 
 The router includes built-in optimizations:
 
-- Debounced navigation to prevent rapid-fire requests
+- One request per page, even when a link is clicked twice
 - Automatic request cancellation when navigating away
 - Route info caching to avoid redundant fetches
-- Scroll position restoration on back/forward navigation
+- Scroll position and form restoration on back/forward navigation
+
+Client-side navigation uses the browser's [Navigation API](https://developer.mozilla.org/docs/Web/API/Navigation_API). In browsers without it, links load the next page normally.
 
 ## Styling Links
 
