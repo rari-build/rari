@@ -107,7 +107,7 @@ catalogs:
     '@sentry/react': ^11.30.0
   rari:
     '@rari/font': ^0.19.0
-    '@rari/use-cache': ^0.19.0
+    '@rari/use-cache': ^0.19.1
     rari: ^0.19.0
   react:
     '@types/react': ^19.3.4
